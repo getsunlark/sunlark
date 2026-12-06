@@ -5,6 +5,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/getsunlark/sunlark/actions/workflows/ci.yml"><img src="https://github.com/getsunlark/sunlark/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-0F4C5C?style=flat-square" alt="License: AGPL-3.0" /></a>
   <a href="https://getsunlark.com"><img src="https://img.shields.io/badge/Managed%20Cloud-getsunlark.com-B84118?style=flat-square" alt="Managed Cloud" /></a>
   <img src="https://img.shields.io/badge/Runtime-Cloudflare%20Workers%20%2B%20D1%20%2B%20R2-F4B942?style=flat-square&logo=cloudflare&logoColor=0F4C5C" alt="Cloudflare Workers + D1 + R2" />
