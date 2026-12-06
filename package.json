@@ -44,6 +44,6 @@
     "playwright": "^1.65.1",
     "typescript": "^5.8.0",
     "vitest": "^5.1.1",
-    "wrangler": "^4.0.0"
+    "wrangler": "^4.171.0"
   }
 }
