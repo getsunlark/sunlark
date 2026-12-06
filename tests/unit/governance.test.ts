@@ -246,8 +246,9 @@ describe('Live Repository CI, Templates & Governance', () => {
     const ci = Bun.YAML.parse(readFileSync(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8')) as {
       jobs: { check: { steps: Array<{ uses?: string; with?: Record<string, unknown>; run?: string }> } };
     };
-    const setupBun = ci.jobs.check.steps.find((s) => s.uses === 'oven-sh/setup-bun@v2');
+    const setupBun = ci.jobs.check.steps.find((s) => s.uses?.startsWith('oven-sh/setup-bun@'));
     expect(setupBun?.with?.['bun-version']).toBe('1.4.2');
+    expect(setupBun?.uses).toMatch(/^oven-sh\/setup-bun@[0-9a-f]{40}$/);
 
     const apiAuthIdx = ci.jobs.check.steps.findIndex((s) => s.run === 'bun run check:api-auth');
     const govIdx = ci.jobs.check.steps.findIndex((s) => s.run === 'bun run check:governance');
@@ -260,8 +261,9 @@ describe('Live Repository CI, Templates & Governance', () => {
       jobs: { analyze: { 'timeout-minutes'?: number; steps: Array<{ uses?: string; with?: Record<string, unknown> }> } };
     };
     expect(codeql.jobs.analyze['timeout-minutes']).toBe(15);
-    const codeqlCheckout = codeql.jobs.analyze.steps.find((s) => s.uses === 'actions/checkout@v7');
+    const codeqlCheckout = codeql.jobs.analyze.steps.find((s) => s.uses?.startsWith('actions/checkout@'));
     expect(codeqlCheckout?.with?.['persist-credentials']).toBe(false);
+    expect(codeqlCheckout?.uses).toMatch(/^actions\/checkout@[0-9a-f]{40}$/);
 
     const scorecard = Bun.YAML.parse(
       readFileSync(join(REPO_ROOT, '.github/workflows/scorecard.yml'), 'utf8'),
@@ -289,8 +291,11 @@ describe('Live Repository CI, Templates & Governance', () => {
     expect(wfLint.jobs.actionlint.steps.some((s) => s.uses === 'docker://rhysd/actionlint:1.7.12')).toBe(true);
     expect(wfLint.jobs.zizmor['timeout-minutes']).toBe(5);
     expect(wfLint.jobs.zizmor.permissions).toEqual({ contents: 'read' });
-    const zizmorStep = wfLint.jobs.zizmor.steps.find((s) => s.uses === 'zizmorcore/zizmor-action@v0.9.2');
+    const zizmorStep = wfLint.jobs.zizmor.steps.find((s) =>
+      s.uses?.startsWith('zizmorcore/zizmor-action@'),
+    );
     expect(zizmorStep?.with?.['advanced-security']).toBe(false);
+    expect(zizmorStep?.uses).toMatch(/^zizmorcore\/zizmor-action@[0-9a-f]{40}$/);
   });
 
   it('passes full live repository governance checks', () => {
