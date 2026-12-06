@@ -1,3 +1,16 @@
+<p align="center">
+  <a href="https://getsunlark.com">
+    <img src="./public/assets/sunlark-og.png" alt="Sunlark — Warm classroom moments and inspection-ready daily care" width="100%" />
+  </a>
+</p>
+
+<p align="center">
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-0F4C5C?style=flat-square" alt="License: AGPL-3.0" /></a>
+  <a href="https://getsunlark.com"><img src="https://img.shields.io/badge/Managed%20Cloud-getsunlark.com-B84118?style=flat-square" alt="Managed Cloud" /></a>
+  <img src="https://img.shields.io/badge/Runtime-Cloudflare%20Workers%20%2B%20D1%20%2B%20R2-F4B942?style=flat-square&logo=cloudflare&logoColor=0F4C5C" alt="Cloudflare Workers + D1 + R2" />
+  <img src="https://img.shields.io/badge/Framework-Astro%205-0F4C5C?style=flat-square" alt="Astro 5" />
+</p>
+
 # Sunlark
 
 **Open-source childcare operations, compliance, billing, and family engagement platform (AGPL-3.0).**
@@ -30,7 +43,7 @@ Built on **Astro 5**, **Cloudflare Workers**, **Cloudflare D1 (SQLite)**, **Clou
 ### 1. Clone & Install
 
 ```bash
-git clone https://github.com/sunlark/sunlark.git
+git clone https://github.com/getsunlark/sunlark.git
 cd sunlark
 npm install
 ```

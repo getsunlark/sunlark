@@ -3,6 +3,15 @@
   "type": "module",
   "version": "0.1.0",
   "private": true,
+  "license": "AGPL-3.0-only",
+  "homepage": "https://getsunlark.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/getsunlark/sunlark.git"
+  },
+  "bugs": {
+    "url": "https://github.com/getsunlark/sunlark/issues"
+  },
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
