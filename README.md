@@ -24,6 +24,9 @@ Built on **Astro 7.4**, **Bun**, **Cloudflare Workers**, **Cloudflare D1 (SQLite
 
 > **Tech Stack Versions:** Astro `7.4` (`@astrojs/cloudflare` `14.4`) · Bun `1.4+` · Wrangler `4.171` · Drizzle ORM `0.45` · Better Auth `1.7.29` · Zod `4.6` · Tailwind CSS `4.3` · TypeScript `6.0` · `bun:test` · Playwright `1.65`
 
+**Contributing & State Requests:** PRs and AI-assisted contributions are welcome under [CONTRIBUTING.md](./CONTRIBUTING.md) and [AI_POLICY.md](./AI_POLICY.md).
+Center directors and contributors wanting another state's licensing rules can open a State Pack Request issue or follow [Adding a State Compliance Pack](./docs/adding-a-state.md).
+
 ---
 
 ## Key Features
@@ -98,7 +101,7 @@ bun run bootstrap:demo
 
 ## Optional Environment Variables & Secrets
 
-Self-hosted Sunlark works out of the box with just `BETTER_AUTH_SECRET`, D1 (`DB`), and R2 (`DOCS_BUCKET`). Configure these optional secrets via `npx wrangler secret put <NAME>` (or `.dev.vars` locally) when needed:
+Self-hosted Sunlark works out of the box with just `BETTER_AUTH_SECRET`, D1 (`DB`), and R2 (`DOCS_BUCKET`). Configure these optional secrets via `bunx wrangler secret put <NAME>` (or `.dev.vars` locally) when needed:
 
 | Variable | Purpose |
 | :--- | :--- |
@@ -119,7 +122,7 @@ Self-hosted Sunlark works out of the box with just `BETTER_AUTH_SECRET`, D1 (`DB
 bun run check
 ```
 
-(`bun run check` runs static API auth checks, `astro check`, `tsc --noEmit`, `TZ=UTC bun test tests/unit`, `astro build`, and client-bundle secret/leak checks.)
+(`bun run check` runs governance & skills checks, static API auth checks, `astro check`, `tsc --noEmit`, `TZ=UTC bun test tests/unit`, `astro build`, and client-bundle secret/leak checks.)
 
 Full-stack E2E and Playwright browser suites (`bun run test:e2e`, `bun run test:ui`) target a running local Wrangler server on `http://localhost:8794` (or `ERP_TEST_URL`).
 

@@ -67,4 +67,13 @@ export const OHIO_DCY_PACK: CompliancePack = {
     portalUrl: 'https://ohiocctap.com',
     kinderConnectEnabled: true,
   },
+  provenance: {
+    status: 'maintainer_verified',
+    sourceUrls: [
+      'https://codes.ohio.gov/ohio-administrative-code/chapter-5180:2-12',
+      'https://childrenandyouth.ohio.gov',
+    ],
+    lastReviewedAt: '2026-12-06',
+    notes: 'Informational baseline — not legal advice; verify current Ohio DCY OAC 5180:2-12 rules.',
+  },
 };

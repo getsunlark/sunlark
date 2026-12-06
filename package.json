@@ -26,9 +26,10 @@
     "test:unit": "TZ=UTC bun test tests/unit",
     "test:e2e": "bun test tests/e2e --timeout 20000",
     "test:ui": "bun run tests/ui/browser.spec.mjs",
+    "check:governance": "bun run scripts/check-skills.ts",
     "check:api-auth": "bun run scripts/check-api-auth.ts",
     "check:client-bundle": "bun run scripts/check-client-bundle.ts",
-    "check": "bun run check:api-auth && bun run typecheck && bun run test:unit && bun run build && bun run check:client-bundle"
+    "check": "bun run check:governance && bun run check:api-auth && bun run typecheck && bun run test:unit && bun run build && bun run check:client-bundle"
   },
   "dependencies": {
     "@astrojs/cloudflare": "^14.4.10",

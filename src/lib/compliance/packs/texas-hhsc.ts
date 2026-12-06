@@ -67,4 +67,12 @@ export const TEXAS_HHSC_PACK: CompliancePack = {
     portalUrl: null,
     kinderConnectEnabled: false,
   },
+  provenance: {
+    status: 'experimental',
+    sourceUrls: [
+      'https://www.hhs.texas.gov/providers/protective-services-providers/child-care-regulation/child-care-regulation-standards',
+    ],
+    lastReviewedAt: '2026-12-06',
+    notes: 'Informational baseline — not legal advice; verify current Texas HHSC 26 TAC Ch. 746 rules.',
+  },
 };

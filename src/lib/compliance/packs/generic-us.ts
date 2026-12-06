@@ -63,4 +63,12 @@ export const GENERIC_US_PACK: CompliancePack = {
     portalUrl: null,
     kinderConnectEnabled: false,
   },
+  provenance: {
+    status: 'experimental',
+    sourceUrls: [
+      'https://childcare.gov/consumer-education/state-child-care-licensing',
+    ],
+    lastReviewedAt: '2026-12-06',
+    notes: 'Informational baseline — not legal advice; verify your state childcare licensing agency rules.',
+  },
 };

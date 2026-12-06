@@ -55,14 +55,11 @@ function makeBaseInput(overrides: Partial<ComplianceReadinessInput> = {}): Compl
 }
 
 describe('Multistate Compliance Packs & Schema Validation', () => {
-  it('registers and Zod-validates all 4 built-in packs', () => {
-    expect(COMPLIANCE_PACKS).toHaveLength(4);
-    expect(Object.keys(COMPLIANCE_PACK_MAP).sort()).toEqual([
-      'generic_us',
-      'ohio_dcy',
-      'pennsylvania_dhs',
-      'texas_hhsc',
-    ]);
+  it('registers and Zod-validates all built-in packs', () => {
+    expect(COMPLIANCE_PACKS.length).toBeGreaterThanOrEqual(4);
+    expect(Object.keys(COMPLIANCE_PACK_MAP)).toEqual(
+      expect.arrayContaining(['generic_us', 'ohio_dcy', 'pennsylvania_dhs', 'texas_hhsc'])
+    );
 
     for (const pack of COMPLIANCE_PACKS) {
       expect(() => CompliancePackSchema.parse(pack)).not.toThrow();
@@ -107,6 +104,82 @@ describe('Multistate Compliance Packs & Schema Validation', () => {
     };
     expect(CompliancePackSchema.safeParse(badTerminal).success).toBe(false);
   });
+
+  it('validates statutory provenance across built-in packs and rejects invalid provenance', () => {
+    expect(OHIO_DCY_PACK.provenance.status).toBe('maintainer_verified');
+    expect(OHIO_DCY_PACK.provenance.sourceUrls.length).toBeGreaterThanOrEqual(1);
+    expect(PENNSYLVANIA_DHS_PACK.provenance.status).toBe('experimental');
+    expect(TEXAS_HHSC_PACK.provenance.status).toBe('experimental');
+    expect(GENERIC_US_PACK.provenance.status).toBe('experimental');
+
+    const genericMinimal = {
+      ...GENERIC_US_PACK,
+      provenance: {
+        status: 'experimental' as const,
+        sourceUrls: [],
+        lastReviewedAt: null,
+      },
+    };
+    expect(CompliancePackSchema.safeParse(genericMinimal).success).toBe(true);
+
+    const operatorReviewed = {
+      ...PENNSYLVANIA_DHS_PACK,
+      provenance: {
+        ...PENNSYLVANIA_DHS_PACK.provenance,
+        status: 'operator_reviewed' as const,
+        lastReviewedAt: '2026-12-06',
+        reviewedBy: 'Jane Director',
+      },
+    };
+    expect(CompliancePackSchema.safeParse(operatorReviewed).success).toBe(true);
+
+    const emptyUrlsNonGeneric = {
+      ...OHIO_DCY_PACK,
+      provenance: {
+        ...OHIO_DCY_PACK.provenance,
+        sourceUrls: [],
+      },
+    };
+    expect(CompliancePackSchema.safeParse(emptyUrlsNonGeneric).success).toBe(false);
+
+    const httpUrl = {
+      ...OHIO_DCY_PACK,
+      provenance: {
+        ...OHIO_DCY_PACK.provenance,
+        sourceUrls: ['http://codes.ohio.gov/ohio-administrative-code/chapter-5180:2-12'],
+      },
+    };
+    expect(CompliancePackSchema.safeParse(httpUrl).success).toBe(false);
+
+    const operatorNullDate = {
+      ...TEXAS_HHSC_PACK,
+      provenance: {
+        ...TEXAS_HHSC_PACK.provenance,
+        status: 'operator_reviewed' as const,
+        lastReviewedAt: null,
+      },
+    };
+    expect(CompliancePackSchema.safeParse(operatorNullDate).success).toBe(false);
+
+    const maintainerNullDate = {
+      ...OHIO_DCY_PACK,
+      provenance: {
+        ...OHIO_DCY_PACK.provenance,
+        status: 'maintainer_verified' as const,
+        lastReviewedAt: null,
+      },
+    };
+    expect(CompliancePackSchema.safeParse(maintainerNullDate).success).toBe(false);
+
+    const invalidDate = {
+      ...PENNSYLVANIA_DHS_PACK,
+      provenance: {
+        ...PENNSYLVANIA_DHS_PACK.provenance,
+        lastReviewedAt: '12/06/2026',
+      },
+    };
+    expect(CompliancePackSchema.safeParse(invalidDate).success).toBe(false);
+  });
 });
 
 describe('getCompliancePack — Preset, State Code, and Fallback Resolution', () => {
@@ -123,7 +196,7 @@ describe('getCompliancePack — Preset, State Code, and Fallback Resolution', ()
   });
 
   it('falls back to generic_us for unmapped US states and ohio_dcy when completely unset', () => {
-    expect(getCompliancePack(null, 'CA').id).toBe('generic_us');
+    expect(getCompliancePack(null, 'ZZ').id).toBe('generic_us');
     expect(getCompliancePack('unknown_preset', 'FL').id).toBe('generic_us');
     expect(getCompliancePack().id).toBe('ohio_dcy');
     expect(getCompliancePack(null, null).id).toBe('ohio_dcy');
