@@ -31,7 +31,7 @@
     "@astrojs/cloudflare": "^12.6.0",
     "@tailwindcss/vite": "^4.1.0",
     "astro": "^5.7.0",
-    "better-auth": "^1.7.27",
+    "better-auth": "^1.7.29",
     "drizzle-orm": "^0.45.4",
     "papaparse": "^5.5.2",
     "tailwindcss": "^4.1.0",
