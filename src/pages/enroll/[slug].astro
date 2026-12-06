@@ -4,7 +4,8 @@ import AppLayout from '@/layouts/AppLayout.astro';
 import { getDb } from '@/db';
 import { organization, tenantSettings } from '@/db/schema';
 import { resolveTenantAccent } from '@/lib/brand';
-import { CLASSROOMS, todayIsoDate } from '@/lib/rules';
+import { resolveTenantCompliance } from '@/lib/compliance';
+import { todayIsoDate } from '@/lib/rules';
 
 const { slug } = Astro.params;
 const db = getDb(Astro.locals.runtime.env.DB);
@@ -18,7 +19,10 @@ const [settings] = await db
   .where(eq(tenantSettings.organizationId, org.id))
   .limit(1);
 
-const today = todayIsoDate();
+const compliance = resolveTenantCompliance(settings);
+const pack = compliance.pack;
+const classrooms = compliance.classrooms;
+const today = todayIsoDate(compliance.timezone);
 ---
 
 <AppLayout title={`Enroll at ${org.name}`} fullScreen={true} pwaMode="none">
@@ -27,7 +31,7 @@ const today = todayIsoDate();
       <div class="flex items-center gap-4 border-b border-sl-line pb-5 mb-6">
         <img src={settings?.logoUrl || '/assets/sunlark-icon.svg'} alt={org.name} class="h-16 w-auto rounded-xl object-contain" />
         <div>
-          <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">Online Child Enrollment Application (DCY 01234)</p>
+          <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">Online Child Enrollment Application ({pack.forms.enrollment})</p>
           <h1 style={`color: ${resolveTenantAccent(settings?.primaryColor)}`} class="text-2xl font-extrabold text-sl-primary">{settings?.legalName || org.name}</h1>
           <p class="text-xs text-sl-muted">{settings?.address} {settings?.phone && `· ${settings.phone}`} · License #{settings?.licenseNumber}</p>
         </div>
@@ -52,7 +56,7 @@ const today = todayIsoDate();
             <div>
               <label class="block text-xs font-bold text-sl-muted mb-1">Program Requested *</label>
               <select name="ageGroup" id="pub-age" class="sl-input">
-                {CLASSROOMS.map((c) => <option value={c.ageGroup} data-room={c.id}>{c.label}</option>)}
+                {classrooms.map((c) => <option value={c.ageGroup} data-room={c.id}>{c.label}</option>)}
               </select>
             </div>
             <div>
@@ -89,11 +93,11 @@ const today = todayIsoDate();
               <label class="block text-xs font-bold text-sl-muted mb-1">Payment Source *</label>
               <select name="paymentSource" class="sl-input">
                 <option value="private_pay">Private Pay (Weekly Tuition)</option>
-                <option value="pfcc">State Subsidy / Ohio PFCC Voucher</option>
+                <option value="pfcc">{pack.id === 'ohio_dcy' ? 'State Subsidy / Ohio PFCC Voucher' : `State Subsidy / ${pack.subsidy.programName}`}</option>
               </select>
             </div>
             <div>
-              <label class="block text-xs font-bold text-sl-muted mb-1">PFCC Case # (if applicable)</label>
+              <label class="block text-xs font-bold text-sl-muted mb-1">{pack.id === 'ohio_dcy' ? 'PFCC Case # (if applicable)' : `${pack.subsidy.programName} Case # (if applicable)`}</label>
               <input name="pfccCaseNumber" class="sl-input" />
             </div>
           </div>

@@ -3,6 +3,8 @@
  * Source: Sunlark Childcare Operations & Ohio OAC 5180:2-12
  */
 
+import { getRatioForAgeMonths, OHIO_DCY_PACK } from './compliance';
+
 export type AgeGroup = 'infant' | 'toddler' | 'preschool' | 'school_age';
 
 export const TUITION_RATES_CENTS: Record<AgeGroup, { weekly: number; hourly: number; label: string }> = {
@@ -20,12 +22,7 @@ export const FEES_CENTS = {
   lateStrikeThresholdMinutes: 60, // 60+ minutes late = 1 strike; 2 strikes = termination review
 } as const;
 
-export const CLASSROOMS = [
-  { id: 'Infants', ageGroup: 'infant' as AgeGroup, ratio: 5, maxGroup: 12, label: 'Infants (0–12m)', tint: '#f3eaf9' },
-  { id: 'Toddlers', ageGroup: 'toddler' as AgeGroup, ratio: 7, maxGroup: 14, label: 'Toddlers (12–30m)', tint: '#fff2cf' },
-  { id: 'Preschool', ageGroup: 'preschool' as AgeGroup, ratio: 12, maxGroup: 24, label: 'Preschool / Pre-K (3–5y)', tint: '#e8f4e9' },
-  { id: 'School-Age', ageGroup: 'school_age' as AgeGroup, ratio: 18, maxGroup: 36, label: 'School-Age (K–12y)', tint: '#e8f0fb' },
-] as const;
+export const CLASSROOMS = OHIO_DCY_PACK.defaultClassrooms;
 
 export interface DaySchedule {
   attending: boolean;
@@ -50,14 +47,7 @@ export const DEFAULT_WEEKLY_SCHEDULE: WeeklyScheduleMap = {
  * Ohio OAC 5180:2-12-18 Appendix A — Staff-to-Child Ratio by exact age in months
  */
 export function getOhioRatioForAgeMonths(ageMonths: number): { maxChildrenPerStaff: number; maxGroupSize: number; band: string } {
-  if (ageMonths < 12) return { maxChildrenPerStaff: 5, maxGroupSize: 12, band: 'Birth–12m (1:5)' };
-  if (ageMonths < 18) return { maxChildrenPerStaff: 6, maxGroupSize: 12, band: '12–18m (1:6)' };
-  if (ageMonths < 30) return { maxChildrenPerStaff: 7, maxGroupSize: 14, band: '18–30m (1:7)' };
-  if (ageMonths < 36) return { maxChildrenPerStaff: 8, maxGroupSize: 16, band: '2.5–3y (1:8)' };
-  if (ageMonths < 48) return { maxChildrenPerStaff: 12, maxGroupSize: 24, band: '3–4y (1:12)' };
-  if (ageMonths < 60) return { maxChildrenPerStaff: 14, maxGroupSize: 28, band: '4y–K (1:14)' };
-  if (ageMonths < 132) return { maxChildrenPerStaff: 18, maxGroupSize: 36, band: 'K–11y (1:18)' };
-  return { maxChildrenPerStaff: 20, maxGroupSize: 40, band: '11–12y (1:20)' };
+  return getRatioForAgeMonths(ageMonths, OHIO_DCY_PACK);
 }
 
 export function ageMonthsFromDob(dob: string, asOfDate = new Date()): number {

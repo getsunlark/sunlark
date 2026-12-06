@@ -13,9 +13,9 @@ import {
   safetyDrills,
 } from '@/db/schema';
 import { createScopedDb, normalizeScopedRole } from '@/db/scoped';
+import { computeComplianceReadiness, resolveTenantCompliance } from '@/lib/compliance';
 import { getSunlarkEdition } from '@/lib/entitlements';
-import { computeOhioReadiness } from '@/lib/ohio-readiness';
-import { CLASSROOMS, formatMoney, formatTime12h, todayIsoDate } from '@/lib/rules';
+import { formatMoney, formatTime12h, todayIsoDate } from '@/lib/rules';
 
 if (!Astro.locals.user) {
   return Astro.redirect('/login?next=/dashboard');
@@ -31,7 +31,28 @@ const org = Astro.locals.organization;
 const settings = Astro.locals.tenantSettings;
 const user = Astro.locals.user;
 const isDirector = Astro.locals.memberRole === 'owner' || Astro.locals.memberRole === 'admin';
-const timeZone = settings?.timezone || 'America/New_York';
+const compliance = resolveTenantCompliance(settings);
+const pack = compliance.pack;
+const classrooms = compliance.classrooms;
+const timeZone = compliance.timezone;
+const isOhio = pack.id === 'ohio_dcy';
+const hasQuality = pack.qualityProgram.enabled;
+const qualityLabel = pack.qualityProgram.shortName || pack.qualityProgram.name;
+const readinessEyebrow = isOhio
+  ? 'Ohio DCY OAC 5180:2-12 & SUTQ Readiness'
+  : hasQuality
+    ? `${pack.agencyShortName} · ${pack.statuteCode} & ${qualityLabel} Readiness`
+    : pack.id === 'generic_us'
+      ? `${pack.agencyShortName} Readiness`
+      : `${pack.agencyShortName} · ${pack.statuteCode} Readiness`;
+const readinessHeading = isOhio
+  ? 'Ohio Inspection & SUTQ Readiness Score'
+  : hasQuality
+    ? `${pack.stateName} Inspection & ${qualityLabel} Readiness Score`
+    : pack.id === 'generic_us'
+      ? 'Inspection & Licensing Readiness Score'
+      : `${pack.stateName} Inspection Readiness Score`;
+const tornadoPillLabel = isOhio ? 'Tornado' : pack.id === 'generic_us' ? 'Weather' : 'Weather/Tornado';
 
 const scoped = createScopedDb(Astro.locals.runtime.env.DB, {
   organizationId: org.id,
@@ -79,7 +100,7 @@ const totalPresent = activeSignIns.length;
 const capacity = settings?.licensedCapacity || 49;
 const capacityPct = Math.min(100, Math.round((totalPresent / capacity) * 100));
 
-const classroomStats = CLASSROOMS.map((room) => {
+const classroomStats = classrooms.map((room) => {
   const kidsIn = activeSignIns.filter((s) => s.child.classroom === room.id);
   const staffIn = activeShifts.filter((s) => s.shift.classroom === room.id);
   const requiredStaff = kidsIn.length > 0 ? Math.ceil(kidsIn.length / room.ratio) : 0;
@@ -119,18 +140,21 @@ const privateCount = allFamilies.filter((f) => f.paymentSource === 'private_pay'
 
 const employeeMap = new Map(allEmployees.map((e) => [e.id, e]));
 const outOfRatioClassrooms = classroomStats.filter((c) => !c.inRatio).map((c) => c.id);
-const readiness = computeOhioReadiness({
-  todayIso: today,
-  activeChildren,
-  allEmployees,
-  activeShifts: activeShifts.map(({ shift }) => ({
-    employeeId: shift.employeeId,
-    classroom: shift.classroom,
-  })),
-  classroomRatiosInCompliance: outOfRatioClassrooms.length === 0,
-  outOfRatioClassrooms,
-  safetyDrills: recentDrills,
-});
+const readiness = computeComplianceReadiness(
+  {
+    todayIso: today,
+    activeChildren,
+    allEmployees,
+    activeShifts: activeShifts.map(({ shift }) => ({
+      employeeId: shift.employeeId,
+      classroom: shift.classroom,
+    })),
+    classroomRatiosInCompliance: outOfRatioClassrooms.length === 0,
+    outOfRatioClassrooms,
+    safetyDrills: recentDrills,
+  },
+  pack
+);
 const actionableReadinessItems = readiness.items.filter((item) => item.status !== 'ok');
 const scoreColorClass =
   readiness.score >= 85
@@ -225,7 +249,7 @@ const showLaunchChecklist = isDirector && activeChildren.length === 0;
             <div class="min-w-0">
               <h3 class="text-sm font-extrabold text-sl-primary">Share Enrollment Link or Enroll First Scholar</h3>
               <p class="text-xs text-sl-muted mt-1 leading-relaxed">
-                Send your mobile-friendly DCY 01234 online enrollment form to families, or add your first family directly.
+                Send your mobile-friendly {pack.forms.enrollment} online enrollment form to families, or add your first family directly.
               </p>
             </div>
           </div>
@@ -305,7 +329,7 @@ const showLaunchChecklist = isDirector && activeChildren.length === 0;
         <div class="h-full bg-sl-accent rounded-full" style={`width: ${capacityPct}%`}></div>
       </div>
       <p class="text-[11px] sm:text-xs text-sl-muted mt-2">
-        {isDirector ? `${activeChildren.length} active (${privateCount} Priv · ${pfccCount} PFCC)` : `${activeChildren.length} active scholars enrolled`}
+        {isDirector ? `${activeChildren.length} active (${privateCount} Priv · ${pfccCount} ${isOhio ? 'PFCC' : 'Subsidy'})` : `${activeChildren.length} active scholars enrolled`}
       </p>
     </div>
 
@@ -342,7 +366,7 @@ const showLaunchChecklist = isDirector && activeChildren.length === 0;
     )}
   </div>
 
-  <!-- Ohio Inspection & SUTQ Readiness Score Card (Directors) / Classroom Safety & Drill Strip (Staff) -->
+  <!-- Inspection Readiness Score Card (Directors) / Classroom Safety & Drill Strip (Staff) -->
   {isDirector ? (
     <section aria-labelledby="ohio-readiness-heading" class="sl-card p-4 sm:p-5 mb-6 border-sl-accent/25 bg-gradient-to-br from-white via-white to-sl-infant/35">
       <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -366,10 +390,10 @@ const showLaunchChecklist = isDirector && activeChildren.length === 0;
           </div>
           <div class="min-w-0">
             <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">
-              Ohio DCY OAC 5180:2-12 &amp; SUTQ Readiness
+              {readinessEyebrow}
             </p>
             <h2 id="ohio-readiness-heading" class="text-base sm:text-lg font-extrabold text-sl-primary">
-              Ohio Inspection &amp; SUTQ Readiness Score
+              {readinessHeading}
             </h2>
             <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
               <span
@@ -382,38 +406,42 @@ const showLaunchChecklist = isDirector && activeChildren.length === 0;
               >
                 {readiness.onSiteCprCovered ? '✓ On-Site CPR/First Aid Covered' : '⚠ On-Site CPR/First Aid Needed'}
               </span>
-              <span
-                class:list={[
-                  'text-[11px] font-bold px-2 py-0.5 rounded-full border',
-                  readiness.fireDoneThisMonth
-                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                    : 'bg-amber-50 text-amber-900 border-amber-200',
-                ]}
-              >
-                Fire: {readiness.fireDoneThisMonth ? 'Done ✓' : 'Due'}
-              </span>
-              {readiness.tornadoRequiredNow && (
+              {pack.drills.fire.frequency !== 'none' && (
                 <span
                   class:list={[
                     'text-[11px] font-bold px-2 py-0.5 rounded-full border',
-                    readiness.tornadoDoneThisMonth
+                    readiness.fireDoneThisPeriod
                       ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                       : 'bg-amber-50 text-amber-900 border-amber-200',
                   ]}
                 >
-                  Tornado: {readiness.tornadoDoneThisMonth ? 'Done ✓' : 'Due'}
+                  Fire: {readiness.fireDoneThisPeriod ? 'Done ✓' : 'Due'}
                 </span>
               )}
-              <span
-                class:list={[
-                  'text-[11px] font-bold px-2 py-0.5 rounded-full border',
-                  readiness.lockdownDoneThisQuarter
-                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                    : 'bg-amber-50 text-amber-900 border-amber-200',
-                ]}
-              >
-                Lockdown: {readiness.lockdownDoneThisQuarter ? 'Done ✓' : 'Due'}
-              </span>
+              {readiness.tornadoRequiredNow && (
+                <span
+                  class:list={[
+                    'text-[11px] font-bold px-2 py-0.5 rounded-full border',
+                    readiness.tornadoDoneThisPeriod
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-amber-50 text-amber-900 border-amber-200',
+                  ]}
+                >
+                  {tornadoPillLabel}: {readiness.tornadoDoneThisPeriod ? 'Done ✓' : 'Due'}
+                </span>
+              )}
+              {pack.drills.lockdown.frequency !== 'none' && (
+                <span
+                  class:list={[
+                    'text-[11px] font-bold px-2 py-0.5 rounded-full border',
+                    readiness.lockdownDoneThisPeriod
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-amber-50 text-amber-900 border-amber-200',
+                  ]}
+                >
+                  Lockdown: {readiness.lockdownDoneThisPeriod ? 'Done ✓' : 'Due'}
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -427,7 +455,7 @@ const showLaunchChecklist = isDirector && activeChildren.length === 0;
 
       {actionableReadinessItems.length === 0 ? (
         <div class="mt-4 pt-3 border-t border-sl-line text-xs font-semibold text-emerald-700">
-          ✓ All Ohio DCY licensing &amp; SUTQ checks are current — nothing due within the next 30 days.
+          ✓ All {pack.agencyShortName} licensing{hasQuality ? ` & ${qualityLabel}` : ''} checks are current — nothing due within the next 30 days.
         </div>
       ) : (
         <div class="mt-4 pt-3 border-t border-sl-line">
@@ -463,9 +491,11 @@ const showLaunchChecklist = isDirector && activeChildren.length === 0;
     <section aria-labelledby="staff-safety-strip-heading" class="sl-card p-4 mb-6 border-sl-accent/20 bg-gradient-to-r from-white to-sl-infant/30">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">Ohio Classroom Safety &amp; Drills</p>
+          <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">
+            {isOhio ? 'Ohio Classroom Safety & Drills' : `${pack.agencyShortName} Classroom Safety & Drills`}
+          </p>
           <h2 id="staff-safety-strip-heading" class="text-sm sm:text-base font-extrabold text-sl-primary">
-            Live Ratio &amp; Monthly Drill Status
+            {isOhio ? 'Live Ratio & Monthly Drill Status' : 'Live Ratio & Drill Status'}
           </h2>
         </div>
         <div class="flex flex-wrap items-center gap-1.5">
@@ -479,38 +509,42 @@ const showLaunchChecklist = isDirector && activeChildren.length === 0;
           >
             {outOfRatioClassrooms.length === 0 ? '✓ All Rooms in Ratio' : `⚠ Ratio Alert: ${outOfRatioClassrooms.join(', ')}`}
           </span>
-          <span
-            class:list={[
-              'text-[11px] font-bold px-2.5 py-1 rounded-full border',
-              readiness.fireDoneThisMonth
-                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                : 'bg-amber-50 text-amber-900 border-amber-200',
-            ]}
-          >
-            Fire: {readiness.fireDoneThisMonth ? 'Done ✓' : 'Due'}
-          </span>
-          {readiness.tornadoRequiredNow && (
+          {pack.drills.fire.frequency !== 'none' && (
             <span
               class:list={[
                 'text-[11px] font-bold px-2.5 py-1 rounded-full border',
-                readiness.tornadoDoneThisMonth
+                readiness.fireDoneThisPeriod
                   ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                   : 'bg-amber-50 text-amber-900 border-amber-200',
               ]}
             >
-              Tornado: {readiness.tornadoDoneThisMonth ? 'Done ✓' : 'Due'}
+              Fire: {readiness.fireDoneThisPeriod ? 'Done ✓' : 'Due'}
             </span>
           )}
-          <span
-            class:list={[
-              'text-[11px] font-bold px-2.5 py-1 rounded-full border',
-              readiness.lockdownDoneThisQuarter
-                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                : 'bg-amber-50 text-amber-900 border-amber-200',
-            ]}
-          >
-            Lockdown: {readiness.lockdownDoneThisQuarter ? 'Done ✓' : 'Due'}
-          </span>
+          {readiness.tornadoRequiredNow && (
+            <span
+              class:list={[
+                'text-[11px] font-bold px-2.5 py-1 rounded-full border',
+                readiness.tornadoDoneThisPeriod
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                  : 'bg-amber-50 text-amber-900 border-amber-200',
+              ]}
+            >
+              {tornadoPillLabel}: {readiness.tornadoDoneThisPeriod ? 'Done ✓' : 'Due'}
+            </span>
+          )}
+          {pack.drills.lockdown.frequency !== 'none' && (
+            <span
+              class:list={[
+                'text-[11px] font-bold px-2.5 py-1 rounded-full border',
+                readiness.lockdownDoneThisPeriod
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                  : 'bg-amber-50 text-amber-900 border-amber-200',
+              ]}
+            >
+              Lockdown: {readiness.lockdownDoneThisPeriod ? 'Done ✓' : 'Due'}
+            </span>
+          )}
           <a href="/attendance#drills" class="sl-btn-outline text-xs py-1 px-2.5">Log Drill →</a>
         </div>
       </div>
@@ -520,7 +554,9 @@ const showLaunchChecklist = isDirector && activeChildren.length === 0;
   <!-- Live Classroom Ratios -->
   <section class="mb-6">
     <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-      <h2 class="text-base sm:text-lg font-extrabold text-sl-primary">Live Staff-to-Child Ratios (Ohio OAC 5180:2-12-18)</h2>
+      <h2 class="text-base sm:text-lg font-extrabold text-sl-primary">
+        Live Staff-to-Child Ratios ({isOhio ? `Ohio ${pack.citations.ratios}` : pack.citations.ratios})
+      </h2>
       {isDirector && (
         <a href="/settings" class="text-xs font-bold text-sl-accent hover:underline">Manage Kiosk Tablets →</a>
       )}
@@ -584,7 +620,7 @@ const showLaunchChecklist = isDirector && activeChildren.length === 0;
                 </span>
               </div>
               <div class="flex flex-wrap gap-1.5">
-                {CLASSROOMS.map((room) => {
+                {classrooms.map((room) => {
                   const isCurrent = shift.classroom === room.id;
                   return (
                     <button

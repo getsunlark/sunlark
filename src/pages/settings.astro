@@ -4,10 +4,28 @@ import AppLayout from '@/layouts/AppLayout.astro';
 import { getDb } from '@/db';
 import { families, kioskDevices, member, user } from '@/db/schema';
 import { getOrgInitials, resolveTenantAccent } from '@/lib/brand';
+import { COMPLIANCE_PACKS, resolveTenantCompliance } from '@/lib/compliance';
 
 const org = Astro.locals.organization!;
 const settings = Astro.locals.tenantSettings!;
 const db = getDb(Astro.locals.runtime.env.DB);
+const compliance = resolveTenantCompliance(settings);
+const pack = compliance.pack;
+const hasCustomOverrides = Object.keys(compliance.overrides).length > 0;
+const defaultRoomMap = Object.fromEntries(pack.defaultClassrooms.map((r) => [r.id, r]));
+
+const timezones = [
+  { value: 'America/New_York', label: 'Eastern Time (America/New_York)' },
+  { value: 'America/Chicago', label: 'Central Time (America/Chicago)' },
+  { value: 'America/Denver', label: 'Mountain Time (America/Denver)' },
+  { value: 'America/Phoenix', label: 'Arizona Time (America/Phoenix)' },
+  { value: 'America/Los_Angeles', label: 'Pacific Time (America/Los_Angeles)' },
+  { value: 'America/Anchorage', label: 'Alaska Time (America/Anchorage)' },
+  { value: 'Pacific/Honolulu', label: 'Hawaii Time (Pacific/Honolulu)' },
+];
+if (!timezones.some((tz) => tz.value === compliance.timezone)) {
+  timezones.unshift({ value: compliance.timezone, label: compliance.timezone });
+}
 
 const [devices, orgMembers, orgFamilies] = await Promise.all([
   db
@@ -87,17 +105,17 @@ const tenantAccent = resolveTenantAccent(settings.primaryColor);
     </div>
   </div>
 
-  <!-- Ohio DCY Physical Backup & Outage Readiness (OAC 5180:2-12-15 / -16 / -18) -->
+  <!-- Physical Backup & Outage Readiness -->
   <section class="sl-card p-5 mb-6 border-2 border-red-200 bg-gradient-to-r from-red-50/60 via-white to-sl-infant/40 flex flex-col md:flex-row md:items-center justify-between gap-4">
     <div class="min-w-0">
-      <p class="text-[11px] font-extrabold uppercase tracking-widest text-red-700">
-        Ohio OAC 5180:2-12-15 · 5180:2-12-16 · 5180:2-12-18 Physical Backup
+      <p id="backup-banner-citation" class="text-[11px] font-extrabold uppercase tracking-widest text-red-700">
+        {pack.agencyShortName} · {pack.citations.emergencyBinder} Physical Backup
       </p>
       <h2 class="text-base font-extrabold text-sl-primary mt-0.5">
         Emergency Grab-and-Go Binder &amp; 12-Month Compliance Archive
       </h2>
-      <p class="text-xs text-sl-muted mt-1 max-w-2xl">
-        Print your weekly classroom evacuation rosters (Name + DOB + Allergies + pen-and-paper outage sign-in boxes) and tear-out DCY 01234 EMS cards for each classroom’s Go-Bag, or download a local 12-month retention backup.
+      <p id="backup-banner-desc" class="text-xs text-sl-muted mt-1 max-w-2xl">
+        Print your weekly classroom evacuation rosters (Name + DOB + Allergies + pen-and-paper outage sign-in boxes) and tear-out {pack.forms.emergencyCard} emergency cards for each classroom’s Go-Bag, or download a local 12-month retention backup.
       </p>
     </div>
     <div class="flex flex-wrap gap-2 shrink-0">
@@ -309,6 +327,162 @@ const tenantAccent = resolveTenantAccent(settings.primaryColor);
         </div>
       </div>
 
+      <!-- Jurisdiction & Compliance Pack -->
+      <div class="rounded-2xl border border-sl-line bg-sl-canvas/50 p-4 sm:p-5 space-y-4">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 class="text-base font-extrabold text-sl-primary">Jurisdiction &amp; Compliance Pack</h3>
+            <p class="text-xs text-sl-muted mt-0.5">
+              Select your state licensing framework, timezone, and optional per-classroom ratio or max group overrides.
+            </p>
+          </div>
+          <span
+            id="ratios-override-badge"
+            class:list={[
+              'text-[11px] font-extrabold px-2.5 py-1 rounded-full',
+              hasCustomOverrides ? 'bg-sl-sun text-sl-ink' : 'bg-sl-infant text-sl-primary',
+            ]}
+          >
+            {hasCustomOverrides ? 'Custom Ratio Overrides Active' : 'Using Preset Defaults'}
+          </span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div>
+            <label for="settings-compliance-preset" class="block text-xs font-bold text-sl-muted mb-1">
+              Compliance Pack
+            </label>
+            <select name="compliancePreset" id="settings-compliance-preset" class="sl-input bg-white">
+              {COMPLIANCE_PACKS.map((p) => (
+                <option value={p.id} selected={p.id === pack.id}>
+                  {p.stateName} — {p.agencyShortName}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label for="settings-state-code" class="block text-xs font-bold text-sl-muted mb-1">
+              2-Letter State Code
+            </label>
+            <input
+              name="stateCode"
+              id="settings-state-code"
+              type="text"
+              maxlength="2"
+              pattern="[A-Za-z]{2}"
+              value={pack.id === 'generic_us' ? (settings.stateCode || pack.stateCode) : pack.stateCode}
+              readonly={pack.id !== 'generic_us'}
+              class:list={[
+                'sl-input font-mono uppercase',
+                pack.id !== 'generic_us' ? 'bg-sl-canvas text-sl-primary' : 'bg-white',
+              ]}
+              placeholder="OH"
+            />
+          </div>
+
+          <div>
+            <label for="settings-timezone" class="block text-xs font-bold text-sl-muted mb-1">
+              Center Timezone
+            </label>
+            <select name="timezone" id="settings-timezone" class="sl-input bg-white">
+              {timezones.map((tz) => (
+                <option value={tz.value} selected={tz.value === compliance.timezone}>
+                  {tz.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <!-- Live Compliance Pack Summary -->
+        <div id="compliance-pack-summary" class="rounded-xl border border-sl-line bg-white p-3.5 grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          <div>
+            <div class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">Licensing Agency &amp; Code</div>
+            <div id="summary-agency-statute" class="font-bold text-sl-primary mt-0.5">
+              {pack.agencyName} ({pack.statuteCode})
+            </div>
+            <div id="summary-citations" class="text-sl-muted mt-0.5">
+              Ratios: {pack.citations.ratios} · Binder: {pack.citations.emergencyBinder}
+            </div>
+          </div>
+          <div>
+            <div class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">Safety Drill Cadence</div>
+            <div id="summary-drills" class="text-sl-ink mt-0.5">
+              Fire: {pack.drills.fire.label} · Weather: {pack.drills.tornado.label} · Lockdown: {pack.drills.lockdown.label}
+            </div>
+          </div>
+          <div>
+            <div class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">Required State Forms</div>
+            <div id="summary-forms" class="text-sl-ink mt-0.5">
+              {pack.forms.enrollment} · {pack.forms.medicalStatement} · {pack.forms.healthCarePlan} · {pack.forms.emergencyCard}
+            </div>
+          </div>
+        </div>
+
+        <!-- Per-Classroom Ratio & Max Group Size Overrides -->
+        <div class="pt-2 border-t border-sl-line space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 class="text-sm font-extrabold text-sl-primary">Per-Classroom Ratio &amp; Max Group Size Overrides</h4>
+              <p class="text-[11px] text-sl-muted">
+                Defaults match the active state pack. Tighten ratios anytime for accreditation (e.g., NAEYC) or local room layouts.
+              </p>
+            </div>
+            <button
+              type="button"
+              id="btn-reset-ratios"
+              class="sl-btn-outline text-xs px-3 py-1.5"
+            >
+              Reset to Preset Defaults
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {compliance.classrooms.map((room) => {
+              const defRoom = defaultRoomMap[room.id] ?? room;
+              return (
+                <div class="rounded-xl border border-sl-line bg-white p-3 space-y-2" data-classroom-card={room.id}>
+                  <div>
+                    <div class="text-xs font-extrabold text-sl-primary">{room.id}</div>
+                    <div class="text-[11px] text-sl-muted" data-room-label={room.id}>{room.label}</div>
+                    <div class="text-[10px] font-bold text-sl-accent mt-0.5" data-room-default-hint={room.id}>
+                      Default: 1:{defRoom.ratio} · Max {defRoom.maxGroup}
+                    </div>
+                  </div>
+                  <div class="grid grid-cols-2 gap-2">
+                    <div>
+                      <label class="block text-[10px] font-bold text-sl-muted mb-0.5">Ratio (1:N)</label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="35"
+                        required
+                        value={room.ratio}
+                        data-classroom-ratio={room.id}
+                        class="sl-input text-xs py-1.5"
+                      />
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-sl-muted mb-0.5">Max Group</label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="70"
+                        required
+                        value={room.maxGroup}
+                        data-classroom-max-group={room.id}
+                        class="sl-input text-xs py-1.5"
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
       <div class="pt-4 border-t border-sl-line grid grid-cols-2 sm:grid-cols-6 gap-3">
         <div>
           <label class="block text-xs font-bold text-sl-muted mb-1">Infant ($/wk)</label>
@@ -343,6 +517,13 @@ const tenantAccent = resolveTenantAccent(settings.primaryColor);
   </section>
 
   <script>
+    import {
+      COMPLIANCE_PACK_MAP,
+      type ClassroomId,
+      type ClassroomRatioOverrides,
+      type CompliancePresetId,
+    } from '@/lib/compliance';
+
     document.getElementById('create-kiosk-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const form = e.target as HTMLFormElement;
@@ -495,19 +676,176 @@ const tenantAccent = resolveTenantAccent(settings.primaryColor);
       }
     });
 
+    const presetSelect = document.getElementById('settings-compliance-preset') as HTMLSelectElement | null;
+    const stateCodeInput = document.getElementById('settings-state-code') as HTMLInputElement | null;
+    const tzSelect = document.getElementById('settings-timezone') as HTMLSelectElement | null;
+    const overrideBadge = document.getElementById('ratios-override-badge');
+    const summaryAgency = document.getElementById('summary-agency-statute');
+    const summaryCitations = document.getElementById('summary-citations');
+    const summaryDrills = document.getElementById('summary-drills');
+    const summaryForms = document.getElementById('summary-forms');
+    const bannerCitation = document.getElementById('backup-banner-citation');
+    const bannerDesc = document.getElementById('backup-banner-desc');
+
+    function getSelectedPack() {
+      const id = (presetSelect?.value || 'ohio_dcy') as CompliancePresetId;
+      return COMPLIANCE_PACK_MAP[id] ?? COMPLIANCE_PACK_MAP.ohio_dcy;
+    }
+
+    function computeClassroomOverrides(): ClassroomRatioOverrides {
+      const pack = getSelectedPack();
+      const overrides: ClassroomRatioOverrides = {};
+      for (const defRoom of pack.defaultClassrooms) {
+        const ratioInput = document.querySelector<HTMLInputElement>(
+          `[data-classroom-ratio="${defRoom.id}"]`
+        );
+        const maxInput = document.querySelector<HTMLInputElement>(
+          `[data-classroom-max-group="${defRoom.id}"]`
+        );
+        const ratio = Number(ratioInput?.value || defRoom.ratio);
+        const maxGroup = Number(maxInput?.value || defRoom.maxGroup);
+        if (ratio !== defRoom.ratio || maxGroup !== defRoom.maxGroup) {
+          overrides[defRoom.id as ClassroomId] = { ratio, maxGroup };
+        }
+      }
+      return overrides;
+    }
+
+    function refreshOverrideBadge() {
+      if (!overrideBadge) return;
+      const overrides = computeClassroomOverrides();
+      const hasCustom = Object.keys(overrides).length > 0;
+      overrideBadge.textContent = hasCustom ? 'Custom Ratio Overrides Active' : 'Using Preset Defaults';
+      overrideBadge.className = hasCustom
+        ? 'text-[11px] font-extrabold px-2.5 py-1 rounded-full bg-sl-sun text-sl-ink'
+        : 'text-[11px] font-extrabold px-2.5 py-1 rounded-full bg-sl-infant text-sl-primary';
+    }
+
+    function applyPackToForm(packId: CompliancePresetId, resetRatiosAndTz: boolean) {
+      const pack = COMPLIANCE_PACK_MAP[packId] ?? COMPLIANCE_PACK_MAP.ohio_dcy;
+      const isGeneric = pack.id === 'generic_us';
+
+      if (stateCodeInput) {
+        if (isGeneric) {
+          stateCodeInput.readOnly = false;
+          stateCodeInput.classList.remove('bg-sl-canvas');
+          stateCodeInput.classList.add('bg-white');
+        } else {
+          stateCodeInput.readOnly = true;
+          stateCodeInput.classList.add('bg-sl-canvas');
+          stateCodeInput.classList.remove('bg-white');
+          stateCodeInput.value = pack.stateCode;
+        }
+      }
+
+      if (resetRatiosAndTz && tzSelect) {
+        const hasOption = Array.from(tzSelect.options).some((opt) => opt.value === pack.defaultTimezone);
+        if (!hasOption) {
+          const opt = document.createElement('option');
+          opt.value = pack.defaultTimezone;
+          opt.textContent = pack.defaultTimezone;
+          tzSelect.add(opt, 0);
+        }
+        tzSelect.value = pack.defaultTimezone;
+      }
+
+      if (summaryAgency) summaryAgency.textContent = `${pack.agencyName} (${pack.statuteCode})`;
+      if (summaryCitations) {
+        summaryCitations.textContent = `Ratios: ${pack.citations.ratios} · Binder: ${pack.citations.emergencyBinder}`;
+      }
+      if (summaryDrills) {
+        summaryDrills.textContent = `Fire: ${pack.drills.fire.label} · Weather: ${pack.drills.tornado.label} · Lockdown: ${pack.drills.lockdown.label}`;
+      }
+      if (summaryForms) {
+        summaryForms.textContent = `${pack.forms.enrollment} · ${pack.forms.medicalStatement} · ${pack.forms.healthCarePlan} · ${pack.forms.emergencyCard}`;
+      }
+
+      for (const defRoom of pack.defaultClassrooms) {
+        const hint = document.querySelector(`[data-room-default-hint="${defRoom.id}"]`);
+        const label = document.querySelector(`[data-room-label="${defRoom.id}"]`);
+        if (hint) hint.textContent = `Default: 1:${defRoom.ratio} · Max ${defRoom.maxGroup}`;
+        if (label) label.textContent = defRoom.label;
+
+        if (resetRatiosAndTz) {
+          const ratioInput = document.querySelector<HTMLInputElement>(
+            `[data-classroom-ratio="${defRoom.id}"]`
+          );
+          const maxInput = document.querySelector<HTMLInputElement>(
+            `[data-classroom-max-group="${defRoom.id}"]`
+          );
+          if (ratioInput) ratioInput.value = String(defRoom.ratio);
+          if (maxInput) maxInput.value = String(defRoom.maxGroup);
+        }
+      }
+
+      refreshOverrideBadge();
+    }
+
+    presetSelect?.addEventListener('change', () => {
+      applyPackToForm(presetSelect.value as CompliancePresetId, true);
+    });
+
+    stateCodeInput?.addEventListener('input', () => {
+      if (!stateCodeInput || stateCodeInput.readOnly) return;
+      stateCodeInput.value = stateCodeInput.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 2);
+    });
+
+    document.querySelectorAll('[data-classroom-ratio], [data-classroom-max-group]').forEach((input) => {
+      input.addEventListener('input', refreshOverrideBadge);
+    });
+
+    document.getElementById('btn-reset-ratios')?.addEventListener('click', () => {
+      const pack = getSelectedPack();
+      for (const defRoom of pack.defaultClassrooms) {
+        const ratioInput = document.querySelector<HTMLInputElement>(
+          `[data-classroom-ratio="${defRoom.id}"]`
+        );
+        const maxInput = document.querySelector<HTMLInputElement>(
+          `[data-classroom-max-group="${defRoom.id}"]`
+        );
+        if (ratioInput) ratioInput.value = String(defRoom.ratio);
+        if (maxInput) maxInput.value = String(defRoom.maxGroup);
+      }
+      refreshOverrideBadge();
+    });
+
     document.getElementById('settings-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const form = e.target as HTMLFormElement;
       const fd = new FormData(form);
+      const rawEntries = Object.fromEntries(fd.entries());
+      const overrides = computeClassroomOverrides();
+      const hasCustom = Object.keys(overrides).length > 0;
+
+      const payload: Record<string, unknown> = {
+        ...rawEntries,
+        classroomRatios: hasCustom ? overrides : null,
+        resetClassroomRatios: !hasCustom,
+      };
+      if (typeof payload.stateCode === 'string') {
+        payload.stateCode = payload.stateCode.trim().toUpperCase();
+        if (!payload.stateCode) {
+          delete payload.stateCode;
+        }
+      }
+
       const res = await fetch('/api/tenant/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(Object.fromEntries(fd.entries())),
+        body: JSON.stringify(payload),
       });
       const d = (await res.json()) as { error?: string };
       const msg = document.getElementById('settings-msg');
       if (!msg) return;
       if (res.ok) {
+        const pack = getSelectedPack();
+        if (bannerCitation) {
+          bannerCitation.textContent = `${pack.agencyShortName} · ${pack.citations.emergencyBinder} Physical Backup`;
+        }
+        if (bannerDesc) {
+          bannerDesc.textContent = `Print your weekly classroom evacuation rosters (Name + DOB + Allergies + pen-and-paper outage sign-in boxes) and tear-out ${pack.forms.emergencyCard} emergency cards for each classroom’s Go-Bag, or download a local 12-month retention backup.`;
+        }
+        refreshOverrideBadge();
         msg.textContent = 'Center settings saved!';
         msg.className = 'mb-4 p-3 rounded-xl text-xs font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
         msg.classList.remove('hidden');

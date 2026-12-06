@@ -1,6 +1,96 @@
 import { eq } from 'drizzle-orm';
+import { z } from 'zod';
 import type { AppDb } from '@/db';
 import { ledgerAccounts, member, organization, tenantSettings } from '@/db/schema';
+import {
+  CompliancePresetIdSchema,
+  getCompliancePack,
+  type CompliancePack,
+  type CompliancePresetId,
+} from '@/lib/compliance';
+
+export const StateCodeSchema = z.preprocess(
+  (val) => (typeof val === 'string' ? val.trim().toUpperCase() : val),
+  z
+    .string()
+    .regex(/^[A-Z]{2}$/, 'State code must be a 2-letter uppercase US state code (e.g., OH, PA, TX, CO)')
+);
+
+export const OptionalStateCodeSchema = z.preprocess(
+  (val) => {
+    if (val === null || val === undefined) return undefined;
+    if (typeof val === 'string') {
+      const trimmed = val.trim().toUpperCase();
+      return trimmed === '' ? undefined : trimmed;
+    }
+    return val;
+  },
+  StateCodeSchema.optional()
+);
+
+export function isValidIanaTimezone(tz: string): boolean {
+  const trimmed = tz.trim();
+  if (!trimmed) return false;
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: trimmed });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export const OptionalIanaTimezoneSchema = z.preprocess(
+  (val) => {
+    if (val === null || val === undefined) return undefined;
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      return trimmed === '' ? undefined : trimmed;
+    }
+    return val;
+  },
+  z
+    .string()
+    .refine(isValidIanaTimezone, 'Timezone must be a valid IANA timezone (e.g., America/New_York)')
+    .optional()
+);
+
+export const OptionalCompliancePresetSchema = z.preprocess(
+  (val) => {
+    if (val === null || val === undefined) return undefined;
+    if (typeof val === 'string') {
+      const trimmed = val.trim().toLowerCase();
+      return trimmed === '' ? undefined : trimmed;
+    }
+    return val;
+  },
+  CompliancePresetIdSchema.optional()
+);
+
+export interface ResolvedTenantComplianceDefaults {
+  pack: CompliancePack;
+  compliancePreset: CompliancePresetId;
+  stateCode: string;
+  timezone: string;
+}
+
+export function resolveTenantComplianceDefaults(info: {
+  stateCode?: string;
+  timezone?: string;
+  compliancePreset?: string;
+}): ResolvedTenantComplianceDefaults {
+  const pack = getCompliancePack(info.compliancePreset, info.stateCode);
+  const normalizedState = info.stateCode?.trim().toUpperCase();
+  const stateCode =
+    pack.stateCode === 'US' ? normalizedState || pack.stateCode : pack.stateCode;
+  const timezone = info.timezone?.trim() || pack.defaultTimezone;
+
+  return {
+    pack,
+    compliancePreset: pack.id,
+    stateCode,
+    timezone,
+  };
+}
 
 export const STANDARD_CHART_OF_ACCOUNTS = [
   { code: '1000', name: 'Cash & Business Checking', type: 'asset', normalBalance: 'debit' },
@@ -34,9 +124,13 @@ export async function seedTenantDefaults(
     administratorName?: string;
     ownerName?: string;
     operatingHours?: string;
+    stateCode?: string;
+    timezone?: string;
+    compliancePreset?: string;
   }
 ) {
   const now = new Date().toISOString();
+  const resolved = resolveTenantComplianceDefaults(info);
 
   await db
     .insert(tenantSettings)
@@ -45,6 +139,9 @@ export async function seedTenantDefaults(
       legalName: info.legalName,
       licenseNumber: info.licenseNumber ?? '',
       licensedCapacity: info.licensedCapacity ?? 49,
+      stateCode: resolved.stateCode,
+      timezone: resolved.timezone,
+      compliancePreset: resolved.compliancePreset,
       address: info.address ?? '',
       phone: info.phone ?? '',
       email: info.email ?? '',

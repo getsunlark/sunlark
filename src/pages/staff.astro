@@ -5,12 +5,19 @@ import HiringPipelinePanel from '@/components/HiringPipelinePanel.astro';
 import DocumentVaultCard from '@/components/DocumentVaultCard.astro';
 import { getDb } from '@/db';
 import { employees, employeeTimeLogs, staffComplianceLogs } from '@/db/schema';
-import { CLASSROOMS, formatMoney, formatTime12h, todayIsoDate } from '@/lib/rules';
+import { resolveTenantCompliance } from '@/lib/compliance';
+import { formatMoney, formatTime12h, todayIsoDate } from '@/lib/rules';
 
 const org = Astro.locals.organization!;
+const settings = Astro.locals.tenantSettings;
+const compliance = resolveTenantCompliance(settings);
+const pack = compliance.pack;
+const classrooms = compliance.classrooms;
+const isOhio = pack.id === 'ohio_dcy';
+const bgShort = isOhio ? 'BCI/FBI' : 'Clearance';
 const db = getDb(Astro.locals.runtime.env.DB);
 const orgId = org.id;
-const today = todayIsoDate();
+const today = todayIsoDate(compliance.timezone);
 
 const [allEmployees, timeLogs, complianceLogs] = await Promise.all([
   db.select().from(employees).where(eq(employees.organizationId, orgId)),
@@ -34,7 +41,9 @@ const [allEmployees, timeLogs, complianceLogs] = await Promise.all([
 <AppLayout title="Staff, State Compliance Logs & Timeclock" activeNav="staff">
   <div class="flex flex-col sm:flex-row sm:flex-wrap sm:items-end justify-between gap-3 sm:gap-4 mb-6">
     <div class="min-w-0">
-      <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">Ohio DCY OAC 5180:2-12-08 · Immutable Audit Log · Payroll</p>
+      <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">
+        {isOhio ? 'Ohio DCY OAC 5180:2-12-08 · Immutable Audit Log · Payroll' : `${pack.agencyShortName} · ${pack.statuteCode} · Immutable Audit Log · Payroll`}
+      </p>
       <h1 class="text-2xl sm:text-3xl font-extrabold text-sl-primary mt-0.5">Staff Onboarding, State Compliance &amp; Timeclock</h1>
     </div>
     <div class="grid grid-cols-1 sm:flex sm:flex-wrap gap-2 w-full sm:w-auto">
@@ -71,7 +80,7 @@ const [allEmployees, timeLogs, complianceLogs] = await Promise.all([
               </div>
               <div class="mt-2 text-[11px] text-sl-muted flex flex-wrap gap-x-3 gap-y-1">
                 <span>Room: <strong class="text-sl-ink">{emp.assignedClassroom}</strong></span>
-                <span>OPR: <strong class="text-sl-ink">{emp.oprId ?? 'Pending'}</strong></span>
+                <span>{isOhio ? 'OPR' : pack.staff.registryLabel}: <strong class="text-sl-ink">{emp.oprId ?? 'Pending'}</strong></span>
                 <span>CPR Exp: <strong class="text-sl-ink">{emp.cprExpiresAt ?? 'Not set'}</strong></span>
               </div>
               <div class="flex flex-wrap gap-1.5 mt-2.5 pt-2 border-t border-sl-line/80 text-[10px]">
@@ -82,11 +91,11 @@ const [allEmployees, timeLogs, complianceLogs] = await Promise.all([
                   {emp.dcyEligibleAlone ? '✓ Eligible Alone' : 'Supervised Only'}
                 </span>
                 <span class:list={['px-2 py-0.5 rounded-full font-bold', emp.bciFbiStatus === 'cleared' ? 'bg-sl-infant text-sl-primary' : 'bg-amber-100 text-amber-900']}>
-                  BCI/FBI: {emp.bciFbiStatus}
+                  {bgShort}: {emp.bciFbiStatus}
                 </span>
               </div>
               <details class="mt-2.5 pt-2 border-t border-sl-line/80">
-                <summary class="font-bold text-sl-accent cursor-pointer">Staff Document Vault (CPR, BCI/FBI, TB)</summary>
+                <summary class="font-bold text-sl-accent cursor-pointer">Staff Document Vault (CPR, {bgShort}, TB)</summary>
                 <div class="mt-2">
                   <DocumentVaultCard
                     entityType="employee"
@@ -109,7 +118,7 @@ const [allEmployees, timeLogs, complianceLogs] = await Promise.all([
                 <th class="pb-2 font-bold">Employee</th>
                 <th class="pb-2 font-bold">Classroom / PIN</th>
                 <th class="pb-2 font-bold">Rate</th>
-                <th class="pb-2 font-bold">OPR ID</th>
+                <th class="pb-2 font-bold">{pack.staff.registryLabel}</th>
                 <th class="pb-2 font-bold">State Clearances</th>
                 <th class="pb-2 font-bold">CPR Expiry</th>
               </tr>
@@ -136,7 +145,7 @@ const [allEmployees, timeLogs, complianceLogs] = await Promise.all([
                         {emp.dcyEligibleAlone ? '✓ Eligible Alone' : 'Supervised Only'}
                       </span>
                       <span class:list={['px-2 py-0.5 rounded-full font-bold', emp.bciFbiStatus === 'cleared' ? 'bg-sl-infant text-sl-primary' : 'bg-amber-100 text-amber-900']}>
-                        BCI/FBI: {emp.bciFbiStatus}
+                        {bgShort}: {emp.bciFbiStatus}
                       </span>
                     </div>
                   </td>
@@ -225,8 +234,8 @@ const [allEmployees, timeLogs, complianceLogs] = await Promise.all([
         </select>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <select name="category" class="sl-input text-xs">
-            <option value="background_check">BCI/FBI Background Check</option>
-            <option value="opr_verification">OPR Verification</option>
+            <option value="background_check">{isOhio ? 'BCI/FBI Background Check' : pack.staff.backgroundCheckLabel}</option>
+            <option value="opr_verification">{isOhio ? 'OPR Verification' : `${pack.staff.registryLabel} Verification`}</option>
             <option value="cpr_first_aid">CPR / First Aid Renewal</option>
             <option value="tb_immunization">TB / MMR / Tdap</option>
             <option value="eprp_annual">Annual EPRP Review</option>
@@ -338,7 +347,7 @@ const [allEmployees, timeLogs, complianceLogs] = await Promise.all([
           <div>
             <label class="block text-xs font-bold text-sl-muted mb-1">Classroom</label>
             <select name="assignedClassroom" class="sl-input">
-              {CLASSROOMS.map((c) => <option value={c.id}>{c.id}</option>)}
+              {classrooms.map((c) => <option value={c.id}>{c.id}</option>)}
               <option value="Office / Float">Office / Float</option>
             </select>
           </div>
@@ -359,7 +368,7 @@ const [allEmployees, timeLogs, complianceLogs] = await Promise.all([
             <input name="kioskPin" required pattern="\d{4,6}" inputmode="numeric" class="sl-input" />
           </div>
           <div>
-            <label class="block text-xs font-bold text-sl-muted mb-1">OPR ID</label>
+            <label class="block text-xs font-bold text-sl-muted mb-1">{pack.staff.registryLabel}</label>
             <input name="oprId" class="sl-input" />
           </div>
         </div>

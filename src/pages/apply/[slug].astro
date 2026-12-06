@@ -11,6 +11,7 @@ import {
 } from '@/db/hiring-schema';
 import { organization, tenantSettings } from '@/db/schema';
 import { resolveTenantAccent } from '@/lib/brand';
+import { resolveTenantCompliance } from '@/lib/compliance';
 import { todayIsoDate } from '@/lib/rules';
 
 const { slug } = Astro.params;
@@ -30,7 +31,12 @@ const [settings] = await db
   .limit(1);
 
 const centerName = settings?.legalName || org.name;
-const today = todayIsoDate();
+const compliance = resolveTenantCompliance(settings);
+const pack = compliance.pack;
+const isOhio = pack.id === 'ohio_dcy';
+const stateQualifier = isOhio ? 'Ohio' : pack.stateName === 'United States (Generic)' ? 'State' : pack.stateName;
+const bgCheckText = isOhio ? 'BCI/FBI' : pack.staff.backgroundCheckLabel;
+const today = todayIsoDate(compliance.timezone);
 ---
 
 <AppLayout title={`Employment Application — ${centerName}`} fullScreen={true} pwaMode="none">
@@ -45,7 +51,7 @@ const today = todayIsoDate();
         />
         <div class="min-w-0">
           <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">
-            Online Employment Application · Ohio DCY Licensed Center
+            Online Employment Application · {pack.agencyShortName} Licensed Center
           </p>
           <h1 style={`color: ${resolveTenantAccent(settings?.primaryColor)}`} class="text-2xl font-extrabold text-sl-primary leading-tight mt-0.5">{centerName}</h1>
           <p class="text-xs text-sl-muted mt-1">
@@ -69,7 +75,7 @@ const today = todayIsoDate();
           Privacy Notice: Do NOT include a Social Security number (SSN) or medical history anywhere on this application.
         </p>
         <p class="text-xs text-amber-900/90">
-          Ohio DCY background checks (BCI/FBI), Ohio Professional Registry (OPR) verification, and medical/TB documentation are collected only after a conditional offer of employment.
+          {pack.agencyShortName} background checks ({bgCheckText}), {pack.staff.registryFullName} verification, and medical/TB documentation are collected only after a conditional offer of employment.
         </p>
       </div>
 
@@ -113,7 +119,7 @@ const today = todayIsoDate();
               <label class="block text-xs font-bold text-sl-muted mb-1" for="address">
                 Current Mailing Address *
               </label>
-              <input id="address" name="address" required autocomplete="street-address" class="sl-input" placeholder="Street, Apt, City, OH ZIP" />
+              <input id="address" name="address" required autocomplete="street-address" class="sl-input" placeholder={isOhio ? 'Street, Apt, City, OH ZIP' : `Street, Apt, City, ${pack.stateCode === 'US' ? 'State' : pack.stateCode} ZIP`} />
             </div>
             <div class="sm:col-span-2 rounded-xl bg-sl-canvas/70 border border-sl-line p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <span class="text-xs font-bold text-sl-ink">
@@ -240,19 +246,25 @@ const today = todayIsoDate();
           </div>
         </section>
 
-        <!-- 3. Education, Ohio Qualifying Pathways & Credentials -->
+        <!-- 3. Education, Qualifying Pathways & Credentials -->
         <section class="pt-6 border-t border-sl-line">
           <h2 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent mb-3">
-            3. Education, Ohio Qualifying Pathways &amp; Credentials
+            3. Education, {stateQualifier} Qualifying Pathways &amp; Credentials
           </h2>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
             <div>
               <label class="block text-xs font-bold text-sl-muted mb-1" for="highestEducation">
-                Highest Education / Ohio Qualifying Pathway *
+                Highest Education / {isOhio ? 'Ohio' : 'State'} Qualifying Pathway *
               </label>
               <select id="highestEducation" name="highestEducation" required class="sl-input">
                 {EDUCATION_OPTIONS.map((opt) => (
-                  <option value={opt}>{opt}</option>
+                  <option value={opt}>
+                    {isOhio
+                      ? opt
+                      : opt
+                          .replace('Ohio DCY Minimum', `${pack.agencyShortName} Minimum`)
+                          .replace('Ohio Career-Technical', 'State Career-Technical')}
+                  </option>
                 ))}
               </select>
             </div>
@@ -260,13 +272,13 @@ const today = todayIsoDate();
               <label class="block text-xs font-bold text-sl-muted mb-1" for="schoolOrProgram">
                 School, College, or Training Program
               </label>
-              <input id="schoolOrProgram" name="schoolOrProgram" class="sl-input" placeholder="e.g., Cuyahoga Community College (ECE)" />
+              <input id="schoolOrProgram" name="schoolOrProgram" class="sl-input" placeholder={isOhio ? 'e.g., Cuyahoga Community College (ECE)' : 'e.g., Community College / University (ECE)'} />
             </div>
           </div>
 
           <div class="mb-4">
             <label class="block text-xs font-bold text-sl-muted mb-2">
-              Current Ohio DCY Credentials &amp; Trainings (check any currently held)
+              Current {pack.agencyShortName} Credentials &amp; Trainings (check any currently held)
             </label>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {CREDENTIAL_OPTIONS.map((cred) => (
@@ -281,12 +293,12 @@ const today = todayIsoDate();
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div class="rounded-xl bg-sl-canvas/70 border border-sl-line p-3.5 flex items-center justify-between gap-2">
               <div>
-                <p class="text-xs font-bold text-sl-ink">Ohio Professional Registry (OPR) Profile?</p>
-                <p class="text-[11px] text-sl-muted">OCCRRA / Ohio Workforce Registry</p>
+                <p class="text-xs font-bold text-sl-ink">{pack.staff.registryFullName} Profile?</p>
+                <p class="text-[11px] text-sl-muted">{isOhio ? 'OCCRRA / Ohio Workforce Registry' : `${stateQualifier} Workforce Registry`}</p>
               </div>
               <label class="inline-flex items-center gap-2 text-xs font-bold cursor-pointer">
                 <input type="checkbox" name="hasOprProfile" class="accent-sl-primary h-4 w-4" />
-                Yes, I have an OPR
+                {isOhio ? 'Yes, I have an OPR' : `Yes, I have a ${pack.staff.registryLabel}`}
               </label>
             </div>
             <div>
@@ -403,7 +415,7 @@ const today = todayIsoDate();
               I certify that all information provided in this application is true, accurate, and complete to the best of my knowledge. I understand that any false statement or material omission may result in disqualification from employment or termination if hired.
             </p>
             <p>
-              I understand that employment in an Ohio Department of Children and Youth (DCY) licensed childcare center (OAC 5180:2-12) requires post-offer verification of my Ohio Professional Registry (OPR) profile, BCI &amp; FBI criminal background checks, required health/immunization documentation, and preliminary DCY approval prior to caring for children unsupervised.
+              I understand that employment in {isOhio ? 'an Ohio Department of Children and Youth (DCY)' : `a ${pack.agencyName}`} licensed childcare center ({pack.statuteCode}) requires post-offer verification of my {pack.staff.registryFullName} profile, {isOhio ? 'BCI & FBI criminal background checks' : pack.staff.backgroundCheckLabel}, required health/immunization documentation, and preliminary {isOhio ? 'DCY' : pack.agencyShortName} approval prior to caring for children unsupervised.
             </p>
             <label class="flex items-start gap-2.5 pt-1 font-bold text-sl-primary cursor-pointer">
               <input id="certifiedTruthful" name="certifiedTruthful" type="checkbox" required class="accent-sl-primary h-4 w-4 mt-0.5 shrink-0" />

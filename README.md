@@ -25,7 +25,8 @@ Built on **Astro 5**, **Cloudflare Workers**, **Cloudflare D1 (SQLite)**, **Clou
 
 ## Key Features
 
-- **Live Classroom Ratios & Capacity (`/dashboard`):** Real-time staff-to-child ratios (Ohio OAC 5180:2-12-18 bands: Infants 1:5, Toddlers 1:7, Preschool 1:12, School-Age 1:18) updated automatically by front-desk check-ins and staff clock-ins.
+- **Live Classroom Ratios & Capacity (`/dashboard`):** Real-time staff-to-child ratios updated automatically by front-desk check-ins and staff clock-ins, powered by your center's state compliance pack.
+- **Multistate Compliance Packs & Custom Ratios:** Built-in regulatory presets for **Ohio (DCY)**, **Pennsylvania (DHS OCDEL)**, **Texas (HHSC CCR)**, and **Generic / Custom US** (with per-classroom ratio and group-size overrides in Settings). Want to add another state? See [Adding a State Compliance Pack](./docs/adding-a-state.md).
 - **Zero-Trust Front-Desk Kiosk PWA (`/kiosk/`):** Installable tablet check-in app paired via a revocable 8-character one-time code (`HttpOnly; SameSite=Strict` cookie). Families check in with a 4-digit PIN; restricted-pickup alerts are enforced; director pages, billing, and books stay completely locked out.
 - **Online Enrollment & Family Portal (`/enroll/[slug]`, `/portal`):** Public online intake applications, director approval queue, 30-day immunization tracking, versioned signed attendance schedules, Today at School daily care logs & opt-in photo sharing (Family Circle), and printable IRS Form 2441 tax receipts (`/receipts/[id]`).
 - **Ohio KinderConnect & PFCC Auditing (`/attendance`):** Weekly KinderConnect CSV import with automatic late-pickup detection, 60-minute strike tracking, PFCC 0-hour copayment waivers (OAC 5180:6-1-09), and a certified KinderBridge API adapter.
@@ -129,6 +130,7 @@ Role-based operations manuals live in [`docs/`](./docs/README.md):
 - [Employee / Teacher Guide](./docs/employee-guide.md)
 - [Parent / Family Guide](./docs/parent-guide.md)
 - [Owner, CPA & State Licensing Inspector Guide](./docs/owner-cpa-inspector-guide.md)
+- [Adding a State Compliance Pack](./docs/adding-a-state.md) (contributor guide)
 
 ---
 

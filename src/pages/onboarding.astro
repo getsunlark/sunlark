@@ -1,5 +1,6 @@
 ---
 import AppLayout from '@/layouts/AppLayout.astro';
+import { COMPLIANCE_PACKS } from '@/lib/compliance';
 import { getSunlarkEdition } from '@/lib/entitlements';
 
 if (!Astro.locals.user) {
@@ -9,8 +10,17 @@ if (!Astro.locals.user) {
 const isCloud = getSunlarkEdition(Astro.locals.runtime.env) === 'cloud';
 const user = Astro.locals.user;
 const origin = Astro.url.origin;
+const compliancePackOptions = COMPLIANCE_PACKS.map((p) => ({
+  id: p.id,
+  stateCode: p.stateCode,
+  stateName: p.stateName,
+  defaultTimezone: p.defaultTimezone,
+  agencyShortName: p.agencyShortName,
+  statuteCode: p.statuteCode,
+  ratiosCitation: p.citations.ratios,
+}));
 const timezones = [
-  { value: 'America/New_York', label: 'Eastern Time (Ohio / America/New_York)' },
+  { value: 'America/New_York', label: 'Eastern Time (America/New_York)' },
   { value: 'America/Chicago', label: 'Central Time (America/Chicago)' },
   { value: 'America/Denver', label: 'Mountain Time (America/Denver)' },
   { value: 'America/Phoenix', label: 'Arizona Time (America/Phoenix)' },
@@ -140,6 +150,44 @@ const timezones = [
               />
             </div>
 
+            <div class="sm:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-4 rounded-xl border border-sl-line bg-sl-canvas/60 p-3.5">
+              <div class="sm:col-span-2">
+                <label for="org-compliance-preset" class="block text-xs font-bold text-sl-primary mb-1">
+                  Compliance Pack / Jurisdiction *
+                </label>
+                <select name="compliancePreset" id="org-compliance-preset" class="sl-input bg-white">
+                  {COMPLIANCE_PACKS.map((pack) => (
+                    <option value={pack.id} selected={pack.id === 'ohio_dcy'}>
+                      {pack.stateName} — {pack.agencyShortName} ({pack.statuteCode})
+                    </option>
+                  ))}
+                </select>
+                <p id="compliance-pack-note" class="text-[11px] text-sl-muted mt-1">
+                  Sets state ratios, drill cadence, and licensing forms. You can customize ratios anytime in Settings.
+                </p>
+              </div>
+
+              <div>
+                <label for="org-state-code" class="block text-xs font-bold text-sl-primary mb-1">
+                  2-Letter State Code *
+                </label>
+                <input
+                  name="stateCode"
+                  id="org-state-code"
+                  type="text"
+                  maxlength="2"
+                  pattern="[A-Za-z]{2}"
+                  value="OH"
+                  readonly
+                  class="sl-input font-mono uppercase bg-sl-canvas text-sl-primary"
+                  placeholder="OH"
+                />
+                <p id="state-code-note" class="text-[11px] text-sl-muted mt-1">
+                  Auto-synced to preset.
+                </p>
+              </div>
+            </div>
+
             <div>
               <label for="org-timezone" class="block text-xs font-bold text-sl-primary mb-1">
                 Center Timezone
@@ -150,7 +198,7 @@ const timezones = [
                 ))}
               </select>
               <p id="tz-detected-note" class="text-[11px] text-sl-muted mt-1">
-                Auto-detected from your browser for accurate late-pickup timestamps.
+                Auto-filled from compliance pack or browser timezone.
               </p>
             </div>
 
@@ -313,6 +361,10 @@ const timezones = [
                 <dd id="sum-tz" class="font-bold text-sl-ink">—</dd>
               </div>
               <div>
+                <dt class="text-sl-muted text-xs">Compliance Pack &amp; State</dt>
+                <dd id="sum-compliance" class="font-bold text-sl-ink">—</dd>
+              </div>
+              <div>
                 <dt class="text-sl-muted text-xs">License Number</dt>
                 <dd id="sum-license" class="font-bold text-sl-ink">Pending License</dd>
               </div>
@@ -330,7 +382,7 @@ const timezones = [
                 <span class="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-[#E4F4EC] text-[#115E3C]">$0 Due Today</span>
               </div>
               <ul class="mt-2.5 space-y-1.5 text-xs text-sl-ink">
-                <li>✓ Creates an isolated database workspace, Ohio OAC 5180:2-12-18 ratios, and standard Chart of Accounts.</li>
+                <li>✓ Creates an isolated database workspace, <span data-sum-ratios>Ohio DCY (OAC 5180:2-12-18)</span> ratios, and standard Chart of Accounts.</li>
                 <li>✓ Choose Home Starter ($29/mo ≤12 children) or Licensed Center Core ($79/mo) anytime in Plan &amp; Add-Ons.</li>
                 <li>✓ <strong>Safety Guarantee:</strong> Emergency Binder, Front-Desk Kiosk, Live Ratios &amp; 12-Month Export are never locked.</li>
               </ul>
@@ -342,7 +394,7 @@ const timezones = [
                 <span class="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-[#E4F4EC] text-[#115E3C]">AGPL-3.0</span>
               </div>
               <ul class="mt-2.5 space-y-1.5 text-xs text-sl-ink">
-                <li>✓ Creates an isolated database workspace, Ohio OAC 5180:2-12-18 ratios, and standard Chart of Accounts.</li>
+                <li>✓ Creates an isolated database workspace, <span data-sum-ratios>Ohio DCY (OAC 5180:2-12-18)</span> ratios, and standard Chart of Accounts.</li>
                 <li>✓ Unlimited enrolled children, classrooms, staff, and family accounts with zero per-seat fees.</li>
                 <li>✓ <strong>Safety Guarantee:</strong> Emergency Binder, Front-Desk Kiosk, Live Ratios &amp; 12-Month Export stay unlocked.</li>
               </ul>
@@ -381,13 +433,17 @@ const timezones = [
     </p>
   </div>
 
-  <script define:vars={{ origin, isCloud }}>
+  <script define:vars={{ origin, isCloud, compliancePackOptions }}>
     const form = document.getElementById('ob-form');
     const errEl = document.getElementById('ob-err');
     const nameInput = document.getElementById('org-name');
     const slugInput = document.getElementById('org-slug');
     const legalInput = document.getElementById('org-legal-name');
     const slugPreview = document.getElementById('slug-preview');
+    const presetSelect = document.getElementById('org-compliance-preset');
+    const stateCodeInput = document.getElementById('org-state-code');
+    const stateCodeNote = document.getElementById('state-code-note');
+    const packNote = document.getElementById('compliance-pack-note');
     const tzSelect = document.getElementById('org-timezone');
     const tzNote = document.getElementById('tz-detected-note');
     const licenseInput = document.getElementById('org-license');
@@ -396,6 +452,75 @@ const timezones = [
     const submitBtn = document.getElementById('btn-submit-ob');
     const spinner = document.getElementById('ob-spinner');
     const submitLabel = document.getElementById('ob-submit-label');
+
+    const packMap = Object.fromEntries(compliancePackOptions.map((p) => [p.id, p]));
+    let customGenericStateCode = '';
+
+    function ensureTimezoneOption(tz) {
+      if (!tz || !tzSelect) return;
+      const hasOption = Array.from(tzSelect.options).some((opt) => opt.value === tz);
+      if (!hasOption) {
+        const opt = document.createElement('option');
+        opt.value = tz;
+        opt.textContent = tz;
+        tzSelect.prepend(opt);
+      }
+      tzSelect.value = tz;
+    }
+
+    function syncComplianceControls({ updateTimezone = true } = {}) {
+      const presetId = presetSelect?.value || 'ohio_dcy';
+      const pack = packMap[presetId] || packMap.ohio_dcy;
+      if (!pack) return;
+
+      const isGeneric = pack.id === 'generic_us';
+      if (stateCodeInput) {
+        if (isGeneric) {
+          stateCodeInput.readOnly = false;
+          stateCodeInput.classList.remove('bg-sl-canvas');
+          stateCodeInput.classList.add('bg-white');
+          stateCodeInput.placeholder = 'CO';
+          stateCodeInput.value = customGenericStateCode || '';
+        } else {
+          stateCodeInput.readOnly = true;
+          stateCodeInput.classList.add('bg-sl-canvas');
+          stateCodeInput.classList.remove('bg-white');
+          stateCodeInput.value = pack.stateCode;
+        }
+      }
+
+      if (stateCodeNote) {
+        stateCodeNote.textContent = isGeneric
+          ? 'Enter your 2-letter state (e.g. CO) or leave blank for US.'
+          : `Auto-synced to ${pack.stateName} (${pack.stateCode}).`;
+      }
+
+      if (packNote) {
+        packNote.textContent = `${pack.agencyShortName} · Ratios: ${pack.ratiosCitation}. Editable later in Settings.`;
+      }
+
+      if (licenseInput && !pendingToggle?.checked) {
+        const st = (isGeneric ? customGenericStateCode || 'US' : pack.stateCode) || 'OH';
+        licenseInput.placeholder = `e.g., ${st}-2026-4410`;
+      }
+
+      if (updateTimezone && tzSelect) {
+        ensureTimezoneOption(pack.defaultTimezone);
+        if (tzNote) {
+          tzNote.textContent = `Preset default for ${pack.stateName}: ${pack.defaultTimezone}`;
+        }
+      }
+    }
+
+    presetSelect?.addEventListener('change', () => {
+      syncComplianceControls({ updateTimezone: true });
+    });
+
+    stateCodeInput?.addEventListener('input', () => {
+      if (!stateCodeInput || stateCodeInput.readOnly) return;
+      stateCodeInput.value = stateCodeInput.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 2);
+      customGenericStateCode = stateCodeInput.value;
+    });
 
     const stepPanels = [
       document.getElementById('ob-step-1'),
@@ -424,18 +549,12 @@ const timezones = [
       if (slugPreview) slugPreview.textContent = `${origin}/enroll/${val}`;
     }
 
-    // Auto-detect browser timezone
+    // Auto-detect browser timezone on initial load, then sync compliance state controls
+    syncComplianceControls({ updateTimezone: false });
     try {
       const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
       if (detected && tzSelect) {
-        const hasOption = Array.from(tzSelect.options).some((opt) => opt.value === detected);
-        if (!hasOption) {
-          const opt = document.createElement('option');
-          opt.value = detected;
-          opt.textContent = `${detected} (Auto-detected)`;
-          tzSelect.prepend(opt);
-        }
-        tzSelect.value = detected;
+        ensureTimezoneOption(detected);
         if (tzNote) tzNote.textContent = `Auto-detected: ${detected}`;
       }
     } catch {
@@ -516,13 +635,27 @@ const timezones = [
         const sumLegal = document.getElementById('sum-legal');
         const sumSlug = document.getElementById('sum-slug');
         const sumTz = document.getElementById('sum-tz');
+        const sumCompliance = document.getElementById('sum-compliance');
         const sumLicense = document.getElementById('sum-license');
         const sumCap = document.getElementById('sum-capacity');
+
+        const presetId = presetSelect?.value || 'ohio_dcy';
+        const pack = packMap[presetId] || packMap.ohio_dcy;
+        const resolvedState =
+          pack?.id === 'generic_us'
+            ? (stateCodeInput?.value.trim().toUpperCase() || 'US')
+            : (pack?.stateCode || 'OH');
 
         if (sumName) sumName.textContent = nameInput?.value.trim() || '—';
         if (sumLegal) sumLegal.textContent = legalInput?.value.trim() || '—';
         if (sumSlug) sumSlug.textContent = `${origin}/enroll/${slugInput?.value.trim() || ''}`;
-        if (sumTz) sumTz.textContent = tzSelect?.value || 'America/New_York';
+        if (sumTz) sumTz.textContent = tzSelect?.value || pack?.defaultTimezone || 'America/New_York';
+        if (sumCompliance && pack) {
+          sumCompliance.textContent = `${pack.agencyShortName} (${resolvedState} · ${pack.statuteCode})`;
+        }
+        document.querySelectorAll('[data-sum-ratios]').forEach((el) => {
+          if (pack) el.textContent = `${pack.agencyShortName} (${pack.ratiosCitation})`;
+        });
         if (sumLicense) {
           const lic = pendingToggle?.checked ? '' : (licenseInput?.value.trim() || '');
           sumLicense.textContent = lic || 'Pending License (can add later)';
@@ -535,6 +668,7 @@ const timezones = [
       const nameVal = nameInput?.value.trim() || '';
       const slugVal = slugInput?.value.trim() || '';
       const legalVal = legalInput?.value.trim() || '';
+      const stateVal = stateCodeInput?.value.trim().toUpperCase() || '';
       if (nameVal.length < 2) {
         showError('Please enter your center display name (at least 2 characters).');
         nameInput?.focus();
@@ -548,6 +682,11 @@ const timezones = [
       if (legalVal.length < 2) {
         showError('Please enter your full legal business name for receipts and agreements.');
         legalInput?.focus();
+        return;
+      }
+      if (stateVal !== '' && !/^[A-Z]{2}$/.test(stateVal)) {
+        showError('State code must be a 2-letter US state code (e.g., OH, PA, TX, CO).');
+        stateCodeInput?.focus();
         return;
       }
       goToStep(2);
@@ -589,6 +728,12 @@ const timezones = [
         const payload = Object.fromEntries(fd.entries());
         if (pendingToggle?.checked) {
           payload.licenseNumber = '';
+        }
+        if (typeof payload.stateCode === 'string') {
+          payload.stateCode = payload.stateCode.trim().toUpperCase();
+          if (!payload.stateCode) {
+            delete payload.stateCode;
+          }
         }
 
         const res = await fetch('/api/tenant/setup', {

@@ -13,3 +13,6 @@ Welcome to the complete operations manual for **Sunlark**. Choose your role belo
 * **Multi-Tenant Isolation:** Every daycare center operates in its own isolated organization (`organization_id`) with its own Chart of Accounts, tuition schedule, staff files, and paired tablets.
 * **Parent & Admin Portal PWA (`/`):** Protected by Better Auth email/password sessions with role-based access (`owner`, `admin`, `staff`, `parent`). Parents can only view their own linked family and Form 2441 tax receipts.
 * **Front Desk Kiosk PWA (`/kiosk/`):** Separate installable tablet app bound via a revocable one-time pairing code (`HttpOnly; SameSite=Strict` device token). It holds **no** admin session and can never access dashboards, billing, or books.
+
+## Developer & Contributor Guides
+* **[Adding a State Compliance Pack](./adding-a-state.md):** Three-step guide to authoring, registering, and testing new state licensing presets under `src/lib/compliance/`.
