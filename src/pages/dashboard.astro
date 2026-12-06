@@ -1,4 +1,5 @@
 ---
+import { getWorkerEnv } from '@/lib/cf-env';
 import { desc, eq, isNull } from 'drizzle-orm';
 import AppLayout from '@/layouts/AppLayout.astro';
 import {
@@ -54,7 +55,7 @@ const readinessHeading = isOhio
       : `${pack.stateName} Inspection Readiness Score`;
 const tornadoPillLabel = isOhio ? 'Tornado' : pack.id === 'generic_us' ? 'Weather' : 'Weather/Tornado';
 
-const scoped = createScopedDb(Astro.locals.runtime.env.DB, {
+const scoped = createScopedDb(getWorkerEnv(Astro.locals).DB, {
   organizationId: org.id,
   role: normalizeScopedRole(Astro.locals.memberRole),
   userId: user.id,
@@ -166,7 +167,7 @@ const scoreRingStroke = readiness.score >= 85 ? '#047857' : readiness.score >= 6
 const scoreCircumference = 2 * Math.PI * 26;
 const scoreDashOffset = scoreCircumference - (Math.max(0, Math.min(100, readiness.score)) / 100) * scoreCircumference;
 
-const isCloud = getSunlarkEdition(Astro.locals.runtime.env) === 'cloud';
+const isCloud = getSunlarkEdition(getWorkerEnv(Astro.locals)) === 'cloud';
 const publicEnrollPath = `/enroll/${org.slug}`;
 const showLaunchChecklist = isDirector && activeChildren.length === 0;
 ---

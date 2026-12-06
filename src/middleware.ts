@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import { defineMiddleware } from 'astro:middleware';
 import { getDb } from '@/db';
 import { createAuth } from '@/lib/auth';
@@ -106,7 +107,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
 
   // Authenticate via Better Auth
   const isOptionalAuth = OPTIONAL_AUTH_EXACT.has(pathname);
-  const auth = createAuth(context.locals.runtime.env, context.url.origin);
+  const auth = createAuth(getWorkerEnv(context.locals), context.url.origin);
   const sessionData = await auth.api.getSession({
     headers: context.request.headers,
   });
@@ -128,7 +129,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
     activeOrganizationId: (sessionData.session as { activeOrganizationId?: string | null }).activeOrganizationId ?? null,
   };
 
-  const db = getDb(context.locals.runtime.env.DB);
+  const db = getDb(getWorkerEnv(context.locals).DB);
   const resolved = await resolveUserOrganization(db, sessionData.user.id, context.locals.session.activeOrganizationId);
 
   context.locals.memberships = resolved.memberships;
@@ -202,7 +203,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
     !isSafetyExemptPath(pathname) &&
     !BILLING_WRITE_EXEMPT_API_PREFIXES.some((p) => pathname.startsWith(p))
   ) {
-    const entitlements = await getOrgEntitlements(db, resolved.activeOrg.id, context.locals.runtime.env);
+    const entitlements = await getOrgEntitlements(db, resolved.activeOrg.id, getWorkerEnv(context.locals));
     if (!isWriteAllowed(entitlements, pathname)) {
       return Response.json(
         {

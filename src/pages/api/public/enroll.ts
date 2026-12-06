@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -37,7 +38,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     }
 
     const d = parsed.data;
-    const db = getDb(locals.runtime.env.DB);
+    const db = getDb(getWorkerEnv(locals).DB);
     const [org] = await db.select().from(organization).where(eq(organization.slug, d.orgSlug)).limit(1);
     if (!org) return Response.json({ error: 'Daycare center not found.' }, { status: 404 });
 
@@ -149,7 +150,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
     const centerName = settings?.legalName || org.name;
     if (d.primaryEmail) {
-      await sendTransactionalEmail(locals.runtime.env, {
+      await sendTransactionalEmail(getWorkerEnv(locals), {
         to: d.primaryEmail,
         replyTo: settings?.email || undefined,
         fromName: centerName,
@@ -159,7 +160,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       });
     }
     if (settings?.email) {
-      await sendTransactionalEmail(locals.runtime.env, {
+      await sendTransactionalEmail(getWorkerEnv(locals), {
         to: settings.email,
         fromName: centerName,
         subject: `New Online Enrollment: ${d.fullLegalName}`,

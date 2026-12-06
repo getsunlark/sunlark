@@ -1,4 +1,5 @@
 ---
+import { getWorkerEnv } from '@/lib/cf-env';
 import { getDb } from '@/db';
 import { getOrgEntitlements, getSunlarkEdition, type OrgEntitlements } from '@/lib/entitlements';
 
@@ -9,7 +10,7 @@ interface Props {
 
 const { entitlements: providedEntitlements, placement = 'below-header' } = Astro.props;
 
-const isCloud = getSunlarkEdition(Astro.locals.runtime.env) === 'cloud';
+const isCloud = getSunlarkEdition(getWorkerEnv(Astro.locals)) === 'cloud';
 
 // STRICT RBAC: Director-ONLY banner — NEVER rendered for staff or parent!
 const memberRole = Astro.locals.memberRole;
@@ -19,8 +20,8 @@ const org = Astro.locals.organization;
 let entitlements: OrgEntitlements | null = providedEntitlements ?? null;
 if (isCloud && isDirector && org && !entitlements) {
   try {
-    const db = getDb(Astro.locals.runtime.env.DB);
-    entitlements = await getOrgEntitlements(db, org.id, Astro.locals.runtime.env);
+    const db = getDb(getWorkerEnv(Astro.locals).DB);
+    entitlements = await getOrgEntitlements(db, org.id, getWorkerEnv(Astro.locals));
   } catch {
     entitlements = null;
   }

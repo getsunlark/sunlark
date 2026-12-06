@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { desc } from 'drizzle-orm';
 import {
@@ -31,7 +32,7 @@ export const GET: APIRoute = async ({ locals }) => {
   }
 
   try {
-    const scoped = createScopedDb(locals.runtime.env.DB, {
+    const scoped = createScopedDb(getWorkerEnv(locals).DB, {
       organizationId: locals.organization.id,
       role,
       userId: locals.user.id,

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import type { AppDb } from '@/db';
 import { ledgerAccounts, tenantSettings } from '@/db/schema';
 import {

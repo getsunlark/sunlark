@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 
 const BASE = process.env.ERP_TEST_URL || 'http://localhost:8794';
 

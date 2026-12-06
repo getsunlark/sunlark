@@ -15,28 +15,39 @@ concurrency:
 
 jobs:
   check:
-    name: Typecheck, Unit Tests & Build
+    name: API Auth, Typecheck, Unit Tests & Build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
         with:
-          node-version: 22
-          cache: npm
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
 
       - name: Install dependencies
-        run: npm ci
+        run: bun install --frozen-lockfile
+
+      - name: Static API auth guardrail
+        run: bun run check:api-auth
 
       - name: Typecheck
-        run: npm run typecheck
+        run: bun run typecheck
 
-      - name: Run unit tests
+      - name: Run unit tests (including SQLite migrations)
         env:
           TZ: UTC
-        run: npm run test:unit
+        run: bun run test:unit
 
       - name: Build application
-        run: npm run build
+        run: bun run build
+
+      - name: Client bundle leak guardrail
+        run: bun run check:client-bundle
+
+      - name: Wrangler deploy dry-run
+        run: bunx --bun wrangler deploy --dry-run

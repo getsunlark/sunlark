@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
@@ -44,7 +45,7 @@ const KioskSchema = z.discriminatedUnion('action', [
 
 export const POST: APIRoute = async ({ request, locals }) => {
   try {
-    const db = getDb(locals.runtime.env.DB);
+    const db = getDb(getWorkerEnv(locals).DB);
     // Strict Zero-Trust Kiosk Device Verification — scoped ONLY to paired organizationId
     const kiosk = await verifyKioskRequest(db, request);
     if (!kiosk) {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import { getKinderBridgeStatus, parseKinderConnectCsv } from '@/lib/kinderbridge';
 
 describe('Ohio KinderConnect CSV Parser & KinderBridge Adapter', () => {

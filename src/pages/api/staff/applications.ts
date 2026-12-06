@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { and, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -59,7 +60,7 @@ export const GET: APIRoute = async ({ request, locals }) => {
   if (denied) return denied;
 
   const orgId = locals.organization!.id;
-  const db = getDb(locals.runtime.env.DB);
+  const db = getDb(getWorkerEnv(locals).DB);
   const url = new URL(request.url);
   const statusFilter = url.searchParams.get('status');
 
@@ -93,7 +94,7 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
   if (denied) return denied;
 
   const orgId = locals.organization!.id;
-  const db = getDb(locals.runtime.env.DB);
+  const db = getDb(getWorkerEnv(locals).DB);
 
   let rawBody: unknown;
   try {

@@ -1,4 +1,5 @@
 ---
+import { getWorkerEnv } from '@/lib/cf-env';
 import { eq } from 'drizzle-orm';
 import AppLayout from '@/layouts/AppLayout.astro';
 import { getDb } from '@/db';
@@ -8,7 +9,7 @@ import { resolveTenantCompliance } from '@/lib/compliance';
 import { todayIsoDate } from '@/lib/rules';
 
 const { slug } = Astro.params;
-const db = getDb(Astro.locals.runtime.env.DB);
+const db = getDb(getWorkerEnv(Astro.locals).DB);
 const [org] = slug ? await db.select().from(organization).where(eq(organization.slug, slug)).limit(1) : [];
 if (!org) {
   return new Response('Childcare center not found.', { status: 404 });

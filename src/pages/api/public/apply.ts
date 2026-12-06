@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { eq } from 'drizzle-orm';
 import { getDb } from '@/db';
@@ -44,7 +45,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     }
 
     const d = parsed.data;
-    const db = getDb(locals.runtime.env.DB);
+    const db = getDb(getWorkerEnv(locals).DB);
     const [org] = await db
       .select()
       .from(organization)
@@ -106,7 +107,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
     // Notify center administrator
     if (settings?.email) {
-      await sendTransactionalEmail(locals.runtime.env, {
+      await sendTransactionalEmail(getWorkerEnv(locals), {
         to: settings.email,
         replyTo: d.email,
         fromName: centerName,
@@ -138,7 +139,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     }
 
     // Confirmation email to applicant
-    await sendTransactionalEmail(locals.runtime.env, {
+    await sendTransactionalEmail(getWorkerEnv(locals), {
       to: d.email,
       replyTo: settings?.email || undefined,
       fromName: centerName,

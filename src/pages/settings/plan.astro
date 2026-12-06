@@ -1,4 +1,5 @@
 ---
+import { getWorkerEnv } from '@/lib/cf-env';
 import AppLayout from '@/layouts/AppLayout.astro';
 import { getDb } from '@/db';
 import { getOrgEntitlements, getSunlarkEdition, type AddonKey, type PlanKey } from '@/lib/entitlements';
@@ -10,7 +11,7 @@ if (!isDirector) {
 }
 
 const org = Astro.locals.organization!;
-const runtimeEnv = Astro.locals.runtime.env;
+const runtimeEnv = getWorkerEnv(Astro.locals);
 const edition = getSunlarkEdition(runtimeEnv);
 const isCloud = edition === 'cloud';
 const db = getDb(runtimeEnv.DB);

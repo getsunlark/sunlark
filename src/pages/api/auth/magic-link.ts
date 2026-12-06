@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { and, eq, gt, isNull } from 'drizzle-orm';
 import { z } from 'zod';
@@ -46,8 +47,8 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
       return Response.json({ error: 'Please provide a valid email address or verification token.' }, { status: 400 });
     }
 
-    const db = getDb(locals.runtime.env.DB);
-    const envMap = locals.runtime.env as unknown as Record<string, string | undefined>;
+    const db = getDb(getWorkerEnv(locals).DB);
+    const envMap = getWorkerEnv(locals) as unknown as Record<string, string | undefined>;
     const isLocal = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
     // Pin magic-link origin to explicit APP_URL in production to prevent Host-header poisoning
     const canonicalOrigin = isLocal
@@ -99,7 +100,7 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
       });
 
       const magicUrl = `${canonicalOrigin}/auth/magic-link?token=${rawToken}`;
-      await sendTransactionalEmail(locals.runtime.env, {
+      await sendTransactionalEmail(getWorkerEnv(locals), {
         to: normalizedEmail,
         subject: 'Your Parent Portal Sign-In Link',
         html: `

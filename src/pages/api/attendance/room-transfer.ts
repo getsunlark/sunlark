@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { and, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
@@ -32,7 +33,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       return Response.json({ error: 'Forbidden: Classroom staff or director access required.' }, { status: 403 });
     }
 
-    const scoped = createScopedDb(locals.runtime.env.DB, {
+    const scoped = createScopedDb(getWorkerEnv(locals).DB, {
       organizationId: locals.organization.id,
       role,
       userId: locals.user.id,
