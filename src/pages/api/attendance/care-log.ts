@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -73,7 +74,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
   try {
     const orgId = locals.organization.id;
     const tz = locals.tenantSettings?.timezone || 'America/New_York';
-    const scoped = createScopedDb(locals.runtime.env.DB, {
+    const scoped = createScopedDb(getWorkerEnv(locals).DB, {
       organizationId: orgId,
       role: normalizeScopedRole(locals.memberRole),
       userId: locals.user.id,
@@ -120,7 +121,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     const now = new Date().toISOString();
     const id = crypto.randomUUID();
     const serviceDate = d.serviceDate ?? todayIsoDate(tz);
-    const bucket = getDocsBucket(locals.runtime.env);
+    const bucket = getDocsBucket(getWorkerEnv(locals));
 
     let photoR2Key: string | null = null;
     let photoBase64: string | null = null;

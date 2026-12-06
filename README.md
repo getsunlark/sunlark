@@ -9,19 +9,20 @@
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-0F4C5C?style=flat-square" alt="License: AGPL-3.0" /></a>
   <a href="https://getsunlark.com"><img src="https://img.shields.io/badge/Managed%20Cloud-getsunlark.com-B84118?style=flat-square" alt="Managed Cloud" /></a>
   <img src="https://img.shields.io/badge/Runtime-Cloudflare%20Workers%20%2B%20D1%20%2B%20R2-F4B942?style=flat-square&logo=cloudflare&logoColor=0F4C5C" alt="Cloudflare Workers + D1 + R2" />
-  <img src="https://img.shields.io/badge/Framework-Astro%205.18-0F4C5C?style=flat-square" alt="Astro 5.18" />
+  <img src="https://img.shields.io/badge/Framework-Astro%207.4-0F4C5C?style=flat-square" alt="Astro 7.4" />
+  <img src="https://img.shields.io/badge/Runtime-Bun%201.4%2B-F4B942?style=flat-square&logo=bun&logoColor=0F4C5C" alt="Bun 1.4+" />
 </p>
 
 # Sunlark
 
 **Open-source childcare operations, compliance, billing, and family engagement platform (AGPL-3.0).**
 
-Built on **Astro 5.18**, **Cloudflare Workers**, **Cloudflare D1 (SQLite)**, **Cloudflare R2**, **Drizzle ORM 0.45**, **Better Auth 1.7**, **Zod 3.25**, and **Tailwind CSS 4.3** — designed for independent licensed childcare centers, family childcare providers, and Montessori/faith-based/nonprofit schools.
+Built on **Astro 7.4**, **Bun**, **Cloudflare Workers**, **Cloudflare D1 (SQLite)**, **Cloudflare R2**, **Drizzle ORM 0.45**, **Better Auth 1.7**, **Zod 4.6**, and **Tailwind CSS 4.3** — designed for independent licensed childcare centers, family childcare providers, and Montessori/faith-based/nonprofit schools.
 
 - **Self-Hosted Open Source:** Deploy free on your own Cloudflare account (`Workers + D1 + R2`) with zero license keys or paywalls (`SUNLARK_EDITION="self_hosted"`).
 - **Managed Cloud:** Prefer zero-ops hosting with managed email, SMS, encrypted backups, and automatic state-rule updates? Visit **[https://getsunlark.com](https://getsunlark.com)**.
 
-> **Tech Stack Versions:** Astro `5.18` (`@astrojs/cloudflare` `12.6`) · Wrangler `4.171` · Drizzle ORM `0.45` · Better Auth `1.7.29` · Zod `3.25` · Tailwind CSS `4.3` · TypeScript `5.9` · Vitest `5.1` · Playwright `1.65`
+> **Tech Stack Versions:** Astro `7.4` (`@astrojs/cloudflare` `14.4`) · Bun `1.4+` · Wrangler `4.171` · Drizzle ORM `0.45` · Better Auth `1.7.29` · Zod `4.6` · Tailwind CSS `4.3` · TypeScript `6.0` · `bun:test` · Playwright `1.65`
 
 ---
 
@@ -41,15 +42,15 @@ Built on **Astro 5.18**, **Cloudflare Workers**, **Cloudflare D1 (SQLite)**, **C
 ## Self-Hosted Quickstart (< 10 Minutes on Cloudflare)
 
 ### Prerequisites
-- **Node.js 20+** (Node.js 22 LTS recommended, matching CI) and `npm`
-- A free or paid **[Cloudflare](https://dash.cloudflare.com/)** account (`npx wrangler login`)
+- **[Bun](https://bun.sh/) `1.4+`** (`Node.js >=22.23.4` optional for standalone CLI wrappers)
+- A free or paid **[Cloudflare](https://dash.cloudflare.com/)** account (`bunx wrangler login`)
 
 ### 1. Clone & Install
 
 ```bash
 git clone https://github.com/getsunlark/sunlark.git
 cd sunlark
-npm install
+bun install
 ```
 
 ### 2. Local Development & Demo Center
@@ -57,8 +58,8 @@ npm install
 Apply the D1 schema locally and start the dev server:
 
 ```bash
-npm run db:migrate:local
-npm run dev
+bun run db:migrate:local
+bun run dev
 ```
 
 Open `http://localhost:4321/signup` to create your first director account and configure your center.
@@ -66,18 +67,18 @@ Open `http://localhost:4321/signup` to create your first director account and co
 Want a pre-seeded demo center (*Sunlark Early Learning*, Columbus, OH) with sample Private Pay & PFCC families, staff clearances, care logs, billing, and a kiosk pairing code? Build and run Wrangler locally, then run the demo bootstrap script:
 
 ```bash
-npm run build
-npx wrangler dev --port 8795
+bun run build
+bunx wrangler dev --port 8795
 # In another terminal:
-npm run bootstrap:demo
+bun run bootstrap:demo
 ```
 
 ### 3. Deploy to Your Own Cloudflare Account
 
 1. **Create a D1 database and R2 bucket:**
    ```bash
-   npx wrangler d1 create sunlark-db
-   npx wrangler r2 bucket create sunlark-docs
+   bunx wrangler d1 create sunlark-db
+   bunx wrangler r2 bucket create sunlark-docs
    ```
 2. **Update `wrangler.jsonc`:**
    - Replace `database_id` (`"00000000-0000-0000-0000-000000000000"`) with the ID printed by `wrangler d1 create`.
@@ -85,12 +86,12 @@ npm run bootstrap:demo
    - Keep `"SUNLARK_EDITION": "self_hosted"` (the default — all center features are unlocked with no Stripe billing gates).
 3. **Set your required auth secret:**
    ```bash
-   openssl rand -base64 32 | npx wrangler secret put BETTER_AUTH_SECRET
+   openssl rand -base64 32 | bunx wrangler secret put BETTER_AUTH_SECRET
    ```
 4. **Apply remote migrations and deploy:**
    ```bash
-   npm run db:migrate:remote
-   npm run deploy
+   bun run db:migrate:remote
+   bun run deploy
    ```
 
 ---
@@ -115,12 +116,12 @@ Self-hosted Sunlark works out of the box with just `BETTER_AUTH_SECRET`, D1 (`DB
 ## Testing & Verification
 
 ```bash
-npm run typecheck
-TZ=UTC npm run test:unit
-npm run build
+bun run check
 ```
 
-Full-stack E2E and Playwright browser suites (`npm run test:e2e`, `npm run test:ui`) target a running local Wrangler server on `http://localhost:8794` (or `ERP_TEST_URL`).
+(`bun run check` runs static API auth checks, `astro check`, `tsc --noEmit`, `TZ=UTC bun test tests/unit`, `astro build`, and client-bundle secret/leak checks.)
+
+Full-stack E2E and Playwright browser suites (`bun run test:e2e`, `bun run test:ui`) target a running local Wrangler server on `http://localhost:8794` (or `ERP_TEST_URL`).
 
 ---
 

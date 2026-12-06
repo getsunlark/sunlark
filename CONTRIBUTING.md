@@ -8,19 +8,21 @@ All contributions to Sunlark are licensed under the **GNU Affero General Public 
 
 ## Local Development Setup
 
+See [`AGENTS.md`](./AGENTS.md) for the full set of engineering and compliance rules.
+
 ```bash
-npm install
-npm run db:migrate:local
-npm run dev
+bun install
+bun run db:migrate:local
+bun run dev
 ```
 
 To populate a realistic demo center (*Sunlark Early Learning*, Columbus, OH) against a running local server (`http://localhost:8795` or `ERP_URL=...`):
 
 ```bash
-npm run build
-npx wrangler dev --port 8795
+bun run build
+bunx wrangler dev --port 8795
 # In a second terminal:
-npm run bootstrap:demo
+bun run bootstrap:demo
 ```
 
 ## Before Opening a Pull Request
@@ -28,9 +30,8 @@ npm run bootstrap:demo
 Please verify all checks pass locally:
 
 ```bash
-npm run typecheck
-TZ=UTC npm run test:unit
-npm run build
+bun run check
+bunx wrangler deploy --dry-run
 ```
 
 If you modify API routes, database schema, authentication, or UI workflows:
@@ -38,7 +39,8 @@ If you modify API routes, database schema, authentication, or UI workflows:
 1. **Tenant isolation:** Every database read and write on tenant tables must filter by `organizationId`. Never trust client-supplied `organizationId` values.
 2. **Role-based access control:** Verify `owner`, `admin`, `staff`, `parent`, and `kiosk` boundaries in `src/middleware.ts` and route handlers.
 3. **Zero customer PII:** Never commit real center names, addresses, license numbers, family records, or live infrastructure IDs/secrets in code, tests, fixtures, or screenshots.
-4. **Migrations:** Generate Drizzle migrations cleanly (`migrations/`) and avoid editing previously applied migration filenames.
+4. **Additive D1 Migrations (`0003+`):** `migrations/meta/_journal.json` stops at `0002`; do **not** run `drizzle-kit generate`. Write additive idempotent SQL files (`CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`), keep `src/db/schema.ts` in sync, never rename/edit merged migrations, and verify via `tests/unit/migrations.test.ts`.
+5. **Cloudflare Runtime & Timeouts:** Always resolve bindings via `getWorkerEnv(locals)` from `@/lib/cf-env` (never `locals.runtime.env`), and wrap outbound `fetch()` calls with `fetchWithTimeout()` from `@/lib/http`.
 
 ## Reporting Security Issues
 

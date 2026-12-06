@@ -2,6 +2,7 @@
  * Workers-native Stripe REST client & Web Crypto HMAC-SHA256 webhook verifier.
  * Zero Node `stripe` SDK dependency — uses native `fetch` + `crypto.subtle`.
  */
+import { fetchWithTimeout } from '@/lib/http';
 
 export type StripePlanKey = 'starter_monthly' | 'core_monthly' | 'core_annual';
 export type PlanKey = StripePlanKey;
@@ -380,11 +381,16 @@ async function stripeRequest<T>(
     if (qs) url += (url.includes('?') ? '&' : '?') + qs;
   }
 
-  const res = await fetchImpl(url, {
-    method,
-    headers,
-    body: encodedBody,
-  });
+  const res = await fetchWithTimeout(
+    url,
+    {
+      method,
+      headers,
+      body: encodedBody,
+    },
+    20_000,
+    fetchImpl
+  );
 
   const data = (await res.json().catch(() => ({}))) as {
     error?: { message?: string; code?: string };

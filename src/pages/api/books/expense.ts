@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { z } from 'zod';
 import { getDb } from '@/db';
@@ -23,7 +24,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     }
 
     const d = parsed.data;
-    const db = getDb(locals.runtime.env.DB);
+    const db = getDb(getWorkerEnv(locals).DB);
     const amountCents = Math.round(d.amountDollars * 100);
 
     const entryId = await postJournalEntry(db, {

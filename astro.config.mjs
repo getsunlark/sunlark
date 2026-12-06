@@ -9,9 +9,6 @@ export default defineConfig({
     checkOrigin: false,
   },
   adapter: cloudflare({
-    platformProxy: {
-      enabled: true,
-    },
     imageService: 'passthrough',
   }),
   vite: {

@@ -1,4 +1,5 @@
 ---
+import { getWorkerEnv } from '@/lib/cf-env';
 import { desc, eq } from 'drizzle-orm';
 import AppLayout from '@/layouts/AppLayout.astro';
 import { getDb } from '@/db';
@@ -8,7 +9,7 @@ import { COMPLIANCE_PACKS, resolveTenantCompliance } from '@/lib/compliance';
 
 const org = Astro.locals.organization!;
 const settings = Astro.locals.tenantSettings!;
-const db = getDb(Astro.locals.runtime.env.DB);
+const db = getDb(getWorkerEnv(Astro.locals).DB);
 const compliance = resolveTenantCompliance(settings);
 const pack = compliance.pack;
 const hasCustomOverrides = Object.keys(compliance.overrides).length > 0;

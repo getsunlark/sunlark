@@ -7,6 +7,7 @@
  *   back to Resend REST API.
  * - Replies route to the center's human inbox (via `replyTo`).
  */
+import { fetchWithTimeout } from '@/lib/http';
 
 export interface TransactionalEmailInput {
   to: string;
@@ -52,21 +53,25 @@ export async function sendTransactionalEmail(
   const resendKey = envMap.RESEND_API_KEY;
   if (resendKey) {
     try {
-      const res = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${resendKey}`,
-          'Content-Type': 'application/json',
+      const res = await fetchWithTimeout(
+        'https://api.resend.com/emails',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${resendKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: `${fromName} <${fromEmail}>`,
+            to: [input.to],
+            ...(input.replyTo ? { reply_to: input.replyTo } : {}),
+            subject: input.subject,
+            html: input.html,
+            text: input.text,
+          }),
         },
-        body: JSON.stringify({
-          from: `${fromName} <${fromEmail}>`,
-          to: [input.to],
-          ...(input.replyTo ? { reply_to: input.replyTo } : {}),
-          subject: input.subject,
-          html: input.html,
-          text: input.text,
-        }),
-      });
+        15_000
+      );
       if (!res.ok) {
         const errText = await res.text().catch(() => '');
         console.warn('[Resend Email] Send failed:', res.status, errText);

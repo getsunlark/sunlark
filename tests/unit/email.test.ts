@@ -1,9 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, mock } from 'bun:test';
 import { sendTransactionalEmail } from '@/lib/email';
 
 describe('Transactional email helper (Cloudflare Email Service primary)', () => {
   it('sends via native Cloudflare EMAIL binding with Sunlark defaults and replyTo', async () => {
-    const sendMock = vi.fn().mockResolvedValue({ messageId: 'cf-msg-123' });
+    const sendMock = mock().mockResolvedValue({ messageId: 'cf-msg-123' });
     const env = {
       EMAIL: { send: sendMock },
       EMAIL_FROM: 'notices@getsunlark.com',
@@ -36,7 +36,7 @@ describe('Transactional email helper (Cloudflare Email Service primary)', () => 
 
   it('prefers Cloudflare EMAIL binding even when RESEND_API_KEY is present and surfaces error codes cleanly', async () => {
     const cfError = Object.assign(new Error('Domain not verified'), { code: 'ERR_DOMAIN_NOT_VERIFIED' });
-    const sendMock = vi.fn().mockRejectedValue(cfError);
+    const sendMock = mock().mockRejectedValue(cfError);
     const env = {
       EMAIL: { send: sendMock },
       RESEND_API_KEY: 're_unused_fallback',

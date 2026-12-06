@@ -39,7 +39,7 @@ export const ClassroomRatioOverrideEntrySchema = z.object({
 });
 export type ClassroomRatioOverride = z.infer<typeof ClassroomRatioOverrideEntrySchema>;
 
-export const ClassroomRatioOverridesSchema = z.record(
+export const ClassroomRatioOverridesSchema = z.partialRecord(
   ClassroomIdSchema,
   ClassroomRatioOverrideEntrySchema
 );
@@ -135,7 +135,7 @@ export const CompliancePackSchema = z
     for (let i = 1; i < pack.ratioBands.length; i++) {
       if (pack.ratioBands[i].maxAgeMonths <= pack.ratioBands[i - 1].maxAgeMonths) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['ratioBands', i, 'maxAgeMonths'],
           message: 'ratioBands must be ordered strictly ascending by maxAgeMonths',
         });
@@ -144,7 +144,7 @@ export const CompliancePackSchema = z
     const lastBand = pack.ratioBands[pack.ratioBands.length - 1];
     if (lastBand && lastBand.maxAgeMonths !== 999) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['ratioBands', pack.ratioBands.length - 1, 'maxAgeMonths'],
         message: 'Last ratioBand must have maxAgeMonths === 999',
       });
@@ -154,7 +154,7 @@ export const CompliancePackSchema = z
       const id = pack.defaultClassrooms[i].id;
       if (seenIds.has(id)) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['defaultClassrooms', i, 'id'],
           message: `Duplicate defaultClassroom id: ${id}`,
         });

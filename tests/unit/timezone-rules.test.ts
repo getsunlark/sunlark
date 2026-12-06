@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import { calculateLatePickup, formatTime12h, todayIsoDate } from '@/lib/rules';
 
 describe('Per-Tenant Timezone & UTC-Safe Late Pickup Rules', () => {

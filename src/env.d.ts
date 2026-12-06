@@ -1,11 +1,16 @@
 /// <reference types="astro/client" />
 
-type Runtime = import('@astrojs/cloudflare').Runtime<Env>;
 type OrgRow = typeof import('@/db/schema').organization.$inferSelect;
 type TenantSettingsRow = typeof import('@/db/schema').tenantSettings.$inferSelect;
 
+declare module 'cloudflare:workers' {
+  export const env: Env;
+}
+
 declare namespace App {
-  interface Locals extends Runtime {
+  interface Locals {
+    env?: Env;
+    runtime?: { env?: Env };
     user: {
       id: string;
       name: string;

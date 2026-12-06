@@ -7,11 +7,19 @@ updates:
       day: monday
     open-pull-requests-limit: 5
     groups:
+      astro-stack:
+        patterns:
+          - 'astro'
+          - '@astrojs/*'
       dev-dependencies:
         dependency-type: development
         update-types:
           - minor
           - patch
+    ignore:
+      # @astrojs/check 0.9.x requires typescript ^5.0.0 || ^6.0.0
+      - dependency-name: 'typescript'
+        update-types: ['version-update:semver-major']
 
   - package-ecosystem: github-actions
     directory: /
@@ -19,3 +27,9 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    groups:
+      # Group all update-types (including majors) so paired actions like
+      # github/codeql-action init+analyze always stay in lockstep.
+      github-actions:
+        patterns:
+          - '*'

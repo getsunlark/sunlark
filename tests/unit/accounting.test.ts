@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, mock } from 'bun:test';
 import {
   postJournalEntry,
   receivableAccountForBillingType,
@@ -8,7 +8,7 @@ import { normalizeUsPhone } from '@/lib/auth';
 
 describe('Double-Entry Accounting & Phone Normalization', () => {
   it('rejects unbalanced or zero-value journal entries before touching DB', async () => {
-    const fakeDb = { insert: vi.fn() } as unknown as Parameters<typeof postJournalEntry>[0];
+    const fakeDb = { insert: mock() } as unknown as Parameters<typeof postJournalEntry>[0];
 
     await expect(
       postJournalEntry(fakeDb, {
