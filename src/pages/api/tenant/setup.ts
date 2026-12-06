@@ -3,9 +3,15 @@ import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '@/db';
 import { member, organization, session, tenantSettings } from '@/db/schema';
-import { seedTenantDefaults } from '@/lib/tenant';
+import {
+  OptionalCompliancePresetSchema,
+  OptionalIanaTimezoneSchema,
+  OptionalStateCodeSchema,
+  resolveTenantComplianceDefaults,
+  seedTenantDefaults,
+} from '@/lib/tenant';
 
-const SetupSchema = z.object({
+export const SetupSchema = z.object({
   name: z.string().min(2),
   slug: z
     .string()
@@ -21,7 +27,30 @@ const SetupSchema = z.object({
   administratorName: z.string().optional(),
   ownerName: z.string().optional(),
   operatingHours: z.string().optional(),
+  compliancePreset: OptionalCompliancePresetSchema,
+  stateCode: OptionalStateCodeSchema,
+  timezone: OptionalIanaTimezoneSchema,
 });
+
+export function resolveSetupCompliance(input: {
+  compliancePreset?: string;
+  stateCode?: string;
+  timezone?: string;
+}) {
+  const resolved = resolveTenantComplianceDefaults({
+    compliancePreset: input.compliancePreset,
+    stateCode: input.stateCode,
+    timezone: input.timezone,
+  });
+  return {
+    resolvedPack: resolved.pack,
+    compliancePreset: resolved.compliancePreset,
+    stateCode: resolved.stateCode,
+    timezone: resolved.timezone,
+    metadataState:
+      resolved.pack.stateCode === 'US' ? resolved.stateCode : resolved.pack.stateCode,
+  };
+}
 
 export const POST: APIRoute = async ({ request, locals }) => {
   if (!locals.user || !locals.session) {
@@ -37,6 +66,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
     const d = parsed.data;
     const db = getDb(locals.runtime.env.DB);
+    const compliance = resolveSetupCompliance(d);
 
     const existing = await db.select().from(organization).where(eq(organization.slug, d.slug)).limit(1);
     if (existing.length > 0) {
@@ -52,7 +82,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       slug: d.slug,
       logo: '',
       createdAt: now,
-      metadata: JSON.stringify({ state: 'OH' }),
+      metadata: JSON.stringify({ state: compliance.metadataState }),
     });
 
     await db.insert(member).values({
@@ -73,6 +103,9 @@ export const POST: APIRoute = async ({ request, locals }) => {
       administratorName: d.administratorName || locals.user.name,
       ownerName: d.ownerName || locals.user.name,
       operatingHours: d.operatingHours,
+      compliancePreset: compliance.compliancePreset,
+      stateCode: compliance.stateCode,
+      timezone: compliance.timezone,
     });
 
     await db

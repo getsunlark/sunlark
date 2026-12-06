@@ -11,11 +11,16 @@ import {
   safetyDrills,
 } from '@/db/schema';
 import { createScopedDb, normalizeScopedRole } from '@/db/scoped';
+import { computeComplianceReadiness, resolveTenantCompliance } from '@/lib/compliance';
 import { getKinderBridgeStatus } from '@/lib/kinderbridge';
-import { computeOhioReadiness } from '@/lib/ohio-readiness';
 import { formatTime12h, todayIsoDate } from '@/lib/rules';
 
 const org = Astro.locals.organization!;
+const settings = Astro.locals.tenantSettings;
+const compliance = resolveTenantCompliance(settings);
+const pack = compliance.pack;
+const timeZone = compliance.timezone;
+const isOhio = pack.id === 'ohio_dcy';
 const isDirector = Astro.locals.memberRole === 'owner' || Astro.locals.memberRole === 'admin';
 const scoped = createScopedDb(Astro.locals.runtime.env.DB, {
   organizationId: org.id,
@@ -23,7 +28,7 @@ const scoped = createScopedDb(Astro.locals.runtime.env.DB, {
   userId: Astro.locals.user?.id,
 });
 const kbStatus = getKinderBridgeStatus(Astro.locals.runtime.env as unknown as Record<string, string>);
-const today = todayIsoDate();
+const today = todayIsoDate(timeZone);
 
 const [logs, orgChildren, incidents, careLogs, allPickups, recentDrills, recentMessages] = await Promise.all([
   scoped
@@ -97,14 +102,38 @@ function familyDisplayLabel(familyId: string): string {
   return kids.map((k) => k.fullLegalName).join(' & ') + ' Family';
 }
 
-const drillReadiness = computeOhioReadiness({
-  todayIso: today,
-  activeChildren,
-  allEmployees: [],
-  activeShifts: [],
-  classroomRatiosInCompliance: true,
-  safetyDrills: recentDrills,
-});
+const drillReadiness = computeComplianceReadiness(
+  {
+    todayIso: today,
+    activeChildren,
+    allEmployees: [],
+    activeShifts: [],
+    classroomRatiosInCompliance: true,
+    safetyDrills: recentDrills,
+  },
+  pack
+);
+
+const incidentHeading = pack.forms.incident.includes('Incident')
+  ? `${pack.forms.incident} & Warning Log`
+  : `${pack.forms.incident} Incident & Warning Log`;
+const healthPlanActiveBadge = pack.forms.healthCarePlan.endsWith('Plan')
+  ? `${pack.forms.healthCarePlan} ✓`
+  : `${pack.forms.healthCarePlan} Plan ✓`;
+const guardrailPrefix = isOhio
+  ? 'Ohio'
+  : pack.stateName === 'United States (Generic)'
+    ? ''
+    : pack.stateName;
+const guardrailTitle = guardrailPrefix
+  ? `${guardrailPrefix} Child-Protection Policy Guardrail`
+  : 'Child-Protection Policy Guardrail';
+const drillSuccessMsg = isOhio
+  ? '✓ Ohio Safety Drill logged and added to the Emergency Binder.'
+  : '✓ Safety Drill logged and added to the Emergency Binder.';
+const safeSleepAutoText = isOhio
+  ? 'Placed flat on back, bare crib — OAC 5180:2-12-20'
+  : 'Placed flat on back, bare crib — Safe Sleep check';
 
 const drillTypeLabels: Record<string, string> = {
   fire: '🔥 Fire Evacuation',
@@ -122,21 +151,29 @@ const careCategoryLabels: Record<string, string> = {
 };
 ---
 
-<AppLayout title={isDirector ? 'Attendance, KinderConnect & Incidents' : 'Attendance & Incidents'} activeNav="attendance">
+<AppLayout title={isDirector ? (pack.subsidy.kinderConnectEnabled ? 'Attendance, KinderConnect & Incidents' : 'Attendance, Subsidy & Incidents') : 'Attendance & Incidents'} activeNav="attendance">
   <div class="flex flex-col sm:flex-row sm:flex-wrap sm:items-end justify-between gap-3 sm:gap-4 mb-6">
     <div class="min-w-0">
       <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">
-        {isDirector ? 'Ohio CCTAP / PFCC · Minute-Level Logs · DCY 01299 Incidents' : 'Minute-Level Classroom Logs · DCY 01299 Incidents'}
+        {isDirector
+          ? isOhio
+            ? 'Ohio CCTAP / PFCC · Minute-Level Logs · DCY 01299 Incidents'
+            : `${pack.subsidy.programName} · Minute-Level Logs · ${pack.forms.incident}`
+          : `Minute-Level Classroom Logs · ${pack.forms.incident} Incidents`}
       </p>
       <h1 class="text-2xl sm:text-3xl font-extrabold text-sl-primary mt-0.5">
-        {isDirector ? 'Attendance Register & KinderConnect Bridge' : 'Classroom Attendance & Incidents'}
+        {isDirector
+          ? pack.subsidy.kinderConnectEnabled
+            ? 'Attendance Register & KinderConnect Bridge'
+            : 'Attendance Register & Daily Care'
+          : 'Classroom Attendance & Incidents'}
       </h1>
     </div>
     <div class="flex flex-wrap gap-2 w-full sm:w-auto">
       <a href="/emergency-binder" class="sl-btn-outline text-xs sm:text-sm flex-1 sm:flex-initial">
         🖨 Emergency Binder
       </a>
-      {isDirector && (
+      {isDirector && pack.subsidy.kinderConnectEnabled && (
         <a
           href="https://www.ohiocctap.com/KinderConnect/NonActivityPages/Login.aspx?wsid=0"
           target="_blank"
@@ -146,47 +183,90 @@ const careCategoryLabels: Record<string, string> = {
           Open Ohio KinderConnect ↗
         </a>
       )}
+      {isDirector && !pack.subsidy.kinderConnectEnabled && pack.subsidy.portalUrl && (
+        <a
+          href={pack.subsidy.portalUrl}
+          target="_blank"
+          rel="noopener"
+          class="sl-btn-outline text-xs sm:text-sm flex-1 sm:flex-initial"
+        >
+          Open {pack.subsidy.portalName || pack.subsidy.programName} ↗
+        </a>
+      )}
     </div>
   </div>
 
-  <!-- KinderConnect CSV Bridge (Director Only) -->
+  <!-- KinderConnect CSV Bridge (Director Only, gated on kinderConnectEnabled) -->
   {isDirector && (
-  <section id="kinderconnect" class="sl-card p-4 sm:p-6 mb-6 scroll-mt-20 border-2 border-sl-accent/25 bg-gradient-to-br from-white to-sl-infant/40">
-    <div class="flex flex-wrap items-start justify-between gap-3 sm:gap-4 mb-4">
-      <div class="min-w-0">
-        <div class="flex flex-wrap items-center gap-2">
-          <h2 class="text-lg font-extrabold text-sl-primary">Ohio KinderConnect CSV Import</h2>
-          <span class="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-sl-sun/40 text-sl-primary">
-            {kbStatus.configured ? 'KinderBridge API Live' : 'CSV Bridge Active · KinderBridge Ready'}
-          </span>
+    pack.subsidy.kinderConnectEnabled ? (
+      <section id="kinderconnect" class="sl-card p-4 sm:p-6 mb-6 scroll-mt-20 border-2 border-sl-accent/25 bg-gradient-to-br from-white to-sl-infant/40">
+        <div class="flex flex-wrap items-start justify-between gap-3 sm:gap-4 mb-4">
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="text-lg font-extrabold text-sl-primary">Ohio KinderConnect CSV Import</h2>
+              <span class="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-sl-sun/40 text-sl-primary">
+                {kbStatus.configured ? 'KinderBridge API Live' : 'CSV Bridge Active · KinderBridge Ready'}
+              </span>
+            </div>
+            <p class="text-xs text-sl-muted mt-1 max-w-3xl">
+              Export weekly PFCC attendance from KinderConnect and upload or paste it here. Records match scholars by KinderConnect ID or Full Name, check late pickups against signed agreements, and drive OAC 5180:6-1-09 copayment waivers.
+            </p>
+          </div>
+          <div class="text-xs text-left sm:text-right text-sl-muted">
+            <div class="font-bold text-sl-primary">KinderBridge API Support</div>
+            <div>{kbStatus.supportContact}</div>
+          </div>
         </div>
-        <p class="text-xs text-sl-muted mt-1 max-w-3xl">
-          Export weekly PFCC attendance from KinderConnect and upload or paste it here. Records match scholars by KinderConnect ID or Full Name, check late pickups against signed agreements, and drive OAC 5180:6-1-09 copayment waivers.
-        </p>
-      </div>
-      <div class="text-xs text-left sm:text-right text-sl-muted">
-        <div class="font-bold text-sl-primary">KinderBridge API Support</div>
-        <div>{kbStatus.supportContact}</div>
-      </div>
-    </div>
 
-    <div id="kc-result" class="hidden mb-4 p-3 rounded-xl text-sm font-bold"></div>
+        <div id="kc-result" class="hidden mb-4 p-3 rounded-xl text-sm font-bold"></div>
 
-    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-      <div class="lg:col-span-2 min-w-0">
-        <textarea id="kc-csv" rows="4" class="sl-input font-mono text-xs" placeholder="Paste KinderConnect CSV export here..."></textarea>
-      </div>
-      <div class="flex flex-col justify-between gap-3 min-w-0">
-        <div>
-          <label class="block text-xs font-bold text-sl-muted mb-1">Upload KinderConnect .CSV File</label>
-          <input id="kc-file" type="file" accept=".csv,text/csv" class="sl-input text-xs" />
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div class="lg:col-span-2 min-w-0">
+            <textarea id="kc-csv" rows="4" class="sl-input font-mono text-xs" placeholder="Paste KinderConnect CSV export here..."></textarea>
+          </div>
+          <div class="flex flex-col justify-between gap-3 min-w-0">
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Upload KinderConnect .CSV File</label>
+              <input id="kc-file" type="file" accept=".csv,text/csv" class="sl-input text-xs" />
+            </div>
+            <button id="btn-import-kc" type="button" class="sl-btn-primary text-sm py-2.5 w-full">
+              Import &amp; Audit Attendance
+            </button>
+          </div>
         </div>
-        <button id="btn-import-kc" type="button" class="sl-btn-primary text-sm py-2.5 w-full">
-          Import &amp; Audit Attendance
-        </button>
-      </div>
-    </div>
-  </section>
+      </section>
+    ) : (
+      <section class="sl-card p-4 sm:p-5 mb-6 border border-sl-line bg-gradient-to-br from-white to-sl-infant/30">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="min-w-0">
+            <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">
+              {pack.agencyShortName} · {pack.subsidy.programName}
+            </p>
+            <h2 class="text-base font-extrabold text-sl-primary mt-0.5">
+              {pack.subsidy.portalName ? `${pack.subsidy.portalName} Attendance Tracking` : 'State Subsidy Attendance Tracking'}
+            </h2>
+            <p class="text-xs text-sl-muted mt-1 max-w-3xl">
+              Minute-level kiosk check-in and check-out logs below support {pack.subsidy.programName} attendance records and late-pickup audits.
+              {!pack.subsidy.portalUrl && (
+                pack.subsidy.portalName
+                  ? ` Submit attendance in ${pack.subsidy.portalName} when required by your local subsidy office.`
+                  : ' Review attendance logs below for your state subsidy reporting.'
+              )}
+            </p>
+          </div>
+          {pack.subsidy.portalUrl && (
+            <a
+              href={pack.subsidy.portalUrl}
+              target="_blank"
+              rel="noopener"
+              class="sl-btn-outline text-xs sm:text-sm shrink-0"
+            >
+              Open {pack.subsidy.portalName || pack.subsidy.programName} ↗
+            </a>
+          )}
+        </div>
+      </section>
+    )
   )}
 
   <!-- Attendance Register + DCY 01299 Incident Log -->
@@ -194,7 +274,11 @@ const careCategoryLabels: Record<string, string> = {
     <section class="sl-card p-4 sm:p-5 lg:col-span-2">
       <h2 class="text-base font-extrabold text-sl-primary mb-4">Minute-Level Attendance Log</h2>
       {logs.length === 0 ? (
-        <p class="text-xs text-sl-muted py-6 text-center">No attendance logged yet. Pair a front-desk tablet or import KinderConnect CSV.</p>
+        <p class="text-xs text-sl-muted py-6 text-center">
+          {pack.subsidy.kinderConnectEnabled
+            ? 'No attendance logged yet. Pair a front-desk tablet or import KinderConnect CSV.'
+            : 'No attendance logged yet. Pair a front-desk tablet to start tracking attendance.'}
+        </p>
       ) : (
         <>
           <!-- Mobile Attendance Cards -->
@@ -281,12 +365,12 @@ const careCategoryLabels: Record<string, string> = {
       )}
     </section>
 
-    <!-- DCY 01299 Incident / Injury / Late Warning Log -->
+    <!-- Incident / Injury / Late Warning Log -->
     <section id="incidents" class="sl-card p-4 sm:p-5 scroll-mt-20">
-      <h2 class="text-base font-extrabold text-sl-primary mb-3">DCY 01299 Incident &amp; Warning Log</h2>
+      <h2 class="text-base font-extrabold text-sl-primary mb-3">{incidentHeading}</h2>
       <div id="inc-msg" class="hidden mb-3 p-2.5 rounded-xl text-xs font-bold"></div>
 
-      <form id="incident-form" class="space-y-2.5 mb-5">
+      <form id="incident-form" data-guardrail-title={guardrailTitle} class="space-y-2.5 mb-5">
         <select name="childId" required class="sl-input text-xs">
           <option value="">Select Scholar *</option>
           {orgChildren.map((c) => <option value={c.id}>{c.fullLegalName}</option>)}
@@ -305,7 +389,7 @@ const careCategoryLabels: Record<string, string> = {
         <input name="actionTaken" required class="sl-input text-xs" placeholder="Action taken / care provided..." />
         <div class="flex flex-wrap gap-4 text-xs font-semibold py-1">
           <label class="flex items-center gap-2"><input name="parentNotified" type="checkbox" checked class="h-4 w-4 accent-sl-primary" /> Parent Notified</label>
-          <label class="flex items-center gap-2"><input name="dcyReportRequired" type="checkbox" class="h-4 w-4 accent-sl-primary" /> Serious DCY Report</label>
+          <label class="flex items-center gap-2"><input name="dcyReportRequired" type="checkbox" class="h-4 w-4 accent-sl-primary" /> Serious {isOhio ? 'DCY' : pack.agencyShortName} Report</label>
         </div>
         {isDirector && (
           <div class="p-3 rounded-xl bg-amber-50/70 border border-amber-300 space-y-2">
@@ -338,7 +422,7 @@ const careCategoryLabels: Record<string, string> = {
             </div>
             <div class="p-2.5 rounded-xl bg-red-50 border border-red-300 text-red-950">
               <p class="text-[10px] font-extrabold uppercase tracking-wider text-red-800 mb-1">
-                ⚠ Ohio Child-Protection Policy Guardrail
+                ⚠ {guardrailTitle}
               </p>
               <label class="flex items-start gap-2 text-[11px] font-semibold leading-snug cursor-pointer">
                 <input
@@ -389,7 +473,9 @@ const careCategoryLabels: Record<string, string> = {
     <!-- Daily Classroom Care Log (OAC 5180:2-12-23) -->
     <section id="care-log" class="sl-card p-4 sm:p-5 scroll-mt-20">
       <div class="mb-3">
-        <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">Ohio OAC 5180:2-12-23 Daily Sheet</p>
+        <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">
+          {isOhio ? 'Ohio OAC 5180:2-12-23 Daily Sheet' : `${pack.agencyShortName} · ${pack.statuteCode} Daily Sheet`}
+        </p>
         <h2 class="text-base font-extrabold text-sl-primary">Daily Classroom Care Log</h2>
       </div>
       <div id="care-msg" class="hidden mb-3 p-2.5 rounded-xl text-xs font-bold"></div>
@@ -418,9 +504,10 @@ const careCategoryLabels: Record<string, string> = {
           <button
             id="btn-safe-sleep-fill"
             type="button"
+            data-safe-sleep-text={safeSleepAutoText}
             class="text-[11px] font-bold px-2.5 py-1 rounded-xl bg-indigo-50 text-indigo-900 border border-indigo-200 hover:bg-indigo-100 transition"
           >
-            🛏 1-Tap Safe Sleep Check (OAC 5180:2-12-20)
+            {isOhio ? '🛏 1-Tap Safe Sleep Check (OAC 5180:2-12-20)' : '🛏 1-Tap Safe Sleep Check'}
           </button>
         </div>
         <textarea id="care-summary-input" name="summary" rows="2" required class="sl-input text-xs" placeholder="e.g., Finished 6oz bottle, dry diaper change, napped 12:30–2:00 PM..."></textarea>
@@ -493,11 +580,11 @@ const careCategoryLabels: Record<string, string> = {
                       </span>
                       {child.hasHealthCarePlan01236 || child.hasHealthPlan ? (
                         <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300">
-                          DCY 01236 Plan ✓
+                          {healthPlanActiveBadge}
                         </span>
                       ) : (
                         <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-red-100 text-red-900 border border-red-300">
-                          Needs DCY 01236
+                          Needs {pack.forms.healthCarePlan}
                         </span>
                       )}
                     </div>
@@ -547,12 +634,16 @@ const careCategoryLabels: Record<string, string> = {
 
   <!-- Ohio Safety Drill Logger (#drills) + Classroom <-> Parent Messages (#messages) -->
   <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
-    <!-- Ohio Safety Drill Logger (OAC 5180:2-12-16) -->
+    <!-- Safety Drill Logger -->
     <section id="drills" class="sl-card p-4 sm:p-5 scroll-mt-20">
       <div class="flex flex-wrap items-start justify-between gap-2 mb-3">
         <div>
-          <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">Ohio OAC 5180:2-12-16 Compliance</p>
-          <h2 class="text-base font-extrabold text-sl-primary">Ohio Safety Drill Logger</h2>
+          <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">
+            {isOhio ? 'Ohio OAC 5180:2-12-16 Compliance' : `${pack.agencyShortName} · ${pack.citations.drills} Compliance`}
+          </p>
+          <h2 class="text-base font-extrabold text-sl-primary">
+            {isOhio ? 'Ohio Safety Drill Logger' : 'Safety Drill Logger'}
+          </h2>
         </div>
         <a href="/emergency-binder#drill-log" class="text-xs font-bold text-sl-accent hover:underline">
           Print in Binder →
@@ -560,48 +651,54 @@ const careCategoryLabels: Record<string, string> = {
       </div>
 
       <div class="flex flex-wrap gap-1.5 mb-4">
-        <span
-          class:list={[
-            'text-[11px] font-extrabold px-2.5 py-1 rounded-full border',
-            drillReadiness.fireDoneThisMonth
-              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-              : 'bg-amber-50 text-amber-900 border-amber-300',
-          ]}
-        >
-          Fire: Monthly {drillReadiness.fireDoneThisMonth ? '✓' : '· Due'}
-        </span>
-        <span
-          class:list={[
-            'text-[11px] font-extrabold px-2.5 py-1 rounded-full border',
-            !drillReadiness.tornadoRequiredNow
-              ? 'bg-sl-canvas text-sl-muted border-sl-line'
-              : drillReadiness.tornadoDoneThisMonth
+        {pack.drills.fire.frequency !== 'none' && (
+          <span
+            class:list={[
+              'text-[11px] font-extrabold px-2.5 py-1 rounded-full border',
+              drillReadiness.fireDoneThisPeriod
                 ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                 : 'bg-amber-50 text-amber-900 border-amber-300',
-          ]}
-        >
-          Tornado: Mar–Sep {!drillReadiness.tornadoRequiredNow ? '· Off-Season' : drillReadiness.tornadoDoneThisMonth ? '✓' : '· Due'}
-        </span>
-        <span
-          class:list={[
-            'text-[11px] font-extrabold px-2.5 py-1 rounded-full border',
-            drillReadiness.lockdownDoneThisQuarter
-              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-              : 'bg-amber-50 text-amber-900 border-amber-300',
-          ]}
-        >
-          Lockdown: Quarterly {drillReadiness.lockdownDoneThisQuarter ? '✓' : '· Due'}
-        </span>
+            ]}
+          >
+            {isOhio ? 'Fire: Monthly' : pack.drills.fire.label} {drillReadiness.fireDoneThisPeriod ? '✓' : '· Due'}
+          </span>
+        )}
+        {pack.drills.tornado.frequency !== 'none' && (
+          <span
+            class:list={[
+              'text-[11px] font-extrabold px-2.5 py-1 rounded-full border',
+              !drillReadiness.tornadoRequiredNow
+                ? 'bg-sl-canvas text-sl-muted border-sl-line'
+                : drillReadiness.tornadoDoneThisPeriod
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                  : 'bg-amber-50 text-amber-900 border-amber-300',
+            ]}
+          >
+            {isOhio ? 'Tornado: Mar–Sep' : pack.drills.tornado.label} {!drillReadiness.tornadoRequiredNow ? '· Off-Season' : drillReadiness.tornadoDoneThisPeriod ? '✓' : '· Due'}
+          </span>
+        )}
+        {pack.drills.lockdown.frequency !== 'none' && (
+          <span
+            class:list={[
+              'text-[11px] font-extrabold px-2.5 py-1 rounded-full border',
+              drillReadiness.lockdownDoneThisPeriod
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : 'bg-amber-50 text-amber-900 border-amber-300',
+            ]}
+          >
+            {isOhio ? 'Lockdown: Quarterly' : pack.drills.lockdown.label} {drillReadiness.lockdownDoneThisPeriod ? '✓' : '· Due'}
+          </span>
+        )}
       </div>
 
       <div id="drill-msg" class="hidden mb-3 p-2.5 rounded-xl text-xs font-bold"></div>
 
-      <form id="safety-drill-form" class="space-y-2.5 mb-5">
+      <form id="safety-drill-form" data-drill-success-msg={drillSuccessMsg} class="space-y-2.5 mb-5">
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <select name="drillType" required class="sl-input text-xs">
-            <option value="fire">🔥 Fire Evacuation Drill (Monthly)</option>
-            <option value="tornado">🌪 Tornado / Weather Drill (Mar–Sep)</option>
-            <option value="lockdown">🔒 Lockdown / Threat Drill (Quarterly)</option>
+            <option value="fire">🔥 Fire Evacuation Drill ({isOhio ? 'Monthly' : pack.drills.fire.label})</option>
+            <option value="tornado">🌪 {isOhio ? 'Tornado / Weather Drill (Mar–Sep)' : `Severe Weather / Tornado (${pack.drills.tornado.label})`}</option>
+            <option value="lockdown">🔒 Lockdown / Threat Drill ({isOhio ? 'Quarterly' : pack.drills.lockdown.label})</option>
           </select>
           <input name="drillDate" type="date" value={today} required class="sl-input text-xs" />
         </div>
@@ -646,7 +743,7 @@ const careCategoryLabels: Record<string, string> = {
           Present scholar &amp; clocked-in staff headcounts are auto-filled from live kiosk logs.
         </p>
         <button type="submit" class="sl-btn-primary w-full py-2.5 text-sm sm:text-xs">
-          Log Ohio Safety Drill
+          {isOhio ? 'Log Ohio Safety Drill' : 'Log Safety Drill'}
         </button>
       </form>
 
@@ -871,7 +968,8 @@ const careCategoryLabels: Record<string, string> = {
       const policyAcknowledged = Boolean(incidentPolicyCheckbox?.checked);
       if (hasEvidence && !policyAcknowledged) {
         if (incMsg) {
-          incMsg.textContent = 'Please check the Ohio Child-Protection Policy Guardrail box before attaching an incident photo.';
+          const guardrailLabel = form.getAttribute('data-guardrail-title') || 'Child-Protection Policy Guardrail';
+          incMsg.textContent = `Please check the ${guardrailLabel} box before attaching an incident photo.`;
           incMsg.className = 'mb-3 p-2.5 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900';
           incMsg.classList.remove('hidden');
         }
@@ -946,12 +1044,13 @@ const careCategoryLabels: Record<string, string> = {
       return canvas.toDataURL('image/jpeg', 0.78);
     }
 
-    document.getElementById('btn-safe-sleep-fill')?.addEventListener('click', () => {
+    document.getElementById('btn-safe-sleep-fill')?.addEventListener('click', (e) => {
+      const btn = e.currentTarget as HTMLButtonElement | null;
       const catSel = document.getElementById('care-category-select') as HTMLSelectElement | null;
       const summaryBox = document.getElementById('care-summary-input') as HTMLTextAreaElement | null;
       if (catSel) catSel.value = 'safe_sleep';
       if (summaryBox) {
-        summaryBox.value = 'Placed flat on back, bare crib — OAC 5180:2-12-20';
+        summaryBox.value = btn?.getAttribute('data-safe-sleep-text') || 'Placed flat on back, bare crib — Safe Sleep check';
         summaryBox.focus();
       }
     });
@@ -1027,7 +1126,7 @@ const careCategoryLabels: Record<string, string> = {
       const d = (await res.json()) as { ok?: boolean; error?: string };
       if (res.ok) {
         if (drillMsg) {
-          drillMsg.textContent = '✓ Ohio Safety Drill logged and added to the Emergency Binder.';
+          drillMsg.textContent = form.getAttribute('data-drill-success-msg') || '✓ Safety Drill logged and added to the Emergency Binder.';
           drillMsg.className = 'mb-3 p-2.5 rounded-xl text-xs font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
           drillMsg.classList.remove('hidden');
         }

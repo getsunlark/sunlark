@@ -3,6 +3,7 @@ import '@/styles/global.css';
 import SubscriptionStatusBanner from '@/components/SubscriptionStatusBanner.astro';
 import { getDb } from '@/db';
 import { SUNLARK_BRAND, getOrgInitials, resolveTenantAccent } from '@/lib/brand';
+import { resolveTenantCompliance } from '@/lib/compliance';
 import { getOrgEntitlements, type OrgEntitlements } from '@/lib/entitlements';
 
 interface Props {
@@ -33,6 +34,17 @@ const tagline = hasOrg ? (settings?.tagline || 'Licensed Childcare Operations') 
 const tenantAccent = hasOrg ? resolveTenantAccent(settings?.primaryColor) : SUNLARK_BRAND.primary;
 const address = settings?.address || '';
 const phone = settings?.phone || '';
+const compliance = resolveTenantCompliance(settings);
+const pack = compliance.pack;
+const subsidyPortalHref = pack.subsidy.kinderConnectEnabled
+  ? 'https://www.ohiocctap.com/KinderConnect/NonActivityPages/Login.aspx?wsid=0'
+  : pack.subsidy.portalUrl;
+const subsidyPortalFooterLabel = pack.subsidy.kinderConnectEnabled
+  ? 'Ohio KinderConnect'
+  : pack.subsidy.portalName || pack.subsidy.programName;
+const subsidyPortalDrawerLabel = pack.subsidy.kinderConnectEnabled
+  ? 'Ohio KinderConnect Portal'
+  : pack.subsidy.portalName || pack.subsidy.programName;
 
 const isAuthenticated = Boolean(user);
 const isParent = memberRole === 'parent';
@@ -238,9 +250,9 @@ const navItems = !isAuthenticated
                 Public Enrollment Form ↗
               </a>
             )}
-            {isDirector && (
-              <a href="https://www.ohiocctap.com/KinderConnect/NonActivityPages/Login.aspx?wsid=0" target="_blank" rel="noopener" class="inline-flex items-center min-h-[44px] text-sl-accent font-semibold hover:underline">
-                Ohio KinderConnect ↗
+            {isDirector && subsidyPortalHref && (
+              <a href={subsidyPortalHref} target="_blank" rel="noopener" class="inline-flex items-center min-h-[44px] text-sl-accent font-semibold hover:underline">
+                {subsidyPortalFooterLabel} ↗
               </a>
             )}
             {hasOrg && (
@@ -614,15 +626,17 @@ const navItems = !isAuthenticated
                 <span>Front Desk Check-In Kiosk</span>
                 <span class="text-xs text-sl-accent">↗</span>
               </a>
-              <a
-                href="https://www.ohiocctap.com/KinderConnect/NonActivityPages/Login.aspx?wsid=0"
-                target="_blank"
-                rel="noopener"
-                class="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-sl-canvas/60 border border-sl-line font-semibold text-sl-primary min-h-[44px]"
-              >
-                <span>Ohio KinderConnect Portal</span>
-                <span class="text-xs text-sl-accent">↗</span>
-              </a>
+              {subsidyPortalHref && (
+                <a
+                  href={subsidyPortalHref}
+                  target="_blank"
+                  rel="noopener"
+                  class="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-sl-canvas/60 border border-sl-line font-semibold text-sl-primary min-h-[44px]"
+                >
+                  <span>{subsidyPortalDrawerLabel}</span>
+                  <span class="text-xs text-sl-accent">↗</span>
+                </a>
+              )}
             </div>
           </div>
 

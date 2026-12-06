@@ -4,9 +4,15 @@ import AppLayout from '@/layouts/AppLayout.astro';
 import DocumentVaultCard from '@/components/DocumentVaultCard.astro';
 import { getDb } from '@/db';
 import { attendanceAgreements, authorizedPickups, children, families } from '@/db/schema';
-import { CLASSROOMS, formatMoney, formatTime12h, todayIsoDate, type WeeklyScheduleMap } from '@/lib/rules';
+import { resolveTenantCompliance } from '@/lib/compliance';
+import { formatMoney, formatTime12h, todayIsoDate, type WeeklyScheduleMap } from '@/lib/rules';
 
 const org = Astro.locals.organization!;
+const settings = Astro.locals.tenantSettings;
+const compliance = resolveTenantCompliance(settings);
+const pack = compliance.pack;
+const classrooms = compliance.classrooms;
+const isOhio = pack.id === 'ohio_dcy';
 const db = getDb(Astro.locals.runtime.env.DB);
 const orgId = org.id;
 
@@ -24,13 +30,15 @@ const famMap = new Map(allFamilies.map((f) => [f.id, f]));
 const agrMap = new Map(allAgreements.map((a) => [a.childId, a]));
 const pendingChildren = allChildren.filter((c) => c.status === 'pending_review');
 const activeChildren = allChildren.filter((c) => c.status !== 'pending_review');
-const today = todayIsoDate();
+const today = todayIsoDate(compliance.timezone);
 ---
 
 <AppLayout title="Enrollment & Signed Schedules" activeNav="enrollment">
   <div class="flex flex-col sm:flex-row sm:flex-wrap sm:items-end justify-between gap-3 sm:gap-4 mb-6">
     <div class="min-w-0">
-      <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">Ohio DCY 01234 &amp; Versioned Attendance Agreements</p>
+      <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">
+        {isOhio ? `Ohio ${pack.forms.enrollment}` : `${pack.agencyShortName} ${pack.forms.enrollment}`} &amp; Versioned Attendance Agreements
+      </p>
       <h1 class="text-2xl sm:text-3xl font-extrabold text-sl-primary mt-0.5">Scholars, Families &amp; Approved Schedules</h1>
     </div>
     <div class="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 w-full sm:w-auto">
@@ -51,7 +59,7 @@ const today = todayIsoDate();
               <div class="min-w-0">
                 <div class="font-extrabold text-sl-primary">{child.fullLegalName} ({child.classroom})</div>
                 <div class="text-xs text-sl-muted mt-0.5">
-                  DOB: {child.dob} · Start: {child.startDate} · Guardian: <strong>{fam?.primaryGuardianName}</strong> ({fam?.primaryPhone}) · {fam?.paymentSource === 'pfcc' ? 'Ohio PFCC' : 'Private Pay'}
+                  DOB: {child.dob} · Start: {child.startDate} · Guardian: <strong>{fam?.primaryGuardianName}</strong> ({fam?.primaryPhone}) · {fam?.paymentSource === 'pfcc' ? (isOhio ? 'Ohio PFCC' : pack.subsidy.programName) : 'Private Pay'}
                 </div>
               </div>
               <button data-approve={child.id} type="button" class="sl-btn-primary text-xs py-2 w-full sm:w-auto">
@@ -86,7 +94,7 @@ const today = todayIsoDate();
                   <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-sl-infant text-sl-primary">{child.classroom}</span>
                   {fam?.paymentSource === 'pfcc' ? (
                     <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-sl-sun/40 text-sl-primary">
-                      PFCC · Copay {formatMoney(fam.pfccWeeklyCopayCents)}/wk
+                      {isOhio ? 'PFCC' : pack.subsidy.programName} · Copay {formatMoney(fam.pfccWeeklyCopayCents)}/wk
                     </span>
                   ) : (
                     <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Private Pay</span>
@@ -97,7 +105,7 @@ const today = todayIsoDate();
                 </p>
                 {child.kinderConnectId && (
                   <p class="text-xs text-sl-accent font-semibold mt-0.5">
-                    KinderConnect ID: {child.kinderConnectId} · Case: {fam?.pfccCaseNumber ?? '—'}
+                    {pack.subsidy.kinderConnectEnabled ? 'KinderConnect ID' : 'Subsidy Portal ID'}: {child.kinderConnectId} · Case: {fam?.pfccCaseNumber ?? '—'}
                   </p>
                 )}
               </div>
@@ -200,7 +208,7 @@ const today = todayIsoDate();
   <!-- Direct Admin Enrollment Form -->
   <section id="new-enrollment" class="sl-card p-4 sm:p-8 scroll-mt-20">
     <div class="mb-5">
-      <h2 class="text-xl font-extrabold text-sl-primary">Enroll New Scholar (DCY 01234 + Attendance Agreement)</h2>
+      <h2 class="text-xl font-extrabold text-sl-primary">Enroll New Scholar ({pack.forms.enrollment} + Attendance Agreement)</h2>
       <p class="text-xs text-sl-muted mt-1">
         Creates the Family account, Scholar file, Authorized Pickups, and Initial Signed Attendance Agreement.
       </p>
@@ -223,7 +231,7 @@ const today = todayIsoDate();
           <div>
             <label class="block text-xs font-bold text-sl-muted mb-1">Program / Classroom *</label>
             <select name="ageGroup" id="age-group-select" class="sl-input">
-              {CLASSROOMS.map((c) => <option value={c.ageGroup} data-room={c.id}>{c.label}</option>)}
+              {classrooms.map((c) => <option value={c.ageGroup} data-room={c.id}>{c.label}</option>)}
             </select>
           </div>
           <div>
@@ -237,7 +245,7 @@ const today = todayIsoDate();
           <div>
             <label class="block text-xs font-bold text-sl-muted mb-1">Immunization Status</label>
             <select name="immunizationStatus" class="sl-input">
-              <option value="pending_30d">Pending (30-day DCY window)</option>
+              <option value="pending_30d">Pending ({pack.childHealth.immunizationGraceDays}-day {isOhio ? 'DCY' : 'state'} window)</option>
               <option value="complete">Complete &amp; On File</option>
               <option value="exempt">Lawful Exemption On File</option>
             </select>
@@ -264,18 +272,26 @@ const today = todayIsoDate();
             <label class="block text-xs font-bold text-sl-muted mb-1">Payment Source *</label>
             <select name="paymentSource" class="sl-input">
               <option value="private_pay">Private Pay (Weekly)</option>
-              <option value="pfcc">Ohio PFCC / Voucher</option>
+              <option value="pfcc">{isOhio ? 'Ohio PFCC / Voucher' : `${pack.subsidy.programName} / Voucher`}</option>
             </select>
           </div>
           <div>
-            <label class="block text-xs font-bold text-sl-muted mb-1">PFCC Case # &amp; KinderConnect ID</label>
+            <label class="block text-xs font-bold text-sl-muted mb-1">
+              {isOhio
+                ? 'PFCC Case # & KinderConnect ID'
+                : pack.subsidy.kinderConnectEnabled
+                  ? 'Subsidy Case # & KinderConnect ID'
+                  : `${pack.subsidy.programName} Case # & Portal ID`}
+            </label>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input name="pfccCaseNumber" class="sl-input" placeholder="Case #" />
-              <input name="kinderConnectId" class="sl-input" placeholder="KC ID" />
+              <input name="kinderConnectId" class="sl-input" placeholder={pack.subsidy.kinderConnectEnabled ? 'KC ID' : 'Portal ID'} />
             </div>
           </div>
           <div>
-            <label class="block text-xs font-bold text-sl-muted mb-1">PFCC Weekly Copay ($) / Kiosk PIN *</label>
+            <label class="block text-xs font-bold text-sl-muted mb-1">
+              {isOhio ? 'PFCC Weekly Copay ($) / Kiosk PIN *' : 'Subsidy Weekly Copay ($) / Kiosk PIN *'}
+            </label>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input name="pfccWeeklyCopayDollars" type="number" step="0.01" value="0" class="sl-input" />
               <input name="kioskPin" required pattern="\d{4,6}" inputmode="numeric" class="sl-input" placeholder="4-digit PIN" />

@@ -11,7 +11,8 @@ import {
   type ReferenceEntry,
   type WorkExperienceEntry,
 } from '@/db/hiring-schema';
-import { CLASSROOMS, formatTime12h } from '@/lib/rules';
+import { resolveTenantCompliance } from '@/lib/compliance';
+import { formatTime12h } from '@/lib/rules';
 
 interface Props {
   applications?: JobApplicationRow[];
@@ -19,6 +20,11 @@ interface Props {
 }
 
 const org = Astro.locals.organization;
+const settings = Astro.locals.tenantSettings;
+const compliance = resolveTenantCompliance(settings);
+const pack = compliance.pack;
+const isOhio = pack.id === 'ohio_dcy';
+const registryBadgePrefix = isOhio ? 'OPR' : pack.staff.registryLabel;
 const slug = Astro.props.orgSlug ?? org?.slug ?? '';
 
 let applications: JobApplicationRow[] = Astro.props.applications ?? [];
@@ -83,7 +89,7 @@ function statusBadgeClass(status: string): string {
 }
 
 const classroomOptions = [
-  ...CLASSROOMS.map((c) => c.id),
+  ...compliance.classrooms.map((c) => c.id),
   'Float / Multi-Room',
   'Kitchen',
   'Front Office',
@@ -122,7 +128,7 @@ const parsedActiveApps = activeApps.map((app) => ({
         )}
       </div>
       <p class="text-xs text-sl-muted mt-0.5">
-        Review online employment applications, schedule interviews, and convert hires into Ohio DCY onboarding in 1 click.
+        Review online employment applications, schedule interviews, and convert hires into {pack.agencyShortName} onboarding in 1 click.
       </p>
     </div>
 
@@ -198,7 +204,7 @@ const parsedActiveApps = activeApps.map((app) => ({
 
                 <div class="flex flex-wrap gap-1.5 pt-1 text-[11px]">
                   <span class:list={['px-2 py-0.5 rounded-full font-bold', app.hasOprProfile ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-50 text-amber-900 border border-amber-200']}>
-                    {app.hasOprProfile ? '✓ Has OPR Profile' : 'OPR Needed'}
+                    {app.hasOprProfile ? `✓ Has ${registryBadgePrefix} Profile` : `${registryBadgePrefix} Needed`}
                   </span>
                   <span class:list={['px-2 py-0.5 rounded-full font-bold', app.authorizedToWorkUs ? 'bg-emerald-50 text-emerald-800' : 'bg-red-100 text-red-900']}>
                     {app.authorizedToWorkUs ? '✓ US Work Auth' : '✗ No US Work Auth'}
@@ -284,10 +290,10 @@ const parsedActiveApps = activeApps.map((app) => ({
             >
               <div>
                 <p class="text-xs font-extrabold uppercase tracking-wider text-emerald-900">
-                  1-Click Hire → Start Ohio DCY Onboarding
+                  1-Click Hire → Start {pack.agencyShortName} Onboarding
                 </p>
                 <p class="text-[11px] text-emerald-800 mt-0.5">
-                  Creates an <strong>Onboarding</strong> employee profile (DCY Preliminary Approved = No, Eligible Alone = No) and logs the initial compliance audit entry.
+                  Creates an <strong>Onboarding</strong> employee profile ({isOhio ? 'DCY' : pack.agencyShortName} Preliminary Approved = No, Eligible Alone = No) and logs the initial compliance audit entry.
                 </p>
               </div>
 
@@ -345,7 +351,7 @@ const parsedActiveApps = activeApps.map((app) => ({
                   name="adminNotes"
                   value={app.adminNotes || ''}
                   class="sl-input text-xs"
-                  placeholder="e.g., Conditional offer accepted, BCI/FBI scheduled for Monday"
+                  placeholder={isOhio ? 'e.g., Conditional offer accepted, BCI/FBI scheduled for Monday' : `e.g., Conditional offer accepted, ${pack.staff.backgroundCheckLabel} scheduled for Monday`}
                 />
               </div>
 
@@ -395,7 +401,7 @@ const parsedActiveApps = activeApps.map((app) => ({
                 </div>
                 <div class="rounded-lg bg-sl-canvas/50 p-3 space-y-2">
                   <p class="font-extrabold text-sl-primary uppercase tracking-wide text-[11px]">
-                    Education &amp; Ohio DCY Credentials
+                    Education &amp; {pack.agencyShortName} Credentials
                   </p>
                   <p>
                     <strong>Education:</strong> {app.highestEducation}

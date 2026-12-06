@@ -9,23 +9,26 @@
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-0F4C5C?style=flat-square" alt="License: AGPL-3.0" /></a>
   <a href="https://getsunlark.com"><img src="https://img.shields.io/badge/Managed%20Cloud-getsunlark.com-B84118?style=flat-square" alt="Managed Cloud" /></a>
   <img src="https://img.shields.io/badge/Runtime-Cloudflare%20Workers%20%2B%20D1%20%2B%20R2-F4B942?style=flat-square&logo=cloudflare&logoColor=0F4C5C" alt="Cloudflare Workers + D1 + R2" />
-  <img src="https://img.shields.io/badge/Framework-Astro%205-0F4C5C?style=flat-square" alt="Astro 5" />
+  <img src="https://img.shields.io/badge/Framework-Astro%205.18-0F4C5C?style=flat-square" alt="Astro 5.18" />
 </p>
 
 # Sunlark
 
 **Open-source childcare operations, compliance, billing, and family engagement platform (AGPL-3.0).**
 
-Built on **Astro 5**, **Cloudflare Workers**, **Cloudflare D1 (SQLite)**, **Cloudflare R2**, **Drizzle ORM**, **Better Auth**, and **Tailwind CSS v4** — designed for independent licensed childcare centers, family childcare providers, and Montessori/faith-based/nonprofit schools.
+Built on **Astro 5.18**, **Cloudflare Workers**, **Cloudflare D1 (SQLite)**, **Cloudflare R2**, **Drizzle ORM 0.45**, **Better Auth 1.7**, **Zod 3.25**, and **Tailwind CSS 4.3** — designed for independent licensed childcare centers, family childcare providers, and Montessori/faith-based/nonprofit schools.
 
 - **Self-Hosted Open Source:** Deploy free on your own Cloudflare account (`Workers + D1 + R2`) with zero license keys or paywalls (`SUNLARK_EDITION="self_hosted"`).
 - **Managed Cloud:** Prefer zero-ops hosting with managed email, SMS, encrypted backups, and automatic state-rule updates? Visit **[https://getsunlark.com](https://getsunlark.com)**.
+
+> **Tech Stack Versions:** Astro `5.18` (`@astrojs/cloudflare` `12.6`) · Wrangler `4.171` · Drizzle ORM `0.45` · Better Auth `1.7.29` · Zod `3.25` · Tailwind CSS `4.3` · TypeScript `5.9` · Vitest `5.1` · Playwright `1.65`
 
 ---
 
 ## Key Features
 
-- **Live Classroom Ratios & Capacity (`/dashboard`):** Real-time staff-to-child ratios (Ohio OAC 5180:2-12-18 bands: Infants 1:5, Toddlers 1:7, Preschool 1:12, School-Age 1:18) updated automatically by front-desk check-ins and staff clock-ins.
+- **Live Classroom Ratios & Capacity (`/dashboard`):** Real-time staff-to-child ratios updated automatically by front-desk check-ins and staff clock-ins, powered by your center's state compliance pack.
+- **Multistate Compliance Packs & Custom Ratios:** Built-in regulatory presets for **Ohio (DCY)**, **Pennsylvania (DHS OCDEL)**, **Texas (HHSC CCR)**, and **Generic / Custom US** (with per-classroom ratio and group-size overrides in Settings). Want to add another state? See [Adding a State Compliance Pack](./docs/adding-a-state.md).
 - **Zero-Trust Front-Desk Kiosk PWA (`/kiosk/`):** Installable tablet check-in app paired via a revocable 8-character one-time code (`HttpOnly; SameSite=Strict` cookie). Families check in with a 4-digit PIN; restricted-pickup alerts are enforced; director pages, billing, and books stay completely locked out.
 - **Online Enrollment & Family Portal (`/enroll/[slug]`, `/portal`):** Public online intake applications, director approval queue, 30-day immunization tracking, versioned signed attendance schedules, Today at School daily care logs & opt-in photo sharing (Family Circle), and printable IRS Form 2441 tax receipts (`/receipts/[id]`).
 - **Ohio KinderConnect & PFCC Auditing (`/attendance`):** Weekly KinderConnect CSV import with automatic late-pickup detection, 60-minute strike tracking, PFCC 0-hour copayment waivers (OAC 5180:6-1-09), and a certified KinderBridge API adapter.
@@ -38,7 +41,7 @@ Built on **Astro 5**, **Cloudflare Workers**, **Cloudflare D1 (SQLite)**, **Clou
 ## Self-Hosted Quickstart (< 10 Minutes on Cloudflare)
 
 ### Prerequisites
-- **Node.js 20+** and `npm`
+- **Node.js 20+** (Node.js 22 LTS recommended, matching CI) and `npm`
 - A free or paid **[Cloudflare](https://dash.cloudflare.com/)** account (`npx wrangler login`)
 
 ### 1. Clone & Install
@@ -129,6 +132,7 @@ Role-based operations manuals live in [`docs/`](./docs/README.md):
 - [Employee / Teacher Guide](./docs/employee-guide.md)
 - [Parent / Family Guide](./docs/parent-guide.md)
 - [Owner, CPA & State Licensing Inspector Guide](./docs/owner-cpa-inspector-guide.md)
+- [Adding a State Compliance Pack](./docs/adding-a-state.md) (contributor guide)
 
 ---
 

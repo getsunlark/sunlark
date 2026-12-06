@@ -2,7 +2,7 @@
 
 Collected by `/autoplan` (CEO, Design, and Eng reviews).
 
-- [ ] **Multi-State Compliance Packs (TX, CA, FL, NY):** Add state-verified ratio tables, licensing forms, and subsidy exports after winning 10+ paying Ohio centers.
+- [ ] **Additional State Compliance Packs (CA, FL, NY):** Expand beyond the built-in OH, PA, TX, and Generic US packs with state-verified ratio tables, licensing forms, and subsidy exports.
 - [ ] **Native iOS & Android Parent Portal Wrapper (Capacitor / Expo):** Ship native App Store / Play Store app with native push notifications once 15–20 paying centers fund developer maintenance.
 - [ ] **D1 Database-per-Tenant Sharding:** Migrate from shared D1 + `ScopedDb` to isolated D1 database per childcare center when scaling past 15–20 active centers.
 - [ ] **Partner / CPA / Licensing Consultant Referral Portal:** Add read-only CPA accountant seat and recurring referral tracking for Ohio licensing consultants.

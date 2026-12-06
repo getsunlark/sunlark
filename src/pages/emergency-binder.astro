@@ -3,13 +3,19 @@ import { desc } from 'drizzle-orm';
 import AppLayout from '@/layouts/AppLayout.astro';
 import { authorizedPickups, children, families, safetyDrills } from '@/db/schema';
 import { createScopedDb, normalizeScopedRole } from '@/db/scoped';
-import { CLASSROOMS, todayIsoDate } from '@/lib/rules';
+import { resolveTenantCompliance } from '@/lib/compliance';
+import { todayIsoDate } from '@/lib/rules';
 
 const org = Astro.locals.organization!;
 const settings = Astro.locals.tenantSettings!;
 const user = Astro.locals.user!;
 const isDirector = Astro.locals.memberRole === 'owner' || Astro.locals.memberRole === 'admin';
-const today = todayIsoDate();
+const compliance = resolveTenantCompliance(settings);
+const pack = compliance.pack;
+const timeZone = compliance.timezone;
+const classrooms = compliance.classrooms;
+const isOhio = pack.id === 'ohio_dcy';
+const today = todayIsoDate(timeZone);
 
 const scoped = createScopedDb(Astro.locals.runtime.env.DB, {
   organizationId: org.id,
@@ -51,13 +57,13 @@ for (const p of allPickups) {
 
 const familyMap = new Map(allFamilies.map((f) => [f.id, f]));
 
-const childrenByClassroom = CLASSROOMS.map((room) => ({
+const childrenByClassroom = classrooms.map((room) => ({
   room,
   scholars: activeChildren.filter((c) => c.classroom === room.id),
 })).filter((g) => g.scholars.length > 0);
 
 const generatedTimestamp = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'America/New_York',
+  timeZone,
   dateStyle: 'medium',
   timeStyle: 'short',
 }).format(new Date());
@@ -68,13 +74,15 @@ const generatedTimestamp = new Intl.DateTimeFormat('en-US', {
   <div class="no-print mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-red-50 via-white to-sl-infant/50 border-2 border-red-200">
     <div class="min-w-0">
       <p class="text-[11px] font-extrabold uppercase tracking-widest text-red-700">
-        Ohio OAC 5180:2-12-15 · 5180:2-12-16 · 5180:2-12-18 Compliance
+        {isOhio
+          ? 'Ohio OAC 5180:2-12-15 · 5180:2-12-16 · 5180:2-12-18 Compliance'
+          : `${pack.agencyShortName} · ${pack.citations.emergencyBinder} · ${pack.citations.ratios} Compliance`}
       </p>
       <h1 class="text-xl sm:text-2xl font-extrabold text-sl-primary mt-0.5">
         Emergency Grab-and-Go Binder &amp; Outage Kit
       </h1>
       <p class="text-xs text-sl-muted mt-1 max-w-2xl">
-        Print this packet weekly (and whenever a new scholar enrolls) and place it in each classroom’s <strong>Red Emergency Go-Bag</strong>. Includes OAC-required Name + Date of Birth evacuation rosters, pen-and-paper outage sign-in columns{isDirector ? ', and individual tear-out DCY 01234 EMS emergency cards' : ''}.
+        Print this packet weekly (and whenever a new scholar enrolls) and place it in each classroom’s <strong>Red Emergency Go-Bag</strong>. Includes {isOhio ? 'OAC-required' : 'licensing-required'} Name + Date of Birth evacuation rosters, pen-and-paper outage sign-in columns{isDirector ? `, and individual tear-out ${pack.forms.emergencyCard} EMS emergency cards` : ''}.
       </p>
     </div>
     <div class="flex flex-wrap gap-2 shrink-0">
@@ -109,10 +117,10 @@ const generatedTimestamp = new Intl.DateTimeFormat('en-US', {
         <strong>Outage Protocol:</strong> If power or Wi-Fi is down, record arrival/departure times in pen below and enter them into the ERP once service returns.
       </div>
       <div class="p-2.5 rounded-xl bg-sl-canvas border border-sl-line">
-        <strong>Evacuation Rule (OAC 5180:2-12-18):</strong> Classroom roster with Name &amp; DOB must stay with the group during outdoor play, room combines, and evacuations.
+        <strong>Evacuation Rule ({pack.citations.ratios}):</strong> Classroom roster with Name &amp; DOB must stay with the group during outdoor play, room combines, and evacuations.
       </div>
       <div class="p-2.5 rounded-xl bg-sl-canvas border border-sl-line">
-        <strong>EMS Transport (OAC 5180:2-12-15):</strong> Tear out and send the child’s DCY 01234 emergency sheet with emergency responders.
+        <strong>EMS Transport ({pack.citations.immunizations}):</strong> Tear out and send the child’s {pack.forms.emergencyCard} emergency sheet with emergency responders.
       </div>
     </div>
   </div>
@@ -133,7 +141,7 @@ const generatedTimestamp = new Intl.DateTimeFormat('en-US', {
         <div class="flex flex-wrap items-center justify-between gap-2 border-b border-sl-line pb-2.5 mb-3">
           <div>
             <div class="text-[10px] font-extrabold uppercase tracking-wider text-sl-accent">
-              OAC 5180:2-12-18 Classroom Tracking &amp; Evacuation Roster
+              {pack.citations.ratios} Classroom Tracking &amp; Evacuation Roster
             </div>
             <h3 class="text-lg font-extrabold text-sl-primary">
               {room.id} Classroom ({scholars.length} Active) · Ratio 1:{room.ratio} (Max {room.maxGroup})
@@ -200,15 +208,15 @@ const generatedTimestamp = new Intl.DateTimeFormat('en-US', {
     ))
   )}
 
-  <!-- SECTION 2 (DIRECTOR ONLY): INDIVIDUAL TEAR-OUT DCY 01234 EMS EMERGENCY CARDS -->
+  <!-- SECTION 2 (DIRECTOR ONLY): INDIVIDUAL TEAR-OUT EMS EMERGENCY CARDS -->
   {isDirector && activeChildren.length > 0 && (
     <section class="print:break-before-page">
       <div class="mb-4">
         <p class="text-[11px] font-extrabold uppercase tracking-wider text-red-700">
-          OAC 5180:2-12-15 · Must Accompany Child During Emergency Transport
+          {pack.citations.immunizations} · Must Accompany Child During Emergency Transport
         </p>
         <h2 class="text-lg font-extrabold text-sl-primary">
-          Individual Scholar Emergency &amp; DCY 01234 Tear-Out Cards ({activeChildren.length})
+          Individual Scholar Emergency &amp; {pack.forms.emergencyCard} Tear-Out Cards ({activeChildren.length})
         </h2>
       </div>
 
@@ -223,7 +231,7 @@ const generatedTimestamp = new Intl.DateTimeFormat('en-US', {
             <article class="sl-card p-4 border-2 border-sl-primary/25 text-xs space-y-2.5 break-inside-avoid">
               <div class="flex items-start justify-between gap-2 border-b border-sl-line pb-2">
                 <div>
-                  <div class="text-[10px] font-extrabold uppercase text-sl-accent">DCY 01234 Emergency Summary Card</div>
+                  <div class="text-[10px] font-extrabold uppercase text-sl-accent">{pack.forms.emergencyCard} Emergency Summary Card</div>
                   <div class="text-base font-extrabold text-sl-primary">{child.fullLegalName}</div>
                   <div class="text-[11px] text-sl-muted">DOB: <strong class="text-sl-ink">{child.dob}</strong> · Room: <strong class="text-sl-ink">{child.classroom}</strong></div>
                 </div>
@@ -286,15 +294,17 @@ const generatedTimestamp = new Intl.DateTimeFormat('en-US', {
     </section>
   )}
 
-  <!-- SECTION 3: RECENT OHIO SAFETY DRILL LOG (OAC 5180:2-12-16) -->
+  <!-- SECTION 3: RECENT SAFETY DRILL LOG -->
   <section id="drill-log" class="sl-card p-5 mt-6 print:break-before-page">
     <div class="flex flex-wrap items-center justify-between gap-2 border-b border-sl-line pb-2.5 mb-3">
       <div>
         <div class="text-[10px] font-extrabold uppercase tracking-wider text-sl-accent">
-          Ohio DCY Inspection Record · Fire (Monthly) · Tornado (Mar–Sep) · Lockdown (Quarterly)
+          {isOhio
+            ? 'Ohio DCY Inspection Record · Fire (Monthly) · Tornado (Mar–Sep) · Lockdown (Quarterly)'
+            : `${pack.agencyShortName} Inspection Record · ${pack.drills.fire.label} · ${pack.drills.tornado.label} · ${pack.drills.lockdown.label}`}
         </div>
         <h2 class="text-lg font-extrabold text-sl-primary">
-          Recent Ohio Safety Drill Log (OAC 5180:2-12-16)
+          {isOhio ? `Recent Ohio Safety Drill Log (${pack.citations.drills})` : `Recent Safety Drill Log (${pack.citations.drills})`}
         </h2>
       </div>
       <a href="/attendance#drills" class="no-print text-xs font-bold text-sl-accent hover:underline">
