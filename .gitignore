@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.astro/
+.wrangler/
+.dev.vars
+.env
+.env.*
+*.log
+tutorials/*.mp4
+wrangler.cloud.jsonc
+/legacy-redirect/

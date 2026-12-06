@@ -1,0 +1,747 @@
+---
+import '@/styles/global.css';
+import SubscriptionStatusBanner from '@/components/SubscriptionStatusBanner.astro';
+import { getDb } from '@/db';
+import { SUNLARK_BRAND, getOrgInitials, resolveTenantAccent } from '@/lib/brand';
+import { getOrgEntitlements, type OrgEntitlements } from '@/lib/entitlements';
+
+interface Props {
+  title: string;
+  activeNav?: 'dashboard' | 'enrollment' | 'attendance' | 'billing' | 'staff' | 'books' | 'settings' | 'portal' | 'docs';
+  fullScreen?: boolean;
+  pwaMode?: 'portal' | 'kiosk' | 'none';
+}
+
+const { title, activeNav = 'dashboard', fullScreen = false, pwaMode = 'portal' } = Astro.props;
+
+const org = Astro.locals.organization;
+const settings = Astro.locals.tenantSettings;
+const user = Astro.locals.user;
+const memberRole = Astro.locals.memberRole;
+const memberships = Astro.locals.memberships ?? [];
+
+const hasOrg = Boolean(org);
+const orgName = org?.name ?? SUNLARK_BRAND.name;
+const legalName = settings?.legalName ?? orgName;
+const licenseNumber = settings?.licenseNumber || 'Pending License';
+const licensedCapacity = settings?.licensedCapacity ?? 49;
+const operatingHours = settings?.operatingHours ?? 'Mon–Sat, 6:00 a.m.–12:00 midnight';
+const customLogo = hasOrg ? (settings?.logoUrl?.trim() || '') : '';
+const logoUrl = hasOrg ? customLogo : SUNLARK_BRAND.iconSvg;
+const orgInitials = hasOrg ? getOrgInitials(orgName) : 'SL';
+const tagline = hasOrg ? (settings?.tagline || 'Licensed Childcare Operations') : SUNLARK_BRAND.category;
+const tenantAccent = hasOrg ? resolveTenantAccent(settings?.primaryColor) : SUNLARK_BRAND.primary;
+const address = settings?.address || '';
+const phone = settings?.phone || '';
+
+const isAuthenticated = Boolean(user);
+const isParent = memberRole === 'parent';
+const isDirector = memberRole === 'owner' || memberRole === 'admin';
+const isStaff = isAuthenticated && !isParent && !isDirector;
+const isPlanPage = Astro.url.pathname.startsWith('/settings/plan');
+const isMoreActive = ['staff', 'books', 'settings', 'docs'].includes(activeNav) || isPlanPage;
+
+let directorEntitlements: OrgEntitlements | null = null;
+if (!fullScreen && isDirector && org) {
+  try {
+    const db = getDb(Astro.locals.runtime.env.DB);
+    directorEntitlements = await getOrgEntitlements(db, org.id, Astro.locals.runtime.env);
+  } catch {
+    directorEntitlements = null;
+  }
+}
+
+const navItems = !isAuthenticated
+  ? [
+      { id: 'docs', href: '/docs', label: 'Help & Video Guides' },
+      { id: 'login', href: '/login', label: 'Sign In' },
+    ]
+  : isParent
+    ? [
+        { id: 'portal', href: '/portal', label: 'My Family Portal' },
+        { id: 'docs', href: '/docs#parents', label: 'Help & Guide' },
+      ]
+    : isStaff
+      ? [
+          { id: 'dashboard', href: '/dashboard', label: 'Classroom Board' },
+          { id: 'attendance', href: '/attendance', label: 'Attendance, Care & Incidents' },
+          { id: 'docs', href: '/docs#staff', label: 'Staff Guide' },
+        ]
+      : [
+          { id: 'dashboard', href: '/dashboard', label: 'Dashboard' },
+          { id: 'enrollment', href: '/enrollment', label: 'Enrollment' },
+          { id: 'attendance', href: '/attendance', label: 'Attendance' },
+          { id: 'billing', href: '/billing', label: 'Tuition' },
+          { id: 'staff', href: '/staff', label: 'Staff & Compliance' },
+          { id: 'books', href: '/books', label: 'Books' },
+          { id: 'settings', href: '/settings', label: 'Settings' },
+          { id: 'docs', href: '/docs', label: 'Help' },
+        ];
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content={tenantAccent} />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    {isAuthenticated && <meta name="robots" content="noindex" />}
+    <title>{title} • {orgName}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap"
+    />
+    <link rel="icon" type="image/svg+xml" href="/assets/sunlark-icon.svg" />
+    <link rel="icon" type="image/png" href="/assets/sunlark-favicon.png" />
+    <link rel="apple-touch-icon" href={customLogo || SUNLARK_BRAND.iconPng192} />
+    {pwaMode === 'portal' && <link rel="manifest" href="/manifest-portal.webmanifest" />}
+    {pwaMode === 'kiosk' && <link rel="manifest" href="/kiosk/manifest.webmanifest" />}
+  </head>
+  <body class="min-h-[100dvh] flex flex-col overflow-x-hidden">
+    <a
+      href="#main-content"
+      class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2.5 focus:rounded-xl focus:bg-sl-primary focus:text-white focus:font-bold focus:text-sm"
+    >
+      Skip to main content
+    </a>
+    {!fullScreen && (
+      <div class="no-print">
+        {hasOrg ? (
+          <div
+            style={`background-color: ${tenantAccent}`}
+            class="text-white text-[11px] sm:text-xs py-1.5 sm:py-2 px-3 sm:px-4 pt-[max(0.375rem,env(safe-area-inset-top))] text-center flex flex-wrap items-center justify-center gap-x-3 sm:gap-x-4 gap-y-0.5"
+          >
+            <span class="font-semibold text-sl-sun sl-mono">License #{licenseNumber}</span>
+            <span class="tabular-nums">Capacity: {licensedCapacity}</span>
+            <span class="hidden sm:inline">•</span>
+            <span class="hidden sm:inline">{operatingHours}</span>
+          </div>
+        ) : (
+          <div class="bg-[#0F4C5C] text-white text-[11px] sm:text-xs py-1.5 sm:py-2 px-3 sm:px-4 pt-[max(0.375rem,env(safe-area-inset-top))] text-center flex flex-wrap items-center justify-center gap-x-2">
+            <span class="font-bold text-[#F4B942]">Sunlark</span>
+            <span class="text-white/60">·</span>
+            <span>Childcare Operations &amp; Family App</span>
+          </div>
+        )}
+
+        <header class="bg-white/95 backdrop-blur-md border-b border-sl-line sticky top-0 z-30">
+          <div class="max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 lg:h-18 flex items-center justify-between gap-2 sm:gap-4">
+            <a href={!isAuthenticated ? '/' : isParent ? '/portal' : '/dashboard'} class="flex items-center gap-2.5 sm:gap-3 min-w-0 min-h-[44px]">
+              {logoUrl ? (
+                <img src={logoUrl} alt={orgName} class="h-9 sm:h-11 w-auto object-contain shrink-0 rounded-lg" />
+              ) : (
+                <div
+                  style={`background-color: ${tenantAccent}`}
+                  class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 text-sl-sun font-extrabold text-sm"
+                  aria-hidden="true"
+                >
+                  {orgInitials}
+                </div>
+              )}
+              <div class="leading-tight min-w-0">
+                <div
+                  style={hasOrg ? `color: ${tenantAccent}` : undefined}
+                  class="font-extrabold text-sl-primary text-sm sm:text-base tracking-tight truncate"
+                >
+                  {orgName}
+                </div>
+                <div class="hidden sm:block text-[11px] font-semibold uppercase tracking-wider text-sl-accent truncate">{tagline}</div>
+              </div>
+            </a>
+
+            <nav class="hidden lg:flex items-center gap-1" aria-label="Primary navigation">
+              {navItems.map((item) => (
+                <a
+                  href={item.href}
+                  aria-current={activeNav === item.id ? 'page' : undefined}
+                  class:list={[
+                    'inline-flex items-center min-h-[44px] px-3 py-2 rounded-lg text-sm font-semibold transition-colors whitespace-nowrap',
+                    activeNav === item.id
+                      ? 'bg-sl-infant text-sl-primary'
+                      : 'text-sl-muted hover:text-sl-primary hover:bg-sl-canvas',
+                  ]}
+                >
+                  {item.label}
+                </a>
+              ))}
+            </nav>
+
+            <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {isDirector && directorEntitlements && (
+                <SubscriptionStatusBanner entitlements={directorEntitlements} placement="header" />
+              )}
+              {memberships.length > 1 && (
+                <select
+                  id="org-switcher"
+                  class="sl-input !min-h-[44px] text-xs py-1 px-2 max-w-[125px] sm:max-w-[160px]"
+                  aria-label="Switch center"
+                >
+                  {memberships.map((m) => (
+                    <option value={m.org.id} selected={m.org.id === org?.id}>{m.org.name}</option>
+                  ))}
+                </select>
+              )}
+              {user ? (
+                <button
+                  id="btn-signout"
+                  type="button"
+                  class:list={[
+                    'sl-btn-outline !min-h-[44px] text-xs py-1.5 px-2.5 sm:px-3 whitespace-nowrap',
+                    isDirector && 'hidden sm:inline-flex',
+                  ]}
+                >
+                  Sign Out
+                </button>
+              ) : (
+                <a
+                  href="/login"
+                  class="sl-btn-primary !min-h-[44px] text-xs py-1.5 px-3 whitespace-nowrap"
+                >
+                  Sign In
+                </a>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {isDirector && directorEntitlements && (
+          <SubscriptionStatusBanner entitlements={directorEntitlements} placement="below-header" />
+        )}
+      </div>
+    )}
+
+    <main id="main-content" class:list={['flex-1 min-w-0', !fullScreen && 'max-w-7xl w-full mx-auto px-3.5 sm:px-6 pt-5 pb-24 lg:py-6 lg:pb-8']}>
+      <slot />
+    </main>
+
+    {!fullScreen && (
+      <footer class="no-print border-t border-sl-line bg-white mt-auto pb-20 lg:pb-0">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-2 text-xs text-sl-muted">
+          <div class="min-w-0">
+            <strong class="text-sl-primary">{legalName}</strong>
+            {address && <> · {address}</>}
+            {phone && <> · {phone}</>}
+          </div>
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <a href="/privacy" class="inline-flex items-center min-h-[44px] hover:text-sl-primary underline">
+              Privacy Policy
+            </a>
+            <a href="/terms" class="inline-flex items-center min-h-[44px] hover:text-sl-primary underline">
+              Terms of Service
+            </a>
+            {isDirector && org && (
+              <a href={`/enroll/${org.slug}`} target="_blank" class="inline-flex items-center min-h-[44px] hover:text-sl-primary underline">
+                Public Enrollment Form ↗
+              </a>
+            )}
+            {isDirector && (
+              <a href="https://www.ohiocctap.com/KinderConnect/NonActivityPages/Login.aspx?wsid=0" target="_blank" rel="noopener" class="inline-flex items-center min-h-[44px] text-sl-accent font-semibold hover:underline">
+                Ohio KinderConnect ↗
+              </a>
+            )}
+            {hasOrg && (
+              <a href="/" class="inline-flex items-center min-h-[44px] text-sl-muted hover:text-sl-primary font-medium">
+                Powered by Sunlark
+              </a>
+            )}
+          </div>
+        </div>
+      </footer>
+    )}
+
+    {/* Fixed Native-Style Mobile Bottom Tab Bar */}
+    {!fullScreen && isAuthenticated && (
+      <nav
+        aria-label="Mobile navigation"
+        class="lg:hidden no-print fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-sl-line shadow-[0_-4px_20px_rgba(15,76,92,0.08)] pb-[env(safe-area-inset-bottom,0px)]"
+      >
+        {isParent ? (
+          <div class="grid grid-cols-5 h-16 max-w-lg mx-auto">
+            <a
+              href="/portal"
+              aria-current={activeNav === 'portal' ? 'page' : undefined}
+              class:list={[
+                'flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors relative',
+                activeNav === 'portal' ? 'text-sl-primary font-extrabold' : 'text-sl-muted font-semibold',
+              ]}
+            >
+              {activeNav === 'portal' && <span class="absolute top-0 inset-x-4 h-0.5 rounded-full bg-sl-primary" />}
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 10.5 12 3l9 7.5" />
+                <path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5" />
+                <path d="M9 21v-6h6v6" />
+              </svg>
+              <span>Home</span>
+            </a>
+
+            <a
+              href="/portal#absence"
+              class="flex flex-col items-center justify-center gap-0.5 text-[11px] text-sl-muted hover:text-sl-primary font-semibold transition-colors"
+            >
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="18" rx="2" />
+                <path d="M16 2v4M8 2v4M3 10h18" />
+                <path d="m9.5 14.5 5 5M14.5 14.5l-5 5" />
+              </svg>
+              <span>Absence</span>
+            </a>
+
+            <a
+              href="/portal#pickups"
+              class="flex flex-col items-center justify-center gap-0.5 text-[11px] text-sl-muted hover:text-sl-primary font-semibold transition-colors"
+            >
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+              </svg>
+              <span>Pickups</span>
+            </a>
+
+            <a
+              href="/portal#receipts"
+              class="flex flex-col items-center justify-center gap-0.5 text-[11px] text-sl-muted hover:text-sl-primary font-semibold transition-colors"
+            >
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z" />
+                <path d="M8 7h8M8 11h8M8 15h5" />
+              </svg>
+              <span>Receipts</span>
+            </a>
+
+            <a
+              href="/docs#parents"
+              aria-current={activeNav === 'docs' ? 'page' : undefined}
+              class:list={[
+                'flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors relative',
+                activeNav === 'docs' ? 'text-sl-primary font-extrabold' : 'text-sl-muted font-semibold',
+              ]}
+            >
+              {activeNav === 'docs' && <span class="absolute top-0 inset-x-4 h-0.5 rounded-full bg-sl-primary" />}
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10" />
+                <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+                <path d="M12 17h.01" />
+              </svg>
+              <span>Help</span>
+            </a>
+          </div>
+        ) : isStaff ? (
+          <div class="grid grid-cols-3 h-16 max-w-lg mx-auto">
+            <a
+              href="/dashboard"
+              aria-current={activeNav === 'dashboard' ? 'page' : undefined}
+              class:list={[
+                'flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors relative',
+                activeNav === 'dashboard' ? 'text-sl-primary font-extrabold' : 'text-sl-muted font-semibold',
+              ]}
+            >
+              {activeNav === 'dashboard' && <span class="absolute top-0 inset-x-6 h-0.5 rounded-full bg-sl-primary" />}
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="9" rx="1" />
+                <rect x="14" y="3" width="7" height="5" rx="1" />
+                <rect x="14" y="12" width="7" height="9" rx="1" />
+                <rect x="3" y="16" width="7" height="5" rx="1" />
+              </svg>
+              <span>Board</span>
+            </a>
+
+            <a
+              href="/attendance"
+              aria-current={activeNav === 'attendance' ? 'page' : undefined}
+              class:list={[
+                'flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors relative',
+                activeNav === 'attendance' ? 'text-sl-primary font-extrabold' : 'text-sl-muted font-semibold',
+              ]}
+            >
+              {activeNav === 'attendance' && <span class="absolute top-0 inset-x-6 h-0.5 rounded-full bg-sl-primary" />}
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="18" rx="2" />
+                <path d="M16 2v4M8 2v4M3 10h18" />
+                <path d="m9 16 2 2 4-4" />
+              </svg>
+              <span>Attend</span>
+            </a>
+
+            <a
+              href="/docs#staff"
+              aria-current={activeNav === 'docs' ? 'page' : undefined}
+              class:list={[
+                'flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors relative',
+                activeNav === 'docs' ? 'text-sl-primary font-extrabold' : 'text-sl-muted font-semibold',
+              ]}
+            >
+              {activeNav === 'docs' && <span class="absolute top-0 inset-x-6 h-0.5 rounded-full bg-sl-primary" />}
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10" />
+                <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+                <path d="M12 17h.01" />
+              </svg>
+              <span>Guide</span>
+            </a>
+          </div>
+        ) : (
+          <div class="grid grid-cols-5 h-16 max-w-lg mx-auto">
+            <a
+              href="/dashboard"
+              aria-current={activeNav === 'dashboard' ? 'page' : undefined}
+              class:list={[
+                'flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors relative',
+                activeNav === 'dashboard' ? 'text-sl-primary font-extrabold' : 'text-sl-muted font-semibold',
+              ]}
+            >
+              {activeNav === 'dashboard' && <span class="absolute top-0 inset-x-4 h-0.5 rounded-full bg-sl-primary" />}
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="9" rx="1" />
+                <rect x="14" y="3" width="7" height="5" rx="1" />
+                <rect x="14" y="12" width="7" height="9" rx="1" />
+                <rect x="3" y="16" width="7" height="5" rx="1" />
+              </svg>
+              <span>Dashboard</span>
+            </a>
+
+            <a
+              href="/enrollment"
+              aria-current={activeNav === 'enrollment' ? 'page' : undefined}
+              class:list={[
+                'flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors relative',
+                activeNav === 'enrollment' ? 'text-sl-primary font-extrabold' : 'text-sl-muted font-semibold',
+              ]}
+            >
+              {activeNav === 'enrollment' && <span class="absolute top-0 inset-x-4 h-0.5 rounded-full bg-sl-primary" />}
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <path d="M19 8v6M22 11h-6" />
+              </svg>
+              <span>Enroll</span>
+            </a>
+
+            <a
+              href="/attendance"
+              aria-current={activeNav === 'attendance' ? 'page' : undefined}
+              class:list={[
+                'flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors relative',
+                activeNav === 'attendance' ? 'text-sl-primary font-extrabold' : 'text-sl-muted font-semibold',
+              ]}
+            >
+              {activeNav === 'attendance' && <span class="absolute top-0 inset-x-4 h-0.5 rounded-full bg-sl-primary" />}
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="18" rx="2" />
+                <path d="M16 2v4M8 2v4M3 10h18" />
+                <path d="m9 16 2 2 4-4" />
+              </svg>
+              <span>Attend</span>
+            </a>
+
+            <a
+              href="/billing"
+              aria-current={activeNav === 'billing' ? 'page' : undefined}
+              class:list={[
+                'flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors relative',
+                activeNav === 'billing' ? 'text-sl-primary font-extrabold' : 'text-sl-muted font-semibold',
+              ]}
+            >
+              {activeNav === 'billing' && <span class="absolute top-0 inset-x-4 h-0.5 rounded-full bg-sl-primary" />}
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="5" width="20" height="14" rx="2" />
+                <path d="M2 10h20" />
+              </svg>
+              <span>Tuition</span>
+            </a>
+
+            <button
+              id="btn-mobile-more"
+              type="button"
+              aria-expanded="false"
+              aria-controls="mobile-more-drawer"
+              class:list={[
+                'flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors relative cursor-pointer',
+                isMoreActive ? 'text-sl-primary font-extrabold' : 'text-sl-muted font-semibold',
+              ]}
+            >
+              {isMoreActive && <span class="absolute top-0 inset-x-4 h-0.5 rounded-full bg-sl-primary" />}
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="5" cy="12" r="1.5" fill="currentColor" />
+                <circle cx="12" cy="12" r="1.5" fill="currentColor" />
+                <circle cx="19" cy="12" r="1.5" fill="currentColor" />
+              </svg>
+              <span>More</span>
+            </button>
+          </div>
+        )}
+      </nav>
+    )}
+
+    {/* Admin Mobile "More" Slide-Up Sheet */}
+    {!fullScreen && isDirector && (
+      <div
+        id="mobile-more-drawer"
+        class="lg:hidden no-print hidden fixed inset-0 z-50 flex flex-col justify-end bg-sl-primary/45 backdrop-blur-[2px]"
+        role="dialog"
+        aria-modal="true"
+        aria-label="More navigation menu"
+      >
+        <div id="mobile-more-backdrop" class="flex-1" />
+        <div class="sl-sheet-animate bg-white rounded-t-3xl border-t border-sl-line shadow-2xl px-5 pt-3 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] max-h-[85dvh] overflow-y-auto">
+          <div class="w-10 h-1.5 rounded-full bg-sl-line mx-auto mb-3" />
+
+          <div class="flex items-center justify-between gap-3 pb-3 mb-3 border-b border-sl-line">
+            <div class="min-w-0">
+              <div class="font-extrabold text-sl-primary text-base truncate">{orgName}</div>
+              <div class="text-xs text-sl-muted truncate">{user ? `${user.name} · ${memberRole || 'Admin'}` : 'Center Navigation'}</div>
+            </div>
+            <button
+              id="btn-close-more"
+              type="button"
+              aria-label="Close menu"
+              class="min-h-[44px] min-w-[44px] rounded-full bg-sl-canvas border border-sl-line flex items-center justify-center text-sl-primary font-extrabold text-lg cursor-pointer"
+            >
+              ×
+            </button>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5 mb-4">
+            <a
+              href="/staff"
+              aria-current={activeNav === 'staff' ? 'page' : undefined}
+              class:list={[
+                'flex items-center gap-2.5 p-3.5 rounded-2xl border text-sm font-bold min-h-[52px]',
+                activeNav === 'staff' ? 'bg-sl-infant border-sl-accent text-sl-primary' : 'bg-sl-canvas/70 border-sl-line text-sl-ink',
+              ]}
+            >
+              <svg class="w-5 h-5 text-sl-accent shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <path d="m16 11 2 2 4-4" />
+              </svg>
+              <span>Staff &amp; Compliance</span>
+            </a>
+
+            <a
+              href="/books"
+              aria-current={activeNav === 'books' ? 'page' : undefined}
+              class:list={[
+                'flex items-center gap-2.5 p-3.5 rounded-2xl border text-sm font-bold min-h-[52px]',
+                activeNav === 'books' ? 'bg-sl-infant border-sl-accent text-sl-primary' : 'bg-sl-canvas/70 border-sl-line text-sl-ink',
+              ]}
+            >
+              <svg class="w-5 h-5 text-sl-accent shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+              </svg>
+              <span>Books</span>
+            </a>
+
+            <a
+              href="/settings"
+              aria-current={activeNav === 'settings' && !isPlanPage ? 'page' : undefined}
+              class:list={[
+                'flex items-center gap-2.5 p-3.5 rounded-2xl border text-sm font-bold min-h-[52px]',
+                activeNav === 'settings' && !isPlanPage ? 'bg-sl-infant border-sl-accent text-sl-primary' : 'bg-sl-canvas/70 border-sl-line text-sl-ink',
+              ]}
+            >
+              <svg class="w-5 h-5 text-sl-accent shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+              </svg>
+              <span>Settings</span>
+            </a>
+
+            <a
+              href="/settings/plan"
+              aria-current={isPlanPage ? 'page' : undefined}
+              class:list={[
+                'flex items-center gap-2.5 p-3.5 rounded-2xl border text-sm font-bold min-h-[52px]',
+                isPlanPage ? 'bg-sl-infant border-sl-accent text-sl-primary' : 'bg-sl-canvas/70 border-sl-line text-sl-ink',
+              ]}
+            >
+              <svg class="w-5 h-5 text-sl-accent shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2Z" />
+              </svg>
+              <span>Plan &amp; Add-Ons</span>
+            </a>
+
+            <a
+              href="/docs"
+              aria-current={activeNav === 'docs' ? 'page' : undefined}
+              class:list={[
+                'col-span-2 flex items-center gap-2.5 p-3.5 rounded-2xl border text-sm font-bold min-h-[52px]',
+                activeNav === 'docs' ? 'bg-sl-infant border-sl-accent text-sl-primary' : 'bg-sl-canvas/70 border-sl-line text-sl-ink',
+              ]}
+            >
+              <svg class="w-5 h-5 text-sl-accent shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10" />
+                <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+                <path d="M12 17h.01" />
+              </svg>
+              <span>Help &amp; Docs</span>
+            </a>
+          </div>
+
+          <div class="mb-4">
+            <div class="text-[11px] font-extrabold uppercase tracking-wider text-sl-muted mb-2">Public Links &amp; Tools</div>
+            <div class="space-y-1.5 text-sm">
+              {org && (
+                <a
+                  href={`/enroll/${org.slug}`}
+                  target="_blank"
+                  class="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-sl-canvas/60 border border-sl-line font-semibold text-sl-primary min-h-[44px]"
+                >
+                  <span>Public Enrollment Form</span>
+                  <span class="text-xs text-sl-accent">↗</span>
+                </a>
+              )}
+              {org && (
+                <a
+                  href={`/apply/${org.slug}`}
+                  target="_blank"
+                  class="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-sl-canvas/60 border border-sl-line font-semibold text-sl-primary min-h-[44px]"
+                >
+                  <span>Public Employment Application</span>
+                  <span class="text-xs text-sl-accent">↗</span>
+                </a>
+              )}
+              <a
+                href="/kiosk/"
+                target="_blank"
+                class="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-sl-canvas/60 border border-sl-line font-semibold text-sl-primary min-h-[44px]"
+              >
+                <span>Front Desk Check-In Kiosk</span>
+                <span class="text-xs text-sl-accent">↗</span>
+              </a>
+              <a
+                href="https://www.ohiocctap.com/KinderConnect/NonActivityPages/Login.aspx?wsid=0"
+                target="_blank"
+                rel="noopener"
+                class="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-sl-canvas/60 border border-sl-line font-semibold text-sl-primary min-h-[44px]"
+              >
+                <span>Ohio KinderConnect Portal</span>
+                <span class="text-xs text-sl-accent">↗</span>
+              </a>
+            </div>
+          </div>
+
+          {user && (
+            <button
+              id="btn-mobile-signout"
+              type="button"
+              class="sl-btn-outline w-full text-sm border-red-300 text-red-700 hover:bg-red-50"
+            >
+              Sign Out
+            </button>
+          )}
+        </div>
+      </div>
+    )}
+
+    {pwaMode === 'portal' && (
+      <script>
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.register('/sw-portal.js', { scope: '/' }).catch(() => {});
+        }
+      </script>
+    )}
+    {pwaMode === 'kiosk' && (
+      <script>
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.register('/kiosk/sw.js', { scope: '/kiosk/' }).catch(() => {});
+        }
+      </script>
+    )}
+
+    {!fullScreen && (
+      <script>
+        async function doSignOut() {
+          await fetch('/api/auth/sign-out', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}',
+          });
+          location.href = '/login';
+        }
+
+        document.getElementById('btn-signout')?.addEventListener('click', doSignOut);
+        document.getElementById('btn-mobile-signout')?.addEventListener('click', doSignOut);
+
+        document.getElementById('org-switcher')?.addEventListener('change', async (e) => {
+          const sel = e.target as HTMLSelectElement;
+          const res = await fetch('/api/tenant/switch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ organizationId: sel.value }),
+          });
+          if (res.ok) location.reload();
+        });
+
+        // Mobile "More" slide-up sheet with WCAG focus trap + Escape close
+        const moreBtn = document.getElementById('btn-mobile-more');
+        const moreDrawer = document.getElementById('mobile-more-drawer');
+        const moreClose = document.getElementById('btn-close-more');
+        const moreBackdrop = document.getElementById('mobile-more-backdrop');
+        let lastFocusedBeforeDrawer: HTMLElement | null = null;
+
+        function getDrawerFocusables(): HTMLElement[] {
+          if (!moreDrawer) return [];
+          return Array.from(
+            moreDrawer.querySelectorAll<HTMLElement>(
+              'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+            ),
+          ).filter((el) => el.offsetParent !== null);
+        }
+
+        function openMoreDrawer() {
+          if (!moreDrawer) return;
+          lastFocusedBeforeDrawer = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          moreDrawer.classList.remove('hidden');
+          moreBtn?.setAttribute('aria-expanded', 'true');
+          document.body.style.overflow = 'hidden';
+          requestAnimationFrame(() => {
+            (moreClose ?? getDrawerFocusables()[0])?.focus();
+          });
+        }
+
+        function closeMoreDrawer() {
+          if (!moreDrawer) return;
+          moreDrawer.classList.add('hidden');
+          moreBtn?.setAttribute('aria-expanded', 'false');
+          document.body.style.overflow = '';
+          (lastFocusedBeforeDrawer ?? moreBtn)?.focus();
+          lastFocusedBeforeDrawer = null;
+        }
+
+        moreBtn?.addEventListener('click', () => {
+          if (moreDrawer?.classList.contains('hidden')) openMoreDrawer();
+          else closeMoreDrawer();
+        });
+        moreClose?.addEventListener('click', closeMoreDrawer);
+        moreBackdrop?.addEventListener('click', closeMoreDrawer);
+        document.addEventListener('keydown', (e) => {
+          if (!moreDrawer || moreDrawer.classList.contains('hidden')) return;
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            closeMoreDrawer();
+            return;
+          }
+          if (e.key === 'Tab') {
+            const focusables = getDrawerFocusables();
+            if (focusables.length === 0) return;
+            const first = focusables[0];
+            const last = focusables[focusables.length - 1];
+            if (e.shiftKey && document.activeElement === first) {
+              e.preventDefault();
+              last.focus();
+            } else if (!e.shiftKey && document.activeElement === last) {
+              e.preventDefault();
+              first.focus();
+            }
+          }
+        });
+      </script>
+    )}
+  </body>
+</html>

@@ -1,0 +1,272 @@
+---
+import AppLayout from '@/layouts/AppLayout.astro';
+
+const directorVideos = [
+  {
+    src: '/tutorials/04-director-dashboard-enrollment.mp4?v=sunlark2',
+    poster: '/tutorials/04-poster.jpg?v=sunlark2',
+    title: 'Daily Dashboard, Live Ohio Ratios & Enrollment Approval',
+    duration: '0:35',
+    desc: 'Check live capacity & classroom ratios, approve incoming online enrollments, update immunizations, and issue replacement signed schedules.',
+  },
+  {
+    src: '/tutorials/05-director-attendance-kinderconnect.mp4?v=sunlark2',
+    poster: '/tutorials/05-poster.jpg?v=sunlark2',
+    title: 'Attendance, Ohio KinderConnect CSV Import & DCY 01299 Incidents',
+    duration: '0:34',
+    desc: 'Import weekly Ohio KinderConnect PFCC attendance with automatic late-pickup auditing and log DCY 01299 incident or warning reports.',
+  },
+  {
+    src: '/tutorials/06-director-billing-receipts-books.mp4?v=sunlark2',
+    poster: '/tutorials/06-poster.jpg?v=sunlark2',
+    title: 'Weekly Billing, Form 2441 Receipts & Double-Entry Books',
+    duration: '0:34',
+    desc: 'Run weekly billing (with automatic Ohio PFCC 0-hour copay waivers), issue printable receipts, post expenses, and export CPA/QuickBooks CSVs.',
+  },
+  {
+    src: '/tutorials/07-director-staff-compliance-kiosk.mp4?v=sunlark2',
+    poster: '/tutorials/07-poster.jpg?v=sunlark2',
+    title: 'Staff State Compliance Logs, Payroll Export & Kiosk Tablet Pairing',
+    duration: '0:31',
+    desc: 'Log immutable state compliance verifications, export State Inspection & Payroll CSVs, and pair/revoke front-desk kiosk tablets.',
+  },
+];
+
+const parentVideos = [
+  {
+    src: '/tutorials/01-parent-online-enrollment.mp4?v=sunlark2',
+    poster: '/tutorials/01-poster.jpg?v=sunlark2',
+    title: 'Submitting an Online Enrollment Application',
+    duration: '0:35',
+    desc: 'How families submit a DCY 01234 child enrollment application and requested weekly schedule from their phone or computer.',
+  },
+  {
+    src: '/tutorials/02-front-desk-kiosk-checkin.mp4?v=sunlark2',
+    poster: '/tutorials/02-poster.jpg?v=sunlark2',
+    title: 'Using the Front Desk Check-In Kiosk (4-Digit PIN)',
+    duration: '0:26',
+    desc: 'How parents sign scholars in and out at the front desk tablet, verify authorized pickup adults, and lock the kiosk.',
+  },
+  {
+    src: '/tutorials/03-parent-portal-pwa.mp4?v=sunlark2',
+    poster: '/tutorials/03-poster.jpg?v=sunlark2',
+    title: 'Using the Parent Portal App (Schedules, Attendance & Tax Receipts)',
+    duration: '0:33',
+    desc: 'How parents view approved schedules, check attendance history, report absences, add responsible parties, and print IRS Form 2441 receipts.',
+  },
+];
+---
+
+<AppLayout title="Plain-English Setup & Video Guides" activeNav="docs" pwaMode="portal">
+  <div class="max-w-5xl mx-auto">
+    <!-- Hero -->
+    <div class="sl-card p-5 sm:p-8 mb-6 bg-gradient-to-br from-sl-primary to-sl-accent border-sl-primary text-white shadow-md">
+      <p class="text-xs font-extrabold uppercase tracking-widest text-sl-sun">Sunlark Help Center &amp; Video Walkthroughs</p>
+      <h1 class="text-2xl sm:text-4xl font-extrabold text-white mt-1">
+        How to Set Up &amp; Run Your Childcare Center
+      </h1>
+      <p class="text-sm text-white/95 mt-2 max-w-2xl leading-relaxed">
+        No technical jargon—just clear step-by-step instructions and short narrated video guides for Center Directors, Teachers, Parents, Owners, Bookkeepers, and State Licensing Inspectors.
+      </p>
+      <div class="flex sl-scroll-x sm:flex-wrap gap-2 mt-5 text-xs pb-1 -mx-1 px-1">
+        <a href="#setup" class="shrink-0 whitespace-nowrap inline-flex items-center min-h-[40px] px-3.5 py-2 rounded-lg bg-sl-sun text-sl-primary font-extrabold">1. Quick Setup</a>
+        <a href="#director" class="shrink-0 whitespace-nowrap inline-flex items-center min-h-[40px] px-3.5 py-2 rounded-lg bg-white/20 hover:bg-white/30 border border-white/25 text-white font-bold">2. Center Director (4 Videos)</a>
+        <a href="#staff" class="shrink-0 whitespace-nowrap inline-flex items-center min-h-[40px] px-3.5 py-2 rounded-lg bg-white/20 hover:bg-white/30 border border-white/25 text-white font-bold">3. Teachers &amp; Staff (1 Video)</a>
+        <a href="#parents" class="shrink-0 whitespace-nowrap inline-flex items-center min-h-[40px] px-3.5 py-2 rounded-lg bg-white/20 hover:bg-white/30 border border-white/25 text-white font-bold">4. Parents &amp; Families (3 Videos)</a>
+        <a href="#books-inspectors" class="shrink-0 whitespace-nowrap inline-flex items-center min-h-[40px] px-3.5 py-2 rounded-lg bg-white/20 hover:bg-white/30 border border-white/25 text-white font-bold">5. Owners, CPAs &amp; Inspectors</a>
+      </div>
+    </div>
+
+    <!-- 1. Plain-English Setup -->
+    <section id="setup" class="sl-card p-5 sm:p-8 mb-6 scroll-mt-20">
+      <div class="text-xs font-extrabold uppercase tracking-wider text-sl-accent">Start Here · Takes 5 Minutes</div>
+      <h2 class="text-2xl font-extrabold text-sl-primary mt-1 mb-4">Plain-English Center Setup</h2>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+        <div class="p-4 rounded-xl bg-sl-canvas border border-sl-line">
+          <div class="font-extrabold text-sl-primary">Step 1 — Create Your Center Account</div>
+          <p class="text-xs text-sl-muted mt-1">
+            Go to <a href="/signup" class="underline font-bold text-sl-accent">/signup</a>, enter your name, email, and password, then fill in your center’s legal name, state license number, licensed capacity, and operating hours. Your accounting ledger is created automatically.
+          </p>
+        </div>
+
+        <div class="p-4 rounded-xl bg-sl-canvas border border-sl-line">
+          <div class="font-extrabold text-sl-primary">Step 2 — Set Your Weekly Tuition Rates</div>
+          <p class="text-xs text-sl-muted mt-1">
+            Open <strong>Settings</strong> (<code class="bg-white px-1 rounded">/settings</code>) to review your weekly rates for Infants, Toddlers, Preschool, and School-Age, plus your late-pickup fee and strike threshold (e.g., $50 and 60 minutes).
+          </p>
+        </div>
+
+        <div class="p-4 rounded-xl bg-sl-canvas border border-sl-line">
+          <div class="font-extrabold text-sl-primary">Step 3 — Pair Your Front Desk Tablet</div>
+          <p class="text-xs text-sl-muted mt-1">
+            In <strong>Settings</strong>, type a name like <em>Front Lobby iPad</em> and click <strong>Generate Pairing Code</strong>. On the iPad/tablet, open <code>/kiosk/</code>, tap <em>Add to Home Screen</em>, and type the 8-character code. That tablet is now locked strictly to check-in/out and can never open your dashboard or books.
+          </p>
+        </div>
+
+        <div class="p-4 rounded-xl bg-sl-canvas border border-sl-line">
+          <div class="font-extrabold text-sl-primary">Step 4 — Enroll Families &amp; Onboard Staff</div>
+          <p class="text-xs text-sl-muted mt-1">
+            Share your <strong>Public Online Enrollment Link</strong> (from Settings) with parents so they can apply from their phone—or enroll them directly on <strong>Enrollment</strong>. Add teachers under <strong>Staff &amp; Compliance</strong> and give each person a 4-digit Kiosk PIN.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Center Director Guide + 4 Videos -->
+    <section id="director" class="sl-card p-5 sm:p-8 mb-6 scroll-mt-20">
+      <div class="text-xs font-extrabold uppercase tracking-wider text-sl-accent">For Administrators &amp; Site Directors</div>
+      <h2 class="text-2xl font-extrabold text-sl-primary mt-1 mb-4">Center Director Playbook &amp; Video Walkthroughs</h2>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-5 mb-6">
+        {directorVideos.map((v) => (
+          <div class="rounded-2xl border border-sl-line bg-sl-canvas/50 overflow-hidden flex flex-col">
+            <video
+              controls
+              preload="metadata"
+              playsinline
+              poster={v.poster}
+              class="w-full aspect-video bg-sl-primary"
+              src={v.src}
+            ></video>
+            <div class="p-4 flex-1 flex flex-col">
+              <div class="flex items-start justify-between gap-2">
+                <h3 class="font-extrabold text-sm text-sl-primary leading-snug">{v.title}</h3>
+                <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-sl-infant text-sl-primary shrink-0">
+                  {v.duration}
+                </span>
+              </div>
+              <p class="text-xs text-sl-muted mt-1.5">{v.desc}</p>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div class="space-y-4 text-sm text-sl-ink border-t border-sl-line pt-5">
+        <div>
+          <h3 class="font-extrabold text-sl-primary">Morning Check-In &amp; Live Ohio Ratios (/)</h3>
+          <p class="text-xs text-sl-muted mt-1">
+            The Dashboard shows live headcount against your licensed capacity, live classroom ratios (Infants 1:5, Toddlers 1:7, Preschool 1:12, School-Age 1:18), parent-reported absences for today, and alerts for 30-day immunizations, expiring CPR cards, and 60-minute late-pickup strikes.
+          </p>
+        </div>
+        <div>
+          <h3 class="font-extrabold text-sl-primary">Ohio KinderConnect CSV Import &amp; Incidents (/attendance)</h3>
+          <p class="text-xs text-sl-muted mt-1">
+            PFCC voucher parents sign in/out on Ohio’s free <strong>KinderSign</strong> tablet or <strong>KinderSmart</strong> app. Export the weekly CSV from KinderConnect and upload it on <strong>Attendance</strong> to avoid double entry—late pickups and Ohio OAC 5180:6-1-09 0-hour copayment waivers are calculated automatically.
+          </p>
+        </div>
+        <div>
+          <h3 class="font-extrabold text-sl-primary">One-Click Weekly Billing &amp; Tax Receipts (/billing)</h3>
+          <p class="text-xs text-sl-muted mt-1">
+            Pick Monday–Saturday and click <strong>Run Weekly Billing</strong>. Private-pay families are billed their age-group weekly rate plus any late-pickup fees; PFCC families are billed only their county weekly copay (or auto-waived on 0-hour weeks). Every payment generates a printable IRS Form 2441 receipt.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Employees & Teachers + 1 Video -->
+    <section id="staff" class="sl-card p-5 sm:p-8 mb-6 scroll-mt-20">
+      <div class="text-xs font-extrabold uppercase tracking-wider text-sl-accent">For Classroom Teachers &amp; Assistants</div>
+      <h2 class="text-2xl font-extrabold text-sl-primary mt-1 mb-4">Employee &amp; Teacher Guide</h2>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+        <div class="rounded-2xl border border-sl-line bg-sl-canvas/50 overflow-hidden">
+          <video
+            controls
+            preload="metadata"
+            playsinline
+            poster="/tutorials/08-poster.jpg?v=sunlark2"
+            class="w-full aspect-video bg-sl-primary"
+            src="/tutorials/08-employee-staff-timeclock.mp4?v=sunlark2"
+          ></video>
+          <div class="p-4">
+            <div class="flex items-start justify-between gap-2">
+              <h3 class="font-extrabold text-sm text-sl-primary">Front Desk Shift Clock-In &amp; Handoff Notes</h3>
+              <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-sl-infant text-sl-primary">0:37</span>
+            </div>
+            <p class="text-xs text-sl-muted mt-1">
+              How staff clock into their assigned classroom on the front desk tablet and record shift handoff notes at clock-out.
+            </p>
+          </div>
+        </div>
+
+        <ol class="list-decimal pl-5 space-y-3 text-sm text-sl-ink">
+          <li><strong>Clock In at the Front Desk Tablet:</strong> Enter your 4-digit Staff PIN on <code>/kiosk/</code>, pick your classroom, and tap <strong>Clock In for Shift</strong>. This immediately updates live classroom ratios.</li>
+          <li><strong>State Clearance Guard:</strong> New hires cannot clock in until the Administrator checks <em>State Preliminary Approval on file</em> in Staff Compliance.</li>
+          <li><strong>Shift Handoff &amp; Clock Out:</strong> At the end of your shift, enter your PIN, type brief handoff notes (headcount, meals/naps, incidents), and tap <strong>Clock Out of Shift</strong>.</li>
+          <li><strong>Pickup &amp; Custody Safety:</strong> Only release children to approved responsible parties shown on the kiosk. Any court-ordered restriction appears as a red warning banner.</li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- 4. Parents & Families + 3 Videos -->
+    <section id="parents" class="sl-card p-5 sm:p-8 mb-6 scroll-mt-20">
+      <div class="text-xs font-extrabold uppercase tracking-wider text-sl-accent">For Families · Share These Videos With Parents</div>
+      <h2 class="text-2xl font-extrabold text-sl-primary mt-1 mb-4">Parent &amp; Family Guide</h2>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+        {parentVideos.map((v) => (
+          <div class="rounded-2xl border border-sl-line bg-sl-canvas/50 overflow-hidden flex flex-col">
+            <video
+              controls
+              preload="metadata"
+              playsinline
+              poster={v.poster}
+              class="w-full aspect-video bg-sl-primary"
+              src={v.src}
+            ></video>
+            <div class="p-3.5 flex-1 flex flex-col">
+              <div class="flex items-start justify-between gap-2">
+                <h3 class="font-extrabold text-xs text-sl-primary leading-snug">{v.title}</h3>
+                <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-sl-infant text-sl-primary shrink-0">
+                  {v.duration}
+                </span>
+              </div>
+              <p class="text-[11px] text-sl-muted mt-1">{v.desc}</p>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+        <div class="p-4 rounded-xl bg-sl-infant/40 border border-sl-line">
+          <div class="font-extrabold text-sl-primary">Passwordless Phone Sign-In &amp; Phone App</div>
+          <p class="text-xs text-sl-muted mt-1">
+            Parents sign in at <a href="/login" class="underline font-bold text-sl-accent">/login</a> using just their <strong>cell phone number + 6-digit text code</strong>—no password to remember. On iPhone Safari tap <strong>Share → Add to Home Screen</strong>; on Android Chrome tap <strong>Install App</strong>.
+          </p>
+        </div>
+        <div class="p-4 rounded-xl bg-sl-toddler/40 border border-sl-line">
+          <div class="font-extrabold text-sl-primary">Report an Absence Before Arrival</div>
+          <p class="text-xs text-sl-muted mt-1">
+            Inside <strong>My Family Portal</strong> (<code>/portal</code>), use <strong>Report a Planned or Same-Day Absence</strong> so teachers see it immediately on their morning dashboard.
+          </p>
+        </div>
+        <div class="p-4 rounded-xl bg-sl-preschool/50 border border-sl-line">
+          <div class="font-extrabold text-sl-primary">Manage Responsible Pickup Parties</div>
+          <p class="text-xs text-sl-muted mt-1">
+            Add grandparents, aunts, uncles, or trusted backups under <strong>Responsible Parties (Authorized Pickups)</strong> in your portal. They appear on the front-desk kiosk right away (photo ID is verified at pickup).
+          </p>
+        </div>
+        <div class="p-4 rounded-xl bg-sl-schoolage/50 border border-sl-line">
+          <div class="font-extrabold text-sl-primary">Confirm Cell Phone, Alerts &amp; Tax Receipts</div>
+          <p class="text-xs text-sl-muted mt-1">
+            Confirm your cell number for SMS notices, see your child’s attendance standing &amp; approved pickup times, and download printable <strong>IRS Form 2441</strong> payment receipts anytime.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. Owners, CPAs & State Inspectors -->
+    <section id="books-inspectors" class="sl-card p-5 sm:p-8 scroll-mt-20">
+      <div class="text-xs font-extrabold uppercase tracking-wider text-sl-accent">Clean Books &amp; Audit Readiness</div>
+      <h2 class="text-2xl font-extrabold text-sl-primary mt-1 mb-4">Owners, Bookkeepers &amp; State Licensing Inspectors</h2>
+
+      <ul class="list-disc pl-5 space-y-2 text-sm text-sl-ink">
+        <li><strong>Clean Double-Entry Books (<code>/books</code>):</strong> Every invoice, payment, and expense posts balanced debits and credits. Click <strong>↓ Export CPA / QuickBooks CSV</strong> for instant tax prep.</li>
+        <li><strong>Payroll Hours Export (<code>/staff</code>):</strong> Click <strong>↓ Export Payroll Hours CSV</strong> for exact shift hours and gross wage estimates.</li>
+        <li><strong>State Licensing Inspection Packet (<code>/staff</code>):</strong> Click <strong>↓ State Inspection Compliance CSV</strong> for an immutable log of every employee’s OPR ID, BCI/FBI checks, CPR expirations, TB/immunizations, and annual EPRP reviews.</li>
+        <li><strong>Multi-Location Owners (<code>/settings</code>):</strong> Add additional daycare locations anytime and switch between them from the top header—each center’s books, staff, and families stay 100% isolated.</li>
+      </ul>
+    </section>
+  </div>
+</AppLayout>

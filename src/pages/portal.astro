@@ -1,0 +1,1503 @@
+---
+import { and, desc, eq, inArray } from 'drizzle-orm';
+import AppLayout from '@/layouts/AppLayout.astro';
+import DocumentVaultCard from '@/components/DocumentVaultCard.astro';
+import { getDb } from '@/db';
+import {
+  attendanceAgreements,
+  attendanceLogs,
+  authorizedPickups,
+  careLogReactions,
+  children,
+  dailyCareLogs,
+  familyMembers,
+  familyMessages,
+  invoices,
+  payments,
+} from '@/db/schema';
+import { createScopedDb, normalizeScopedRole } from '@/db/scoped';
+import { resolveParentFamilyAccess } from '@/lib/family-access';
+import { formatMoney, formatTime12h, todayIsoDate, type WeeklyScheduleMap } from '@/lib/rules';
+
+const org = Astro.locals.organization!;
+const settings = Astro.locals.tenantSettings!;
+const user = Astro.locals.user!;
+const db = getDb(Astro.locals.runtime.env.DB);
+const today = todayIsoDate();
+
+// Strictly scope to the logged-in parent OR invited Family Circle member inside this organization
+const familyAccess = await resolveParentFamilyAccess(db, org.id, user.id);
+const family = familyAccess?.family ?? null;
+const canManageFamily = familyAccess?.canManageFamily ?? false;
+const isFamilyViewer = Boolean(familyAccess && !familyAccess.canManageFamily);
+const currentUserDisplayName =
+  user.name || familyAccess?.memberRecord?.fullName || family?.primaryGuardianName || 'Family';
+
+const parentScoped = family
+  ? createScopedDb(Astro.locals.runtime.env.DB, {
+      organizationId: org.id,
+      role: normalizeScopedRole(Astro.locals.memberRole),
+      userId: user.id,
+      familyId: family.id,
+    })
+  : null;
+
+const familyChildren = family
+  ? await db
+      .select()
+      .from(children)
+      .where(and(eq(children.organizationId, org.id), eq(children.familyId, family.id)))
+  : [];
+
+const childIds = familyChildren.map((c) => c.id);
+
+const [
+  agreements,
+  recentAttendance,
+  todayAttendance,
+  familyPickups,
+  familyInvoices,
+  familyPayments,
+  recentCareLogs,
+  invitedFamilyMembers,
+  recentMessagesDesc,
+] =
+  family && parentScoped
+    ? await Promise.all([
+        canManageFamily && childIds.length > 0
+          ? db
+              .select()
+              .from(attendanceAgreements)
+              .where(
+                and(
+                  eq(attendanceAgreements.organizationId, org.id),
+                  inArray(attendanceAgreements.childId, childIds),
+                  eq(attendanceAgreements.isActive, true)
+                )
+              )
+          : Promise.resolve([]),
+        canManageFamily && childIds.length > 0
+          ? db
+              .select()
+              .from(attendanceLogs)
+              .where(and(eq(attendanceLogs.organizationId, org.id), inArray(attendanceLogs.childId, childIds)))
+              .orderBy(desc(attendanceLogs.serviceDate))
+              .limit(25)
+          : Promise.resolve([]),
+        childIds.length > 0
+          ? parentScoped
+              .read('attendance_logs')
+              .select()
+              .from(attendanceLogs)
+              .where(
+                and(
+                  eq(attendanceLogs.organizationId, org.id),
+                  eq(attendanceLogs.serviceDate, today),
+                  inArray(attendanceLogs.childId, childIds)
+                )
+              )
+          : Promise.resolve([]),
+        canManageFamily && childIds.length > 0
+          ? db
+              .select()
+              .from(authorizedPickups)
+              .where(and(eq(authorizedPickups.organizationId, org.id), inArray(authorizedPickups.childId, childIds)))
+          : Promise.resolve([]),
+        canManageFamily
+          ? db
+              .select()
+              .from(invoices)
+              .where(and(eq(invoices.organizationId, org.id), eq(invoices.familyId, family.id)))
+              .orderBy(desc(invoices.createdAt))
+              .limit(15)
+          : Promise.resolve([]),
+        canManageFamily
+          ? db
+              .select()
+              .from(payments)
+              .where(and(eq(payments.organizationId, org.id), eq(payments.familyId, family.id)))
+              .orderBy(desc(payments.paidAt))
+              .limit(15)
+          : Promise.resolve([]),
+        childIds.length > 0
+          ? parentScoped
+              .read('daily_care_logs')
+              .select()
+              .from(dailyCareLogs)
+              .where(and(eq(dailyCareLogs.organizationId, org.id), inArray(dailyCareLogs.childId, childIds)))
+              .orderBy(desc(dailyCareLogs.loggedAt))
+              .limit(25)
+          : Promise.resolve([]),
+        canManageFamily
+          ? db
+              .select()
+              .from(familyMembers)
+              .where(and(eq(familyMembers.organizationId, org.id), eq(familyMembers.familyId, family.id)))
+              .orderBy(desc(familyMembers.createdAt))
+          : Promise.resolve([]),
+        canManageFamily
+          ? parentScoped
+              .read('family_messages')
+              .select()
+              .from(familyMessages)
+              .where(parentScoped.familyScope(familyMessages))
+              .orderBy(desc(familyMessages.createdAt))
+              .limit(60)
+          : Promise.resolve([]),
+      ])
+    : [[], [], [], [], [], [], [], [], []];
+
+const recentMessages = [...recentMessagesDesc].reverse();
+
+const careLogIds = recentCareLogs.map((l) => l.id);
+const careReactionsRows =
+  parentScoped && careLogIds.length > 0
+    ? await parentScoped
+        .read('care_log_reactions')
+        .select()
+        .from(careLogReactions)
+        .where(parentScoped.orgScope(careLogReactions, inArray(careLogReactions.careLogId, careLogIds)))
+    : [];
+
+const reactionsByLogId = new Map<string, { count: number; userReacted: boolean; names: string[] }>();
+for (const row of careReactionsRows) {
+  const entry = reactionsByLogId.get(row.careLogId) ?? { count: 0, userReacted: false, names: [] };
+  entry.count += 1;
+  if (row.userId === user.id) entry.userReacted = true;
+  if (row.userName && !entry.names.includes(row.userName)) {
+    entry.names.push(row.userName);
+  }
+  reactionsByLogId.set(row.careLogId, entry);
+}
+
+const careCategoryMeta: Record<
+  string,
+  { emoji: string; label: string; pillClass: string; dotClass: string }
+> = {
+  meal_bottle: {
+    emoji: '🍼',
+    label: 'Meal / Bottle',
+    pillClass: 'bg-amber-100 text-amber-950 border-amber-200',
+    dotClass: 'bg-amber-400',
+  },
+  diaper_potty: {
+    emoji: '🧷',
+    label: 'Diaper / Potty',
+    pillClass: 'bg-sky-100 text-sky-950 border-sky-200',
+    dotClass: 'bg-sky-400',
+  },
+  nap: {
+    emoji: '😴',
+    label: 'Nap / Rest',
+    pillClass: 'bg-indigo-100 text-indigo-950 border-indigo-200',
+    dotClass: 'bg-indigo-400',
+  },
+  safe_sleep: {
+    emoji: '🛏',
+    label: 'Safe Sleep',
+    pillClass: 'bg-emerald-100 text-emerald-950 border-emerald-200',
+    dotClass: 'bg-emerald-500',
+  },
+  medication: {
+    emoji: '💊',
+    label: 'Medication',
+    pillClass: 'bg-rose-100 text-rose-950 border-rose-200',
+    dotClass: 'bg-rose-400',
+  },
+  activity_note: {
+    emoji: '🎨',
+    label: 'Activity / Mood',
+    pillClass: 'bg-sl-infant text-sl-primary border-sl-accent/25',
+    dotClass: 'bg-sl-accent',
+  },
+};
+
+const agrMap = new Map(agreements.map((a) => [a.childId, a]));
+const childMap = new Map(familyChildren.map((c) => [c.id, c]));
+const openBalanceCents = familyInvoices.reduce((s, i) => s + Math.max(0, i.totalCents - i.paidCents), 0);
+
+// Live Check-In Status Hero Strip data for each scholar
+type LiveStatus = {
+  state: 'signed_in' | 'checked_out' | 'absent' | 'not_signed_in';
+  badgeText: string;
+  cardClass: string;
+  pillClass: string;
+};
+
+const todayStatusByChild = new Map<string, LiveStatus>();
+for (const child of familyChildren) {
+  const logs = todayAttendance.filter((l) => l.childId === child.id);
+  const activeSignedIn = logs.find((l) => l.checkInAt && !l.checkOutAt && !l.absentType);
+  const checkedOut = logs.find((l) => l.checkOutAt && !l.absentType);
+  const absent = logs.find((l) => Boolean(l.absentType));
+
+  if (activeSignedIn) {
+    todayStatusByChild.set(child.id, {
+      state: 'signed_in',
+      badgeText: `🟢 Signed In at ${formatTime12h(activeSignedIn.checkInAt)} · ${child.classroom}`,
+      cardClass: 'bg-gradient-to-br from-emerald-50/90 to-white border-emerald-200',
+      pillClass: 'bg-emerald-100 text-emerald-950 border-emerald-300',
+    });
+  } else if (checkedOut) {
+    todayStatusByChild.set(child.id, {
+      state: 'checked_out',
+      badgeText: `Checked Out at ${formatTime12h(checkedOut.checkOutAt)}${checkedOut.pickUpBy ? ` by ${checkedOut.pickUpBy}` : ''}`,
+      cardClass: 'bg-gradient-to-br from-sl-infant/40 to-white border-sl-accent/25',
+      pillClass: 'bg-sl-infant text-sl-primary border-sl-accent/25',
+    });
+  } else if (absent) {
+    todayStatusByChild.set(child.id, {
+      state: 'absent',
+      badgeText: 'Reported Absent Today',
+      cardClass: 'bg-gradient-to-br from-amber-50/80 to-white border-amber-200',
+      pillClass: 'bg-amber-100 text-amber-950 border-amber-300',
+    });
+  } else {
+    todayStatusByChild.set(child.id, {
+      state: 'not_signed_in',
+      badgeText: 'Not Signed In Yet',
+      cardClass: 'bg-white border-sl-line',
+      pillClass: 'bg-sl-canvas text-sl-muted border-sl-line',
+    });
+  }
+}
+
+// Attendance Policy Alerts for this family
+const lateEvents = recentAttendance.filter((l) => l.lateMinutes > 0 || l.lateFeeApplied || l.late60MinStrike);
+const strikeChildren = familyChildren.filter((c) => c.late60MinStrikes > 0);
+const pendingImmChildren = familyChildren.filter((c) => c.immunizationStatus === 'pending_30d');
+const lateFeeDollars = ((settings?.latePickupFeeCents ?? 5000) / 100).toFixed(0);
+const strikeMins = settings?.lateStrikeMinutes ?? 60;
+---
+
+<AppLayout title="Parent Portal" activeNav="portal" pwaMode="portal">
+  <div class="flex flex-wrap items-end justify-between gap-4 mb-5">
+    <div>
+      <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">Family Portal · Installable App</p>
+      <h1 class="text-2xl sm:text-3xl font-extrabold text-sl-primary mt-0.5">Welcome, {user.name}</h1>
+    </div>
+    <div class="flex items-center gap-2">
+      <a href="/docs#parents" class="sl-btn-outline text-xs py-2">Help &amp; Policies</a>
+      <button id="btn-install-pwa" type="button" class="hidden sl-btn-sun text-xs py-2">
+        + Install App on Phone
+      </button>
+    </div>
+  </div>
+
+  {!family ? (
+    <div class="sl-card p-8 text-center">
+      <h2 class="text-lg font-extrabold text-sl-primary">Your Parent Account Isn't Linked to a Family Yet</h2>
+      <p class="text-sm text-sl-muted mt-2 max-w-md mx-auto">
+        Please ask the center administrator to link your login ({user.email}) to your family enrollment record in Settings.
+      </p>
+    </div>
+  ) : isFamilyViewer ? (
+    <>
+      <!-- Family Circle Viewer Mode (Grandparents / Aunts / Uncles / Caregivers — Daily Care & Photos ONLY) -->
+      <div class="mb-5 p-4 rounded-2xl bg-sl-infant/50 border border-sl-line flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div>
+          <span class="font-extrabold text-sl-primary">Family Circle Viewer</span>
+          <span class="text-sl-muted">
+            {' '}· Following {familyChildren.map((c) => `${c.fullLegalName} (${c.classroom})`).join(', ')}
+          </span>
+        </div>
+        <span class="text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-white border border-sl-line text-sl-accent">
+          Daily Care &amp; Photos Only
+        </span>
+      </div>
+
+      <!-- 1. Live Check-In Status Hero Strip -->
+      {familyChildren.length > 0 && (
+        <section id="live-status" class="mb-5" aria-label="Live Check-In Status">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {familyChildren.map((child) => {
+              const status = todayStatusByChild.get(child.id)!;
+              const initial = (child.preferredName || child.fullLegalName).trim().charAt(0).toUpperCase();
+              return (
+                <div class:list={['p-4 rounded-2xl border shadow-sm flex items-center justify-between gap-3', status.cardClass]}>
+                  <div class="flex items-center gap-3 min-w-0">
+                    <div class="h-11 w-11 rounded-2xl bg-sl-primary text-white font-extrabold text-base flex items-center justify-center shrink-0 shadow-xs">
+                      {initial}
+                    </div>
+                    <div class="min-w-0">
+                      <div class="font-extrabold text-sm text-sl-primary truncate">{child.fullLegalName}</div>
+                      <div class="text-[11px] text-sl-muted">{child.classroom}</div>
+                    </div>
+                  </div>
+                  <span class:list={['text-[11px] font-extrabold px-3 py-1.5 rounded-full border shrink-0', status.pillClass]}>
+                    {status.badgeText}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      <!-- 2. "Today at School" Story Timeline + Photos + 1-Tap Heart Reactions -->
+      <section id="care-updates" class="sl-card p-4 sm:p-6 scroll-mt-20">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div>
+            <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">Live from the Classroom</p>
+            <h2 class="text-lg font-extrabold text-sl-primary">Today at School · Story Timeline &amp; Photos</h2>
+          </div>
+          <span class="text-xs font-semibold px-2.5 py-1 rounded-full bg-sl-canvas border border-sl-line text-sl-muted">
+            {recentCareLogs.length} moment{recentCareLogs.length === 1 ? '' : 's'}
+          </span>
+        </div>
+
+        {recentCareLogs.length === 0 ? (
+          <div class="py-10 px-4 text-center rounded-2xl bg-sl-canvas/60 border border-dashed border-sl-line">
+            <div class="text-2xl mb-1.5">✨</div>
+            <p class="text-sm font-extrabold text-sl-primary">Waiting for today’s first classroom moment</p>
+            <p class="text-xs text-sl-muted mt-1 max-w-md mx-auto">
+              Meals, naps, safe sleep checks, activities, and private photos from teachers will appear here automatically.
+            </p>
+          </div>
+        ) : (
+          <ol class="relative border-l-2 border-sl-infant ml-2.5 sm:ml-3.5 space-y-4">
+            {recentCareLogs.map((care) => {
+              const c = childMap.get(care.childId);
+              const meta = careCategoryMeta[care.category] ?? {
+                emoji: '✨',
+                label: care.category,
+                pillClass: 'bg-sl-infant text-sl-primary border-sl-line',
+                dotClass: 'bg-sl-accent',
+              };
+              const rx = reactionsByLogId.get(care.id) ?? { count: 0, userReacted: false, names: [] };
+              return (
+                <li class="pl-5 sm:pl-6 relative">
+                  <span
+                    class:list={[
+                      'absolute -left-[9px] top-4 h-4 w-4 rounded-full border-2 border-white shadow-xs',
+                      meta.dotClass,
+                    ]}
+                    aria-hidden="true"
+                  ></span>
+                  <article class="p-4 rounded-2xl bg-gradient-to-br from-white to-sl-canvas/70 border border-sl-line shadow-xs">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <div class="flex items-center gap-2 min-w-0">
+                        <span class="font-extrabold text-sm text-sl-primary truncate">{c?.fullLegalName ?? 'Scholar'}</span>
+                        <span class="text-[11px] font-semibold text-sl-muted">
+                          {care.serviceDate === today ? 'Today' : care.serviceDate} · {formatTime12h(care.loggedAt)}
+                        </span>
+                      </div>
+                      <span class:list={['inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full border', meta.pillClass]}>
+                        <span aria-hidden="true">{meta.emoji}</span>
+                        <span>{meta.label}</span>
+                      </span>
+                    </div>
+
+                    <p class="text-sm text-sl-ink mt-2 leading-relaxed">{care.summary}</p>
+
+                    {care.photoMime && c?.photoConsentStatus === 'granted' && (
+                      <div class="mt-3 overflow-hidden rounded-2xl border border-sl-line bg-sl-canvas">
+                        <img
+                          src={`/api/care-photos/${care.id}`}
+                          alt={`Classroom photo for ${c.fullLegalName}`}
+                          loading="lazy"
+                          class="max-h-80 w-full object-cover"
+                        />
+                      </div>
+                    )}
+
+                    <div class="mt-3 pt-2.5 border-t border-sl-line/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          data-care-reaction={care.id}
+                          data-reacted={rx.userReacted ? 'true' : 'false'}
+                          data-user-name={currentUserDisplayName}
+                          data-names={JSON.stringify(rx.names)}
+                          class:list={[
+                            'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-extrabold transition cursor-pointer min-h-[34px]',
+                            rx.userReacted
+                              ? 'bg-rose-50 border-rose-300 text-rose-700'
+                              : 'bg-white border-sl-line text-sl-primary hover:bg-rose-50/60 hover:border-rose-200',
+                          ]}
+                        >
+                          <span data-heart-icon>{rx.userReacted ? '❤️' : '🤍'}</span>
+                          <span data-heart-label>{rx.userReacted ? 'Loved' : 'Thank You'}</span>
+                          <span data-heart-count class="tabular-nums opacity-90">{rx.count > 0 ? rx.count : ''}</span>
+                        </button>
+                        <span
+                          data-reaction-names={care.id}
+                          class:list={['text-[11px] text-sl-muted font-medium', rx.names.length === 0 && 'hidden']}
+                        >
+                          {rx.names.length > 0 ? `Loved by ${rx.names.join(', ')}` : ''}
+                        </span>
+                      </div>
+                      <span class="text-[11px] text-sl-muted">Shared by {care.loggedBy}</span>
+                    </div>
+                  </article>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </section>
+    </>
+  ) : (
+    <>
+      <!-- 1. Live Check-In Status Hero Strip (VERY TOP for immediate peace of mind) -->
+      {familyChildren.length > 0 && (
+        <section id="live-status" class="mb-6" aria-label="Live Check-In Status">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {familyChildren.map((child) => {
+              const status = todayStatusByChild.get(child.id)!;
+              const initial = (child.preferredName || child.fullLegalName).trim().charAt(0).toUpperCase();
+              return (
+                <div class:list={['p-4 rounded-2xl border shadow-sm flex flex-wrap items-center justify-between gap-3', status.cardClass]}>
+                  <div class="flex items-center gap-3 min-w-0">
+                    <div class="h-11 w-11 rounded-2xl bg-sl-primary text-white font-extrabold text-base flex items-center justify-center shrink-0 shadow-xs">
+                      {initial}
+                    </div>
+                    <div class="min-w-0">
+                      <div class="font-extrabold text-sm sm:text-base text-sl-primary truncate">{child.fullLegalName}</div>
+                      <div class="text-[11px] text-sl-muted">{child.classroom}</div>
+                    </div>
+                  </div>
+                  <span class:list={['text-[11px] sm:text-xs font-extrabold px-3 py-1.5 rounded-full border', status.pillClass]}>
+                    {status.badgeText}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      <!-- 2. "Today at School" Story Timeline + Photos (VERY TOP, above Balance Due & Contact Info) + Media Waiver -->
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
+        <div class="lg:col-span-2 space-y-4">
+          <section id="care-updates" class="sl-card p-4 sm:p-6 scroll-mt-20">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div>
+                <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">Live from the Classroom</p>
+                <h2 class="text-lg font-extrabold text-sl-primary">Today at School · Story Timeline &amp; Photos</h2>
+              </div>
+              <span class="text-xs font-semibold px-2.5 py-1 rounded-full bg-sl-canvas border border-sl-line text-sl-muted">
+                {recentCareLogs.length} moment{recentCareLogs.length === 1 ? '' : 's'}
+              </span>
+            </div>
+
+            {recentCareLogs.length === 0 ? (
+              <div class="py-10 px-4 text-center rounded-2xl bg-sl-canvas/60 border border-dashed border-sl-line">
+                <div class="text-2xl mb-1.5">✨</div>
+                <p class="text-sm font-extrabold text-sl-primary">No classroom updates yet today</p>
+                <p class="text-xs text-sl-muted mt-1 max-w-md mx-auto">
+                  Meals, diapers, naps, safe sleep checks, notes, and private photos from teachers will appear here automatically.
+                </p>
+              </div>
+            ) : (
+              <ol class="relative border-l-2 border-sl-infant ml-2.5 sm:ml-3.5 space-y-4">
+                {recentCareLogs.map((care) => {
+                  const c = childMap.get(care.childId);
+                  const meta = careCategoryMeta[care.category] ?? {
+                    emoji: '✨',
+                    label: care.category,
+                    pillClass: 'bg-sl-infant text-sl-primary border-sl-line',
+                    dotClass: 'bg-sl-accent',
+                  };
+                  const rx = reactionsByLogId.get(care.id) ?? { count: 0, userReacted: false, names: [] };
+                  return (
+                    <li class="pl-5 sm:pl-6 relative">
+                      <span
+                        class:list={[
+                          'absolute -left-[9px] top-4 h-4 w-4 rounded-full border-2 border-white shadow-xs',
+                          meta.dotClass,
+                        ]}
+                        aria-hidden="true"
+                      ></span>
+                      <article class="p-4 rounded-2xl bg-gradient-to-br from-white to-sl-canvas/70 border border-sl-line shadow-xs">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                          <div class="flex items-center gap-2 min-w-0">
+                            <span class="font-extrabold text-sm text-sl-primary truncate">{c?.fullLegalName ?? 'Scholar'}</span>
+                            <span class="text-[11px] font-semibold text-sl-muted">
+                              {care.serviceDate === today ? 'Today' : care.serviceDate} · {formatTime12h(care.loggedAt)}
+                            </span>
+                          </div>
+                          <span class:list={['inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full border', meta.pillClass]}>
+                            <span aria-hidden="true">{meta.emoji}</span>
+                            <span>{meta.label}</span>
+                          </span>
+                        </div>
+
+                        <p class="text-sm text-sl-ink mt-2 leading-relaxed">{care.summary}</p>
+
+                        {care.photoMime && c?.photoConsentStatus === 'granted' && (
+                          <div class="mt-3 overflow-hidden rounded-2xl border border-sl-line bg-sl-canvas">
+                            <img
+                              src={`/api/care-photos/${care.id}`}
+                              alt={`Classroom photo for ${c.fullLegalName}`}
+                              loading="lazy"
+                              class="max-h-80 w-full object-cover"
+                            />
+                          </div>
+                        )}
+
+                        <div class="mt-3 pt-2.5 border-t border-sl-line/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div class="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              data-care-reaction={care.id}
+                              data-reacted={rx.userReacted ? 'true' : 'false'}
+                              data-user-name={currentUserDisplayName}
+                              data-names={JSON.stringify(rx.names)}
+                              class:list={[
+                                'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-extrabold transition cursor-pointer min-h-[34px]',
+                                rx.userReacted
+                                  ? 'bg-rose-50 border-rose-300 text-rose-700'
+                                  : 'bg-white border-sl-line text-sl-primary hover:bg-rose-50/60 hover:border-rose-200',
+                              ]}
+                            >
+                              <span data-heart-icon>{rx.userReacted ? '❤️' : '🤍'}</span>
+                              <span data-heart-label>{rx.userReacted ? 'Loved' : 'Thank You'}</span>
+                              <span data-heart-count class="tabular-nums opacity-90">{rx.count > 0 ? rx.count : ''}</span>
+                            </button>
+                            <span
+                              data-reaction-names={care.id}
+                              class:list={['text-[11px] text-sl-muted font-medium', rx.names.length === 0 && 'hidden']}
+                            >
+                              {rx.names.length > 0 ? `Loved by ${rx.names.join(', ')}` : ''}
+                            </span>
+                          </div>
+                          <span class="text-[11px] text-sl-muted">Shared by {care.loggedBy}</span>
+                        </div>
+                      </article>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </section>
+
+          <!-- Warm Family Circle Virality Banner (Primary/Co-Parents only) -->
+          <a
+            href="#family-circle"
+            class="block p-4 rounded-2xl bg-gradient-to-r from-sl-infant/70 via-sl-canvas to-amber-50/80 border border-sl-accent/20 hover:border-sl-accent/40 transition shadow-xs"
+          >
+            <div class="flex items-center justify-between gap-3">
+              <div class="flex items-center gap-3 min-w-0">
+                <span class="h-9 w-9 rounded-xl bg-white border border-sl-line flex items-center justify-center text-lg shrink-0" aria-hidden="true">
+                  💛
+                </span>
+                <p class="text-xs sm:text-sm font-bold text-sl-primary leading-snug">
+                  Want Grandma, Grandpa, or Co-Parents to see your scholar’s photos too?{' '}
+                  <span class="underline decoration-sl-accent/60 underline-offset-2 text-sl-accent font-extrabold">
+                    Invite them in 10 seconds →
+                  </span>
+                </p>
+              </div>
+            </div>
+          </a>
+        </div>
+
+        <!-- Media & Classroom Photo Consent Waiver -->
+        <section id="media-waiver" class="sl-card p-4 sm:p-5 scroll-mt-20 border-2 border-sl-accent/20 bg-gradient-to-br from-white to-sl-infant/30 h-fit">
+          <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">Privacy &amp; Opt-In Consent</p>
+          <h2 class="text-base font-extrabold text-sl-primary mt-0.5 mb-1">Media &amp; Classroom Photo Waiver</h2>
+          <p class="text-xs text-sl-muted leading-relaxed mb-3">
+            Classroom photos are <strong>opt-in only</strong>. Teachers cannot upload photos of your scholar until you sign below. Photos are shared <strong>privately inside your Parent Portal only</strong>—never posted publicly—and you may revoke consent at any time.
+          </p>
+          <div id="waiver-msg" class="hidden mb-3 p-2.5 rounded-xl text-xs font-bold"></div>
+
+          <div class="space-y-3">
+            {familyChildren.map((c) => (
+              <div class="p-3 rounded-xl bg-white border border-sl-line text-xs space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-extrabold text-sl-primary">{c.fullLegalName}</span>
+                  {c.photoConsentStatus === 'granted' ? (
+                    <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900">
+                      ✓ Photo Waiver Signed
+                    </span>
+                  ) : c.photoConsentStatus === 'declined' ? (
+                    <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-red-100 text-red-900">
+                      Declined / Revoked
+                    </span>
+                  ) : (
+                    <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
+                      Pending Opt-In
+                    </span>
+                  )}
+                </div>
+                {c.photoConsentSignedAt && (
+                  <p class="text-[11px] text-sl-muted">
+                    Recorded {c.photoConsentSignedAt.slice(0, 10)} by {c.photoConsentSignedBy || user.name}
+                  </p>
+                )}
+                <label class="flex items-start gap-2 text-[11px] text-sl-ink font-semibold pt-1">
+                  <input type="checkbox" data-waiver-ack={c.id} class="mt-0.5 h-4 w-4 accent-sl-primary" />
+                  <span>I understand photos are for private Parent Portal updates only and I can revoke consent at any time.</span>
+                </label>
+                <div class="grid grid-cols-2 gap-2 pt-1">
+                  <button
+                    type="button"
+                    data-waiver-btn={c.id}
+                    data-waiver-status="granted"
+                    class="sl-btn-primary !min-h-[38px] text-[11px] py-1.5 px-2"
+                  >
+                    Grant Consent
+                  </button>
+                  <button
+                    type="button"
+                    data-waiver-btn={c.id}
+                    data-waiver-status="declined"
+                    class="sl-btn-outline !min-h-[38px] text-[11px] py-1.5 px-2"
+                  >
+                    Decline / Revoke
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
+
+      <!-- 3. 2-Way Direct Classroom Messaging (Primary & Co-Parents ONLY — strictly hidden for Family Viewers) -->
+      <section id="messages" class="sl-card p-4 sm:p-6 mb-6 scroll-mt-20">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div>
+            <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">Direct Classroom Messaging</p>
+            <h2 class="text-base sm:text-lg font-extrabold text-sl-primary">Message Your Scholar’s Classroom</h2>
+            <p class="text-xs text-sl-muted mt-0.5">
+              Send quick notes to teachers &amp; directors (running behind, morning mood, pickup updates) — zero personal phone numbers.
+            </p>
+          </div>
+          <span class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-sl-infant/60 text-sl-primary border border-sl-accent/20">
+            Private Family Thread
+          </span>
+        </div>
+
+        <div
+          id="messages-thread"
+          class="space-y-2.5 max-h-80 overflow-y-auto p-3 sm:p-4 rounded-2xl bg-sl-canvas/60 border border-sl-line mb-3"
+        >
+          {recentMessages.length === 0 ? (
+            <p id="messages-empty" class="text-xs text-sl-muted text-center py-6">
+              No classroom messages yet. Send a quick note below — your scholar’s teachers can reply right here!
+            </p>
+          ) : (
+            recentMessages.map((msg) => {
+              const isParent = msg.senderRole === 'parent';
+              const scholarName = msg.childId ? childMap.get(msg.childId)?.fullLegalName : null;
+              return (
+                <div class:list={['flex flex-col', isParent ? 'items-end' : 'items-start']}>
+                  <div
+                    class:list={[
+                      'max-w-[85%] sm:max-w-[75%] rounded-2xl px-3.5 py-2.5 text-xs shadow-xs border',
+                      isParent
+                        ? 'bg-sl-primary text-white border-sl-primary rounded-br-sm'
+                        : 'bg-white text-sl-ink border-sl-line rounded-bl-sm',
+                    ]}
+                  >
+                    <div class="flex flex-wrap items-center gap-1.5 mb-1">
+                      <span class:list={['font-extrabold', isParent ? 'text-white' : 'text-sl-primary']}>
+                        {msg.senderName}
+                      </span>
+                      {!isParent && (
+                        <span class="text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded-full bg-sl-infant text-sl-primary">
+                          {msg.senderRole === 'director' ? 'Director' : 'Teacher'}
+                        </span>
+                      )}
+                      {scholarName && (
+                        <span
+                          class:list={[
+                            'text-[10px] font-bold px-1.5 py-0.5 rounded-full',
+                            isParent ? 'bg-white/20 text-white' : 'bg-sl-canvas text-sl-muted',
+                          ]}
+                        >
+                          Re: {scholarName}
+                        </span>
+                      )}
+                    </div>
+                    <p class="leading-relaxed whitespace-pre-wrap break-words">{msg.body}</p>
+                    <div class:list={['text-[10px] mt-1', isParent ? 'text-white/75 text-right' : 'text-sl-muted']}>
+                      {msg.createdAt.slice(0, 10) === today ? 'Today' : msg.createdAt.slice(0, 10)} · {formatTime12h(msg.createdAt)}
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        <div id="family-msg-status" class="hidden mb-2.5 p-2.5 rounded-xl text-xs font-bold"></div>
+
+        <form id="family-message-form" class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+          <div class="sm:col-span-3">
+            <label class="block text-[11px] font-bold text-sl-muted mb-1">Scholar (Optional)</label>
+            <select name="childId" class="sl-input text-xs">
+              <option value="">All Scholars / General</option>
+              {familyChildren.map((c) => <option value={c.id}>{c.fullLegalName}</option>)}
+            </select>
+          </div>
+          <div class="sm:col-span-7">
+            <label class="block text-[11px] font-bold text-sl-muted mb-1">Message for Classroom *</label>
+            <input
+              name="body"
+              required
+              maxlength="2000"
+              class="sl-input text-xs"
+              placeholder="e.g., Running 10 minutes behind today, or slept great last night!"
+            />
+          </div>
+          <div class="sm:col-span-2">
+            <button type="submit" class="sl-btn-primary w-full py-2.5 text-xs">Send</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Attendance Policy & Compliance Alerts for Families -->
+      <section class="mb-6 space-y-3">
+        {strikeChildren.map((c) => (
+          <div class="p-4 rounded-2xl bg-red-50 border-2 border-red-300 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div class="text-sm font-extrabold text-red-900">
+                ⚠ Attendance Policy Alert — {c.fullLegalName} ({c.late60MinStrikes}/2 Late-Pickup Occurrences)
+              </div>
+              <p class="text-xs text-red-800 mt-0.5">
+                {c.late60MinStrikes === 1
+                  ? `1 documented pickup ${strikeMins}+ minutes past approved schedule (written warning issued). A second occurrence may result in termination after administrator review.`
+                  : `2 documented pickups ${strikeMins}+ minutes past approved schedule. Please contact the Administrator immediately to review your enrollment status.`}
+              </p>
+            </div>
+            <span class="text-xs font-extrabold px-2.5 py-1 rounded-full bg-red-200 text-red-950">
+              {c.late60MinStrikes}/2 Strikes
+            </span>
+          </div>
+        ))}
+
+        {lateEvents.length > 0 && strikeChildren.length === 0 && (
+          <div class="p-4 rounded-2xl bg-amber-50 border border-amber-300 text-xs text-amber-950">
+            <strong class="text-sm">Late Pickup Notice:</strong> {lateEvents.length} recent pickup(s) occurred past your signed schedule (${lateFeeDollars} per occurrence applies where permitted). Please contact the center if you need to sign a replacement Attendance Days &amp; Hours Agreement.
+          </div>
+        )}
+
+        {pendingImmChildren.map((c) => (
+          <div class="p-3.5 rounded-2xl bg-purple-50 border border-purple-200 text-xs text-sl-primary">
+            <strong>Immunization Record Reminder:</strong> Please submit immunization records or a lawful exemption for <strong>{c.fullLegalName}</strong> by <strong>{c.immunizationDueDate ?? 'within 30 days of start'}</strong>.
+          </div>
+        ))}
+
+        {strikeChildren.length === 0 && lateEvents.length === 0 && (
+          <div class="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex flex-wrap items-center justify-between gap-2">
+            <span>
+              <strong>✓ Attendance Standing Good (0/2 Late Strikes):</strong> Remember to sign out by your child’s approved pickup time (${lateFeeDollars} late fee applies after approved time; schedule changes require a new signed agreement in advance).
+            </span>
+          </div>
+        )}
+      </section>
+
+      <!-- Family Summary (Billing, Scholars, Check-In PIN) -->
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4 mb-6">
+        <div class="sl-card p-4 sm:p-5">
+          <div class="text-[11px] sm:text-xs font-bold uppercase text-sl-muted">Balance Due</div>
+          <div class="text-2xl sm:text-3xl font-extrabold text-sl-primary mt-1 tabular-nums">{formatMoney(openBalanceCents)}</div>
+          <div class="text-[11px] sm:text-xs text-sl-muted mt-1">
+            {family.paymentSource === 'pfcc'
+              ? `PFCC Copay: ${formatMoney(family.pfccWeeklyCopayCents)}/wk`
+              : 'Private-Pay Weekly'}
+          </div>
+        </div>
+        <div class="sl-card p-4 sm:p-5">
+          <div class="text-[11px] sm:text-xs font-bold uppercase text-sl-muted">Scholars</div>
+          <div class="text-2xl sm:text-3xl font-extrabold text-sl-primary mt-1">{familyChildren.length}</div>
+          <div class="text-[11px] sm:text-xs text-sl-muted mt-1 truncate">{familyChildren.map((c) => c.fullLegalName).join(', ')}</div>
+        </div>
+        <div class="sl-card p-4 sm:p-5 bg-sl-infant/40 col-span-2 sm:col-span-1">
+          <div class="text-[11px] sm:text-xs font-bold uppercase text-sl-accent">Front Desk Check-In PIN</div>
+          <div class="text-2xl sm:text-3xl font-extrabold text-sl-primary mt-1 tracking-widest tabular-nums">{family.kioskPin}</div>
+          <div class="text-[11px] sm:text-xs text-sl-muted mt-1">Use at the front desk tablet to sign in &amp; out.</div>
+        </div>
+      </div>
+
+      <!-- Brightwheel-Style Family Circle & Invites (Co-Parents + Grandparents/Family Viewers) -->
+      <section id="family-circle" class="sl-card p-4 sm:p-5 mb-6 scroll-mt-20">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div>
+            <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">Share Updates Privately</p>
+            <h2 class="text-base font-extrabold text-sl-primary">Family Circle — Invite Co-Parents &amp; Family Members</h2>
+            <p class="text-xs text-sl-muted mt-0.5">
+              Invite a co-parent (full family access) or grandparents, aunts, uncles, and caregivers (<strong>Daily Care &amp; Photos ONLY</strong>—no billing or account changes).
+            </p>
+          </div>
+        </div>
+
+        <div id="invite-msg" class="hidden mb-3 p-3 rounded-xl text-xs font-bold"></div>
+
+        <form id="family-invite-form" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 items-end mb-4">
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Full Name *</label>
+            <input name="fullName" required class="sl-input text-xs" placeholder="e.g., Grandma Joyce" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Relationship *</label>
+            <input name="relationship" required class="sl-input text-xs" placeholder="Grandmother, Father, Aunt..." />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Email (Optional)</label>
+            <input name="email" type="email" class="sl-input text-xs" placeholder="joyce@example.com" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Access Level *</label>
+            <select name="accessLevel" class="sl-input text-xs">
+              <option value="family_viewer">Family Viewer (Photos &amp; Daily Care Only)</option>
+              <option value="co_parent">Co-Parent / Guardian (Full Family Portal)</option>
+            </select>
+          </div>
+          <button type="submit" class="sl-btn-primary py-2.5 text-xs">Create Invite Link</button>
+        </form>
+
+        {invitedFamilyMembers.filter((m) => m.status !== 'revoked').length > 0 && (
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-3 border-t border-sl-line">
+            {invitedFamilyMembers
+              .filter((m) => m.status !== 'revoked')
+              .map((m) => (
+                <div class="p-3 rounded-xl bg-sl-canvas border border-sl-line text-xs flex items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="font-extrabold text-sl-primary truncate">
+                      {m.fullName} <span class="font-normal text-sl-muted">({m.relationship})</span>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1.5 mt-1">
+                      <span class="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-white border border-sl-line text-sl-accent">
+                        {m.accessLevel === 'co_parent' ? 'Co-Parent' : 'Photos & Care Only'}
+                      </span>
+                      <span
+                        class:list={[
+                          'text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full',
+                          m.status === 'active'
+                            ? 'bg-emerald-100 text-emerald-900'
+                            : 'bg-amber-100 text-amber-900',
+                        ]}
+                      >
+                        {m.status === 'active' ? 'Joined ✓' : 'Invite Pending'}
+                      </span>
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    {m.status === 'pending' && (
+                      <button
+                        type="button"
+                        data-copy-invite={`/join-family/${m.inviteToken}`}
+                        class="sl-btn-outline !min-h-[34px] text-[11px] py-1 px-2"
+                      >
+                        Copy Link
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      data-revoke-invite={m.id}
+                      class="text-[11px] font-bold text-red-700 hover:underline px-1.5 cursor-pointer"
+                    >
+                      Revoke
+                    </button>
+                  </div>
+                </div>
+              ))}
+          </div>
+        )}
+      </section>
+
+      <!-- Contact Info & Cell Phone Confirmation for SMS Notices -->
+      <section class:list={['sl-card p-5 mb-6', !family.contactConfirmedAt && 'border-2 border-amber-300 bg-sl-toddler/30']}>
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div>
+            <h2 class="text-base font-extrabold text-sl-primary">Your Contact Info &amp; Cell Phone for Text Notices</h2>
+            <p class="text-xs text-sl-muted">
+              Confirm your cell phone number so the center can text you check-in confirmations, schedule notices, and emergency alerts.
+            </p>
+          </div>
+          {family.contactConfirmedAt ? (
+            <span class="text-xs font-extrabold px-3 py-1 rounded-full bg-emerald-100 text-emerald-900">
+              ✓ Confirmed {family.contactConfirmedAt.slice(0, 10)} {family.smsOptIn ? '· SMS Enabled' : ''}
+            </span>
+          ) : (
+            <span class="text-xs font-extrabold px-3 py-1 rounded-full bg-amber-200 text-amber-950">
+              Action Needed: Confirm Cell Phone
+            </span>
+          )}
+        </div>
+
+        <div id="contact-msg" class="hidden mb-3 p-2.5 rounded-xl text-xs font-bold"></div>
+        <form id="contact-form" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Cell Phone (for SMS Texts) *</label>
+            <input name="cellPhone" type="tel" required value={family.cellPhone || family.primaryPhone} class="sl-input text-xs" placeholder="(216) 555-0211" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Primary Phone *</label>
+            <input name="primaryPhone" type="tel" required value={family.primaryPhone} class="sl-input text-xs" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Email (for Tax Receipts)</label>
+            <input name="primaryEmail" type="email" value={family.primaryEmail || ''} class="sl-input text-xs" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Home Address</label>
+            <input name="address" value={family.address || ''} class="sl-input text-xs" />
+          </div>
+          <div class="sm:col-span-2 lg:col-span-3 flex flex-wrap gap-4 text-xs font-semibold text-sl-ink pt-1">
+            <label class="flex items-center gap-1.5">
+              <input name="smsOptIn" type="checkbox" checked={family.smsOptIn || !family.contactConfirmedAt} class="accent-sl-primary" />
+              Yes, send me SMS text confirmations &amp; center notices at this cell number
+            </label>
+            <label class="flex items-center gap-1.5">
+              <input name="confirmed" type="checkbox" required class="accent-sl-primary" />
+              I confirm my phone number &amp; contact info above are accurate *
+            </label>
+          </div>
+          <button type="submit" class="sl-btn-primary py-2.5 text-xs">Save &amp; Confirm Contact Info</button>
+        </form>
+      </section>
+
+      <!-- Report Absence + Responsible Parties (Authorized Pickups) -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+        <!-- Notify Center of Absence -->
+        <section id="absence" class="sl-card p-4 sm:p-5 scroll-mt-20">
+          <h2 class="text-base font-extrabold text-sl-primary mb-1">Report a Planned or Same-Day Absence</h2>
+          <p class="text-xs text-sl-muted mb-3">
+            Let your scholar’s teacher know before scheduled arrival so we can update today’s classroom count and attendance log.
+          </p>
+          <div id="abs-msg" class="hidden mb-3 p-2.5 rounded-xl text-xs font-bold"></div>
+          <form id="absence-form" class="space-y-3">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label class="block text-xs font-bold text-sl-muted mb-1">Scholar</label>
+                <select name="childId" required class="sl-input text-xs">
+                  {familyChildren.map((c) => <option value={c.id}>{c.fullLegalName}</option>)}
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-sl-muted mb-1">Date Absent</label>
+                <input name="serviceDate" type="date" value={today} required class="sl-input text-xs" />
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Reason / Note for Teacher</label>
+              <input name="reason" required class="sl-input text-xs" placeholder="e.g., Doctor appointment, under the weather, family travel" />
+            </div>
+            <button type="submit" class="sl-btn-primary w-full py-2.5 text-sm sm:text-xs">Notify Center of Absence</button>
+          </form>
+        </section>
+
+        <!-- Responsible Parties (Authorized Pickups) -->
+        <section id="pickups" class="sl-card p-4 sm:p-5 scroll-mt-20">
+          <h2 class="text-base font-extrabold text-sl-primary mb-1">Responsible Parties (Authorized Pickups)</h2>
+          <p class="text-xs text-sl-muted mb-3">
+            Adults listed here appear on the front desk kiosk for pickup. Photo ID is verified by staff before release.
+          </p>
+
+          <div class="space-y-2 mb-4">
+            {familyPickups.map((p) => (
+              <div class:list={['flex items-center justify-between gap-2 p-3 rounded-xl border text-xs', p.isRestricted ? 'bg-red-50 border-red-200' : 'bg-sl-canvas border-sl-line']}>
+                <div class="min-w-0">
+                  <div class="font-extrabold text-sl-primary break-words">
+                    {p.fullName} <span class="font-normal text-sl-muted">({p.relationship})</span>
+                    {p.isEmergencyContact && <span class="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-sl-infant text-sl-primary font-bold">Emergency</span>}
+                    {p.isRestricted && <span class="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-red-600 text-white font-bold">RESTRICTED</span>}
+                  </div>
+                  <div class="text-[11px] text-sl-muted mt-0.5">
+                    {p.phone} · For {childMap.get(p.childId)?.fullLegalName}
+                  </div>
+                </div>
+                {!p.isRestricted && (
+                  <button data-del-pickup={p.id} type="button" class="shrink-0 min-h-[36px] px-2.5 py-1 rounded-lg bg-red-50 border border-red-200 text-[11px] font-bold text-red-700 hover:bg-red-100 cursor-pointer">
+                    Remove
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <div id="pickup-msg" class="hidden mb-2 p-2.5 rounded-xl text-xs font-bold"></div>
+          <form id="pickup-form" class="space-y-2.5 pt-3 border-t border-sl-line">
+            <div class="text-xs font-bold text-sl-primary">+ Add Responsible Party</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <select name="childId" required class="sl-input text-xs">
+                {familyChildren.map((c) => <option value={c.id}>{c.fullLegalName}</option>)}
+              </select>
+              <input name="fullName" required class="sl-input text-xs" placeholder="Full Legal Name *" />
+              <input name="relationship" required class="sl-input text-xs" placeholder="Relationship (e.g., Grandmother) *" />
+              <input name="phone" type="tel" required class="sl-input text-xs" placeholder="Phone Number *" />
+            </div>
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+              <label class="flex items-center gap-2 text-xs font-semibold text-sl-ink min-h-[36px]">
+                <input name="isEmergencyContact" type="checkbox" class="h-4 w-4 accent-sl-primary" /> Also Emergency Contact
+              </label>
+              <button type="submit" class="sl-btn-sun w-full sm:w-auto text-xs py-2.5 px-4">Add Responsible Party</button>
+            </div>
+          </form>
+        </section>
+      </div>
+
+      <!-- Scholars & Signed Attendance Schedules -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+        {familyChildren.map((child) => {
+          const agr = agrMap.get(child.id);
+          const sched = agr ? (JSON.parse(agr.scheduleJson) as WeeklyScheduleMap) : null;
+          return (
+            <div class="sl-card p-5">
+              <div class="flex items-center justify-between gap-2">
+                <h2 class="text-lg font-extrabold text-sl-primary">{child.fullLegalName}</h2>
+                <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-sl-infant text-sl-primary">{child.classroom}</span>
+              </div>
+              <p class="text-xs text-sl-muted mt-1">Allergies on file: <strong>{child.allergies || 'None'}</strong></p>
+
+              {sched && (
+                <div class="mt-4 pt-3 border-t border-sl-line">
+                  <div class="text-xs font-bold text-sl-primary mb-2">
+                    Approved Signed Schedule (Effective {agr?.effectiveDate})
+                  </div>
+                  <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5 text-[11px] text-center">
+                    {(['mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const).map((day) => (
+                      <div class:list={['rounded-lg p-1.5 border', sched[day]?.attending ? 'bg-sl-canvas border-sl-line' : 'bg-gray-50 border-gray-200 text-gray-400']}>
+                        <div class="font-extrabold uppercase">{day}</div>
+                        {sched[day]?.attending ? (
+                          <div class="mt-0.5 leading-tight">
+                            {formatTime12h(sched[day].earliest).replace(' ', '')}<br />{formatTime12h(sched[day].latest).replace(' ', '')}
+                          </div>
+                        ) : (
+                          <div class="mt-1">Off</div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div class="mt-4 pt-3 border-t border-sl-line">
+                <DocumentVaultCard
+                  entityType="child"
+                  entityId={child.id}
+                  title="Shot Records &amp; Child Documents"
+                  allowedCategories={['shot_record', 'health_plan_01236', 'custody_order', 'attendance_agreement', 'other']}
+                  canDelete={false}
+                />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <!-- Invoices & Receipts + Attendance History -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <section id="receipts" class="sl-card p-4 sm:p-5 scroll-mt-20">
+          <h2 class="text-base font-extrabold text-sl-primary mb-3">Invoices &amp; Payment Receipts</h2>
+          <div class="space-y-2 mb-5">
+            {familyInvoices.map((inv) => (
+              <div class="flex items-center justify-between gap-2 p-3 rounded-xl bg-sl-canvas border border-sl-line text-xs">
+                <div class="min-w-0">
+                  <div class="font-extrabold text-sl-primary">{inv.invoiceNumber} · {formatMoney(inv.totalCents)}</div>
+                  <div class="text-sl-muted">{inv.periodStart} → {inv.periodEnd}</div>
+                </div>
+                <span class:list={['shrink-0 uppercase font-extrabold px-2.5 py-0.5 rounded-full', inv.status === 'paid' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900']}>
+                  {inv.status}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          <h3 class="text-xs font-extrabold uppercase tracking-wider text-sl-muted mb-2">Official Tax Receipts (Form 2441)</h3>
+          <div class="space-y-2">
+            {familyPayments.length === 0 ? (
+              <p class="text-xs text-sl-muted">No receipts yet.</p>
+            ) : (
+              familyPayments.map((p) => (
+                <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-white border border-sl-line text-xs">
+                  <div class="min-w-0">
+                    <strong class="text-sl-primary">{p.receiptNumber}</strong> · {formatMoney(p.amountCents)} <span class="text-sl-muted">({p.paidAt.slice(0, 10)})</span>
+                  </div>
+                  <a href={`/receipts/${p.id}`} target="_blank" class="shrink-0 inline-flex items-center min-h-[36px] px-3 py-1 rounded-lg bg-sl-infant/70 font-bold text-sl-primary hover:bg-sl-infant">
+                    Download / Print ↗
+                  </a>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+
+        <section class="sl-card p-4 sm:p-5">
+          <h2 class="text-base font-extrabold text-sl-primary mb-3">Recent Attendance &amp; Absence History</h2>
+          {recentAttendance.length === 0 ? (
+            <p class="text-xs text-sl-muted">No attendance records yet.</p>
+          ) : (
+            <div class="space-y-2">
+              {recentAttendance.map((log) => (
+                <div class="flex items-center justify-between p-2.5 rounded-xl bg-sl-canvas/60 border border-sl-line text-xs">
+                  <div>
+                    <div class="font-bold text-sl-primary">{childMap.get(log.childId)?.fullLegalName}</div>
+                    <div class="text-sl-muted">{log.serviceDate}</div>
+                  </div>
+                  <div class="text-right">
+                    {log.absentType ? (
+                      <span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-extrabold uppercase text-[10px]">
+                        Reported Absent
+                      </span>
+                    ) : (
+                      <div class="font-semibold">
+                        {formatTime12h(log.checkInAt)} → {log.checkOutAt ? formatTime12h(log.checkOutAt) : 'In Building'}
+                      </div>
+                    )}
+                    {log.lateMinutes > 0 && <div class="text-red-700 font-bold">Late: {log.lateMinutes}m</div>}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+    </>
+  )}
+
+  <script>
+    let deferredPrompt: Event | null = null;
+    const installBtn = document.getElementById('btn-install-pwa');
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      installBtn?.classList.remove('hidden');
+    });
+    installBtn?.addEventListener('click', async () => {
+      if (!deferredPrompt) return;
+      (deferredPrompt as unknown as { prompt: () => Promise<void> }).prompt();
+      deferredPrompt = null;
+      installBtn.classList.add('hidden');
+    });
+
+    // 1-Tap Heart / Thank You reaction on Story Timeline cards (Primary, Co-Parent & Family Viewer)
+    document.querySelectorAll('[data-care-reaction]').forEach((el) => {
+      const btn = el as HTMLButtonElement;
+      btn.addEventListener('click', async () => {
+        const careLogId = btn.getAttribute('data-care-reaction');
+        if (!careLogId || btn.disabled) return;
+        btn.disabled = true;
+        try {
+          const res = await fetch('/api/portal/care-reaction', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ careLogId }),
+          });
+          const d = (await res.json()) as { ok?: boolean; reacted?: boolean; count?: number };
+          if (res.ok && d.ok) {
+            const reacted = Boolean(d.reacted);
+            const count = Number(d.count ?? 0);
+            btn.setAttribute('data-reacted', reacted ? 'true' : 'false');
+            btn.className = reacted
+              ? 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-extrabold transition cursor-pointer min-h-[34px] bg-rose-50 border-rose-300 text-rose-700'
+              : 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-extrabold transition cursor-pointer min-h-[34px] bg-white border-sl-line text-sl-primary hover:bg-rose-50/60 hover:border-rose-200';
+            const icon = btn.querySelector('[data-heart-icon]');
+            const label = btn.querySelector('[data-heart-label]');
+            const countEl = btn.querySelector('[data-heart-count]');
+            if (icon) icon.textContent = reacted ? '❤️' : '🤍';
+            if (label) label.textContent = reacted ? 'Loved' : 'Thank You';
+            if (countEl) countEl.textContent = count > 0 ? String(count) : '';
+
+            const userName = btn.getAttribute('data-user-name') || 'You';
+            let names: string[] = [];
+            try {
+              names = JSON.parse(btn.getAttribute('data-names') || '[]') as string[];
+            } catch {
+              names = [];
+            }
+            if (reacted && !names.includes(userName)) {
+              names.push(userName);
+            } else if (!reacted) {
+              names = names.filter((n) => n !== userName);
+            }
+            btn.setAttribute('data-names', JSON.stringify(names));
+            const namesEl = document.querySelector(`[data-reaction-names="${careLogId}"]`);
+            if (namesEl) {
+              if (names.length > 0) {
+                namesEl.textContent = `Loved by ${names.join(', ')}`;
+                namesEl.classList.remove('hidden');
+              } else {
+                namesEl.textContent = '';
+                namesEl.classList.add('hidden');
+              }
+            }
+          }
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+
+    // 2-Way Direct Classroom Messaging (Primary & Co-Parents)
+    document.getElementById('family-message-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.target as HTMLFormElement;
+      const fd = new FormData(form);
+      const childId = String(fd.get('childId') || '').trim();
+      const body = String(fd.get('body') || '').trim();
+      const statusEl = document.getElementById('family-msg-status');
+      if (!body) return;
+
+      const submitBtn = form.querySelector('button[type="submit"]') as HTMLButtonElement | null;
+      if (submitBtn) submitBtn.disabled = true;
+      try {
+        const res = await fetch('/api/messages', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            childId: childId || null,
+            body,
+          }),
+        });
+        const d = (await res.json()) as {
+          ok?: boolean;
+          error?: string;
+          message?: { senderName: string; body: string; createdAt: string };
+        };
+        if (res.ok && d.ok && d.message) {
+          document.getElementById('messages-empty')?.remove();
+          const thread = document.getElementById('messages-thread');
+          if (thread) {
+            const wrapper = document.createElement('div');
+            wrapper.className = 'flex flex-col items-end';
+            const bubble = document.createElement('div');
+            bubble.className =
+              'max-w-[85%] sm:max-w-[75%] rounded-2xl px-3.5 py-2.5 text-xs shadow-xs border bg-sl-primary text-white border-sl-primary rounded-br-sm';
+
+            const header = document.createElement('div');
+            header.className = 'flex flex-wrap items-center gap-1.5 mb-1';
+            const senderSpan = document.createElement('span');
+            senderSpan.className = 'font-extrabold text-white';
+            senderSpan.textContent = d.message.senderName;
+            header.appendChild(senderSpan);
+
+            const selectEl = form.querySelector('select[name="childId"]') as HTMLSelectElement | null;
+            if (childId && selectEl) {
+              const selectedLabel = selectEl.options[selectEl.selectedIndex]?.textContent;
+              if (selectedLabel) {
+                const tag = document.createElement('span');
+                tag.className = 'text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-white/20 text-white';
+                tag.textContent = `Re: ${selectedLabel}`;
+                header.appendChild(tag);
+              }
+            }
+
+            const p = document.createElement('p');
+            p.className = 'leading-relaxed whitespace-pre-wrap break-words';
+            p.textContent = d.message.body;
+
+            const time = document.createElement('div');
+            time.className = 'text-[10px] mt-1 text-white/75 text-right';
+            time.textContent = 'Just now';
+
+            bubble.appendChild(header);
+            bubble.appendChild(p);
+            bubble.appendChild(time);
+            wrapper.appendChild(bubble);
+            thread.appendChild(wrapper);
+            thread.scrollTop = thread.scrollHeight;
+          }
+          const bodyInput = form.querySelector('input[name="body"]') as HTMLInputElement | null;
+          if (bodyInput) bodyInput.value = '';
+          if (statusEl) {
+            statusEl.textContent = 'Message sent to your scholar’s classroom!';
+            statusEl.className =
+              'mb-2.5 p-2.5 rounded-xl text-xs font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+            statusEl.classList.remove('hidden');
+            setTimeout(() => statusEl.classList.add('hidden'), 2500);
+          }
+        } else if (statusEl) {
+          statusEl.textContent = d.error || 'Could not send message.';
+          statusEl.className = 'mb-2.5 p-2.5 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900';
+          statusEl.classList.remove('hidden');
+        }
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
+    });
+
+    document.getElementById('contact-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.target as HTMLFormElement;
+      const fd = new FormData(form);
+      const res = await fetch('/api/portal/contact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          cellPhone: fd.get('cellPhone'),
+          primaryPhone: fd.get('primaryPhone'),
+          primaryEmail: fd.get('primaryEmail'),
+          address: fd.get('address'),
+          smsOptIn: fd.get('smsOptIn') === 'on',
+          confirmed: fd.get('confirmed') === 'on',
+        }),
+      });
+      const d = (await res.json()) as { error?: string };
+      const msg = document.getElementById('contact-msg');
+      if (!msg) return;
+      if (res.ok) {
+        msg.textContent = 'Contact information & cell phone confirmed! Reloading...';
+        msg.className = 'mb-3 p-2.5 rounded-xl text-xs font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+        msg.classList.remove('hidden');
+        setTimeout(() => location.reload(), 800);
+      } else {
+        msg.textContent = d.error || 'Could not save contact info.';
+        msg.className = 'mb-3 p-2.5 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900';
+        msg.classList.remove('hidden');
+      }
+    });
+
+    document.getElementById('absence-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.target as HTMLFormElement;
+      const fd = new FormData(form);
+      const res = await fetch('/api/portal/absence', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          childId: fd.get('childId'),
+          serviceDate: fd.get('serviceDate'),
+          reason: fd.get('reason'),
+        }),
+      });
+      const d = (await res.json()) as { error?: string };
+      const msg = document.getElementById('abs-msg');
+      if (!msg) return;
+      if (res.ok) {
+        msg.textContent = 'Absence reported to the center! Reloading...';
+        msg.className = 'mb-3 p-2.5 rounded-xl text-xs font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+        msg.classList.remove('hidden');
+        setTimeout(() => location.reload(), 900);
+      } else {
+        msg.textContent = d.error || 'Could not report absence.';
+        msg.className = 'mb-3 p-2.5 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900';
+        msg.classList.remove('hidden');
+      }
+    });
+
+    document.getElementById('pickup-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.target as HTMLFormElement;
+      const fd = new FormData(form);
+      const res = await fetch('/api/portal/pickups', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          childId: fd.get('childId'),
+          fullName: fd.get('fullName'),
+          relationship: fd.get('relationship'),
+          phone: fd.get('phone'),
+          isEmergencyContact: fd.get('isEmergencyContact') === 'on',
+        }),
+      });
+      const d = (await res.json()) as { error?: string };
+      const msg = document.getElementById('pickup-msg');
+      if (!msg) return;
+      if (res.ok) {
+        msg.textContent = 'Responsible party added! Reloading...';
+        msg.className = 'mb-2 p-2.5 rounded-xl text-xs font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+        msg.classList.remove('hidden');
+        setTimeout(() => location.reload(), 800);
+      } else {
+        msg.textContent = d.error || 'Could not add responsible party.';
+        msg.className = 'mb-2 p-2.5 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900';
+        msg.classList.remove('hidden');
+      }
+    });
+
+    document.querySelectorAll('[data-del-pickup]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const pickupId = btn.getAttribute('data-del-pickup');
+        const res = await fetch('/api/portal/pickups', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pickupId }),
+        });
+        if (res.ok) location.reload();
+      });
+    });
+
+    document.querySelectorAll('[data-waiver-btn]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const childId = btn.getAttribute('data-waiver-btn');
+        const status = btn.getAttribute('data-waiver-status');
+        const msg = document.getElementById('waiver-msg');
+        const ack = document.querySelector(`[data-waiver-ack="${childId}"]`) as HTMLInputElement | null;
+        if (!ack?.checked) {
+          if (msg) {
+            msg.textContent = 'Please check the Media Waiver acknowledgement box first.';
+            msg.className = 'mb-3 p-2.5 rounded-xl text-xs font-bold bg-amber-50 border border-amber-300 text-amber-900';
+            msg.classList.remove('hidden');
+          }
+          return;
+        }
+        const res = await fetch('/api/portal/photo-consent', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ childId, status, acknowledged: true }),
+        });
+        const d = (await res.json()) as { error?: string };
+        if (res.ok) {
+          location.reload();
+        } else if (msg) {
+          msg.textContent = d.error || 'Could not save Media Waiver choice.';
+          msg.className = 'mb-3 p-2.5 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900';
+          msg.classList.remove('hidden');
+        }
+      });
+    });
+
+    document.getElementById('family-invite-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.target as HTMLFormElement;
+      const fd = new FormData(form);
+      const msg = document.getElementById('invite-msg');
+      const res = await fetch('/api/portal/family-invites', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: fd.get('fullName'),
+          relationship: fd.get('relationship'),
+          email: fd.get('email'),
+          accessLevel: fd.get('accessLevel'),
+        }),
+      });
+      const d = (await res.json()) as { inviteUrl?: string; error?: string };
+      if (res.ok && d.inviteUrl) {
+        if (navigator.clipboard) {
+          navigator.clipboard.writeText(d.inviteUrl).catch(() => {});
+        }
+        if (msg) {
+          msg.textContent = `Invite link created & copied! Share this link: ${d.inviteUrl}`;
+          msg.className = 'mb-3 p-3 rounded-xl text-xs font-bold bg-emerald-50 border border-emerald-200 text-emerald-900 break-all';
+          msg.classList.remove('hidden');
+        }
+        setTimeout(() => location.reload(), 1800);
+      } else if (msg) {
+        msg.textContent = d.error || 'Could not create invite link.';
+        msg.className = 'mb-3 p-3 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900';
+        msg.classList.remove('hidden');
+      }
+    });
+
+    document.querySelectorAll('[data-copy-invite]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const path = btn.getAttribute('data-copy-invite');
+        if (!path) return;
+        const fullUrl = `${location.origin}${path}`;
+        navigator.clipboard?.writeText(fullUrl).catch(() => {});
+        btn.textContent = 'Copied ✓';
+        setTimeout(() => {
+          btn.textContent = 'Copy Link';
+        }, 1500);
+      });
+    });
+
+    document.querySelectorAll('[data-revoke-invite]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const inviteId = btn.getAttribute('data-revoke-invite');
+        const res = await fetch('/api/portal/family-invites', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ inviteId }),
+        });
+        if (res.ok) location.reload();
+      });
+    });
+  </script>
+</AppLayout>

@@ -1,0 +1,80 @@
+---
+import AppLayout from '@/layouts/AppLayout.astro';
+
+const token = Astro.url.searchParams.get('token')?.trim() ?? '';
+---
+
+<AppLayout title="Confirm Parent Sign-In" fullScreen pwaMode="none">
+  <div class="min-h-[100dvh] flex items-center justify-center p-4 bg-gradient-to-br from-[#0F4C5C] via-[#166275] to-[#0B3945]">
+    <div class="w-full max-w-md sl-card p-6 sm:p-8 shadow-2xl text-center">
+      <img src="/assets/sunlark-icon.svg" alt="Sunlark" class="h-14 w-14 mx-auto mb-3 rounded-2xl shadow-xs object-contain" />
+      <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">Sunlark · Passwordless Parent Sign-In</p>
+      <h1 class="text-2xl font-extrabold text-sl-primary mt-1">Open Your Parent Portal</h1>
+
+      {!token ? (
+        <div class="mt-4 p-4 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-900 space-y-2">
+          <div class="font-extrabold">Missing Sign-In Token</div>
+          <p>Please request a fresh sign-in link from the Login page.</p>
+          <a href="/login" class="sl-btn-primary text-xs mt-2">Return to Sign In</a>
+        </div>
+      ) : (
+        <div class="mt-4 space-y-4">
+          <p class="text-xs text-sl-muted leading-relaxed">
+            Tap the button below to finish signing in. This one-time confirmation protects your family’s account from automated email link scanners.
+          </p>
+          <div id="ml-err" role="alert" aria-live="assertive" class="hidden p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-red-900"></div>
+          <button
+            id="btn-verify-magic"
+            type="button"
+            data-token={token}
+            class="sl-btn-primary w-full py-3 text-sm"
+          >
+            Continue to Parent Portal →
+          </button>
+          <p class="text-xs text-sl-muted">
+            <a href="/login" class="underline hover:text-sl-primary">Request a new link</a>
+          </p>
+        </div>
+      )}
+    </div>
+  </div>
+
+  <script>
+    const btn = document.getElementById('btn-verify-magic') as HTMLButtonElement | null;
+    const errEl = document.getElementById('ml-err');
+
+    btn?.addEventListener('click', async () => {
+      const token = btn.getAttribute('data-token');
+      if (!token) return;
+      btn.disabled = true;
+      btn.textContent = 'Signing in...';
+      errEl?.classList.add('hidden');
+
+      try {
+        const res = await fetch('/api/auth/magic-link', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'verify', token }),
+        });
+        const d = (await res.json()) as { redirectTo?: string; error?: string };
+        if (res.ok) {
+          location.href = d.redirectTo || '/portal';
+        } else {
+          btn.disabled = false;
+          btn.textContent = 'Continue to Parent Portal →';
+          if (errEl) {
+            errEl.textContent = d.error || 'Could not verify sign-in link.';
+            errEl.classList.remove('hidden');
+          }
+        }
+      } catch {
+        btn.disabled = false;
+        btn.textContent = 'Continue to Parent Portal →';
+        if (errEl) {
+          errEl.textContent = 'Network error. Please try again.';
+          errEl.classList.remove('hidden');
+        }
+      }
+    });
+  </script>
+</AppLayout>

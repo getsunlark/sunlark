@@ -1,0 +1,24 @@
+{
+  "name": "Sunlark Family & Center Portal",
+  "short_name": "Sunlark",
+  "description": "Parent & Administrator Portal for childcare attendance, signed schedules, billing, and receipts.",
+  "start_url": "/portal",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#FDFBF6",
+  "theme_color": "#0F4C5C",
+  "icons": [
+    {
+      "src": "/assets/sunlark-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/sunlark-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 225 64" width="225" height="64" role="img" aria-label="Sunlark">
+  <g transform="translate(4, 4) scale(0.109375)">
+    <rect x="8" y="8" width="496" height="496" rx="112" ry="112" fill="#0F4C5C" />
+    <path d="M 96 392 A 160 160 0 0 1 416 392 Z" fill="#F4B942" />
+    <path
+      d="M 96 279 C 118 279, 138 269, 162 246 C 206 203, 250 132, 316 132 C 349 132, 372 151, 378 171 L 414 166 L 380 198 C 373 249, 326 303, 255 316 C 188 329, 114 316, 94 287 C 90 282, 92 279, 96 279 Z"
+      fill="none"
+      stroke="#0F4C5C"
+      stroke-width="20"
+      stroke-linejoin="round"
+    />
+    <path
+      d="M 96 279 C 118 279, 138 269, 162 246 C 206 203, 250 132, 316 132 C 349 132, 372 151, 378 171 L 414 166 L 380 198 C 373 249, 326 303, 255 316 C 188 329, 114 316, 94 287 C 90 282, 92 279, 96 279 Z"
+      fill="#FDFBF6"
+    />
+    <circle cx="339" cy="173" r="10.5" fill="#0F4C5C" />
+    <path
+      d="M 168 288 C 168 275, 198 250, 240 227 C 277 207, 304 198, 311 205 C 318 213, 302 242, 267 266 C 228 292, 168 299, 168 288 Z"
+      fill="#B84118"
+    />
+  </g>
+  <text
+    x="74"
+    y="44"
+    fill="#0F4C5C"
+    font-family="'Bricolage Grotesque', 'Avenir Next', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif"
+    font-size="36"
+    font-weight="800"
+    letter-spacing="-0.8"
+  >Sunlark</text>
+</svg>

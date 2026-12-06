@@ -1,0 +1,628 @@
+---
+import { desc, eq } from 'drizzle-orm';
+import { getDb } from '@/db';
+import {
+  CREDENTIAL_OPTIONS,
+  HIRING_DAYS,
+  jobApplications,
+  parseAvailability,
+  PREFERRED_SHIFT_OPTIONS,
+  type JobApplicationRow,
+  type ReferenceEntry,
+  type WorkExperienceEntry,
+} from '@/db/hiring-schema';
+import { CLASSROOMS, formatTime12h } from '@/lib/rules';
+
+interface Props {
+  applications?: JobApplicationRow[];
+  orgSlug?: string;
+}
+
+const org = Astro.locals.organization;
+const slug = Astro.props.orgSlug ?? org?.slug ?? '';
+
+let applications: JobApplicationRow[] = Astro.props.applications ?? [];
+if (!Astro.props.applications && org && Astro.locals.runtime?.env?.DB) {
+  try {
+    const db = getDb(Astro.locals.runtime.env.DB);
+    applications = await db
+      .select()
+      .from(jobApplications)
+      .where(eq(jobApplications.organizationId, org.id))
+      .orderBy(desc(jobApplications.createdAt));
+  } catch (err) {
+    console.warn('[HiringPipelinePanel] Unable to load job applications:', err);
+    applications = [];
+  }
+}
+
+const activeApps = applications.filter((a) => a.status === 'new' || a.status === 'interviewing');
+const newCount = applications.filter((a) => a.status === 'new').length;
+const interviewingCount = applications.filter((a) => a.status === 'interviewing').length;
+const archivedApps = applications.filter((a) => a.status === 'hired' || a.status === 'declined');
+
+const credentialLabels: Record<string, string> = Object.fromEntries(
+  CREDENTIAL_OPTIONS.map((c) => [c.value, c.label])
+);
+const shiftLabels: Record<string, string> = Object.fromEntries(
+  PREFERRED_SHIFT_OPTIONS.map((s) => [s.value, s.label])
+);
+
+function safeJsonArray<T>(raw: string): T[] {
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function generateDefaultPin(): string {
+  const bytes = new Uint16Array(1);
+  crypto.getRandomValues(bytes);
+  return String(1000 + (bytes[0] % 9000));
+}
+
+function employmentTypeLabel(t: string): string {
+  if (t === 'full_time') return 'Full-Time';
+  if (t === 'part_time') return 'Part-Time';
+  return 'Substitute';
+}
+
+function statusBadgeClass(status: string): string {
+  switch (status) {
+    case 'new':
+      return 'bg-amber-100 text-amber-900';
+    case 'interviewing':
+      return 'bg-sl-infant text-sl-primary';
+    case 'hired':
+      return 'bg-emerald-100 text-emerald-800';
+    default:
+      return 'bg-gray-100 text-gray-600';
+  }
+}
+
+const classroomOptions = [
+  ...CLASSROOMS.map((c) => c.id),
+  'Float / Multi-Room',
+  'Kitchen',
+  'Front Office',
+];
+
+const applyPath = slug ? `/apply/${slug}` : '';
+
+const parsedActiveApps = activeApps.map((app) => ({
+  app,
+  positions: safeJsonArray<string>(app.positionsJson),
+  preferredShifts: safeJsonArray<string>(app.preferredShiftsJson),
+  credentials: safeJsonArray<string>(app.credentialsJson),
+  workExperience: safeJsonArray<WorkExperienceEntry>(app.workExperienceJson),
+  references: safeJsonArray<ReferenceEntry>(app.referencesJson),
+  availability: parseAvailability(app.availabilityJson),
+  defaultPin: generateDefaultPin(),
+}));
+---
+
+<section class="sl-card p-4 sm:p-6 mb-6" id="hiring-pipeline">
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-sl-line pb-4 mb-4">
+    <div class="min-w-0">
+      <div class="flex flex-wrap items-center gap-2">
+        <h2 class="text-base sm:text-lg font-extrabold text-sl-primary">
+          Pending / Interviewing Applicants ({activeApps.length})
+        </h2>
+        {newCount > 0 && (
+          <span class="px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-100 text-amber-900">
+            {newCount} New
+          </span>
+        )}
+        {interviewingCount > 0 && (
+          <span class="px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-sl-infant text-sl-primary">
+            {interviewingCount} Interviewing
+          </span>
+        )}
+      </div>
+      <p class="text-xs text-sl-muted mt-0.5">
+        Review online employment applications, schedule interviews, and convert hires into Ohio DCY onboarding in 1 click.
+      </p>
+    </div>
+
+    {applyPath && (
+      <div class="flex flex-wrap items-center gap-2 shrink-0">
+        <a
+          href={applyPath}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="sl-btn-outline text-xs py-2 px-3"
+        >
+          Open Public Apply Form ↗
+        </a>
+        <button
+          type="button"
+          class="sl-btn-sun text-xs py-2 px-3"
+          data-copy-apply-link={applyPath}
+        >
+          Copy Apply Link
+        </button>
+      </div>
+    )}
+  </div>
+
+  <div id="hiring-feedback" class="hidden mb-4 p-3 rounded-xl text-xs font-bold" role="status" aria-live="polite"></div>
+
+  {activeApps.length === 0 ? (
+    <div class="rounded-xl border border-dashed border-sl-line bg-sl-canvas/40 py-8 px-4 text-center">
+      <p class="text-sm font-bold text-sl-primary">No pending or interviewing applicants right now.</p>
+      <p class="text-xs text-sl-muted mt-1">
+        Share your public application link ({applyPath || '/apply/<your-slug>'}) on job boards or social media to receive applications here.
+      </p>
+    </div>
+  ) : (
+    <div class="space-y-4">
+      {parsedActiveApps.map(({ app, positions, preferredShifts, credentials, workExperience, references, availability, defaultPin }) => (
+          <article
+            class="rounded-xl border border-sl-line bg-white p-4 shadow-xs"
+            data-app-card={app.id}
+          >
+            <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <div class="min-w-0 space-y-1">
+                <div class="flex flex-wrap items-center gap-2">
+                  <h3 class="text-base font-extrabold text-sl-primary">
+                    {app.fullLegalName}
+                    {app.preferredName && (
+                      <span class="text-xs font-semibold text-sl-muted"> ({app.preferredName})</span>
+                    )}
+                  </h3>
+                  <span class:list={['px-2 py-0.5 rounded-full text-[11px] font-extrabold capitalize', statusBadgeClass(app.status)]}>
+                    {app.status}
+                  </span>
+                  <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-sl-canvas text-sl-ink border border-sl-line">
+                    {employmentTypeLabel(app.employmentType)}
+                    {app.preferredWeeklyHours ? ` · ${app.preferredWeeklyHours}h/wk` : ''}
+                  </span>
+                </div>
+
+                <p class="text-xs font-semibold text-sl-accent">
+                  {positions.join(' · ') || 'General Childcare Staff'}
+                </p>
+
+                <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-sl-muted">
+                  <a href={`tel:${app.phone}`} class="hover:text-sl-primary font-semibold underline decoration-sl-line">
+                    {app.phone}
+                  </a>
+                  <a href={`mailto:${app.email}`} class="hover:text-sl-primary font-semibold underline decoration-sl-line break-all">
+                    {app.email}
+                  </a>
+                  <span>Start: <strong class="text-sl-ink">{app.earliestStartDate}</strong></span>
+                  <span>Applied: {app.createdAt.slice(0, 10)}</span>
+                </div>
+
+                <div class="flex flex-wrap gap-1.5 pt-1 text-[11px]">
+                  <span class:list={['px-2 py-0.5 rounded-full font-bold', app.hasOprProfile ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-50 text-amber-900 border border-amber-200']}>
+                    {app.hasOprProfile ? '✓ Has OPR Profile' : 'OPR Needed'}
+                  </span>
+                  <span class:list={['px-2 py-0.5 rounded-full font-bold', app.authorizedToWorkUs ? 'bg-emerald-50 text-emerald-800' : 'bg-red-100 text-red-900']}>
+                    {app.authorizedToWorkUs ? '✓ US Work Auth' : '✗ No US Work Auth'}
+                  </span>
+                  {app.cprExpiresAt && (
+                    <span class="px-2 py-0.5 rounded-full font-bold bg-sl-schoolage text-sl-primary">
+                      CPR exp: {app.cprExpiresAt}
+                    </span>
+                  )}
+                  {app.interviewDate && (
+                    <span class="px-2 py-0.5 rounded-full font-bold bg-sl-toddler text-sl-primary">
+                      Interview: {app.interviewDate}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div class="flex flex-wrap sm:flex-col gap-2 shrink-0">
+                <button
+                  type="button"
+                  class="sl-btn-outline text-xs py-2 px-3"
+                  data-toggle-panel={`interview-${app.id}`}
+                >
+                  {app.status === 'interviewing' ? 'Update Interview / Notes' : 'Schedule Interview'}
+                </button>
+                <button
+                  type="button"
+                  class="sl-btn-primary text-xs py-2 px-3"
+                  data-toggle-panel={`hire-${app.id}`}
+                >
+                  Hire → Start Onboarding
+                </button>
+                <button
+                  type="button"
+                  class="text-xs font-bold text-red-700 hover:text-red-900 px-3 py-1.5 rounded-lg border border-red-200 hover:bg-red-50 cursor-pointer"
+                  data-decline-app={app.id}
+                  data-applicant-name={app.fullLegalName}
+                >
+                  Decline
+                </button>
+              </div>
+            </div>
+            <form
+              id={`interview-${app.id}`}
+              class="hidden mt-4 pt-4 border-t border-sl-line bg-sl-canvas/50 rounded-xl p-3.5 space-y-3"
+              data-interview-form={app.id}
+            >
+              <p class="text-xs font-extrabold uppercase tracking-wider text-sl-accent">
+                Schedule Interview &amp; Director Notes
+              </p>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label class="block text-[11px] font-bold text-sl-muted mb-1">Interview Date / Time</label>
+                  <input
+                    name="interviewDate"
+                    type="datetime-local"
+                    value={app.interviewDate || ''}
+                    class="sl-input text-xs"
+                  />
+                </div>
+                <div class="sm:col-span-2">
+                  <label class="block text-[11px] font-bold text-sl-muted mb-1">Admin Notes</label>
+                  <input
+                    name="adminNotes"
+                    value={app.adminNotes || ''}
+                    class="sl-input text-xs"
+                    placeholder="Phone screen notes, reference check status, classroom fit..."
+                  />
+                </div>
+              </div>
+              <div class="flex items-center justify-end gap-2">
+                <button type="button" class="text-xs font-bold text-sl-muted px-3 py-1.5 cursor-pointer" data-toggle-panel={`interview-${app.id}`}>
+                  Cancel
+                </button>
+                <button type="submit" class="sl-btn-primary text-xs py-2 px-4">
+                  Save as Interviewing
+                </button>
+              </div>
+            </form>
+            <form
+              id={`hire-${app.id}`}
+              class="hidden mt-4 pt-4 border-t border-emerald-200 bg-emerald-50/60 rounded-xl p-4 space-y-3"
+              data-hire-form={app.id}
+            >
+              <div>
+                <p class="text-xs font-extrabold uppercase tracking-wider text-emerald-900">
+                  1-Click Hire → Start Ohio DCY Onboarding
+                </p>
+                <p class="text-[11px] text-emerald-800 mt-0.5">
+                  Creates an <strong>Onboarding</strong> employee profile (DCY Preliminary Approved = No, Eligible Alone = No) and logs the initial compliance audit entry.
+                </p>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div>
+                  <label class="block text-[11px] font-bold text-sl-muted mb-1">Staff Role *</label>
+                  <select name="role" class="sl-input text-xs">
+                    <option value="child_care_staff">Child Care Staff</option>
+                    <option value="lead_teacher">Lead Teacher</option>
+                    <option value="assistant">Assistant Teacher</option>
+                    <option value="substitute">Substitute</option>
+                    <option value="kitchen">Kitchen</option>
+                    <option value="office">Office</option>
+                    <option value="administrator">Administrator</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[11px] font-bold text-sl-muted mb-1">Assigned Classroom *</label>
+                  <select name="assignedClassroom" class="sl-input text-xs">
+                    {classroomOptions.map((room) => (
+                      <option value={room}>{room}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[11px] font-bold text-sl-muted mb-1">Hourly Rate ($/hr) *</label>
+                  <input
+                    name="hourlyRateDollars"
+                    type="number"
+                    step="0.25"
+                    min="10"
+                    value="18.00"
+                    required
+                    class="sl-input text-xs"
+                  />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-bold text-sl-muted mb-1">4-Digit Kiosk PIN *</label>
+                  <input
+                    name="kioskPin"
+                    type="text"
+                    inputmode="numeric"
+                    pattern="\d{4}"
+                    maxlength="4"
+                    value={defaultPin}
+                    required
+                    class="sl-input text-xs font-mono font-bold"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-[11px] font-bold text-sl-muted mb-1">Onboarding Note (optional)</label>
+                <input
+                  name="adminNotes"
+                  value={app.adminNotes || ''}
+                  class="sl-input text-xs"
+                  placeholder="e.g., Conditional offer accepted, BCI/FBI scheduled for Monday"
+                />
+              </div>
+
+              <div class="flex items-center justify-end gap-2">
+                <button type="button" class="text-xs font-bold text-sl-muted px-3 py-1.5 cursor-pointer" data-toggle-panel={`hire-${app.id}`}>
+                  Cancel
+                </button>
+                <button type="submit" class="sl-btn-sun text-xs py-2 px-4">
+                  ✓ Confirm Hire &amp; Start Onboarding
+                </button>
+              </div>
+            </form>
+            <details class="mt-3 pt-3 border-t border-sl-line/70 group">
+              <summary class="text-xs font-bold text-sl-accent cursor-pointer select-none hover:text-sl-primary">
+                View Full Application Details (Availability, Credentials, Experience &amp; References)
+              </summary>
+
+              <div class="mt-3 grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs text-sl-ink">
+                <div class="rounded-lg bg-sl-canvas/50 p-3 space-y-2">
+                  <p class="font-extrabold text-sl-primary uppercase tracking-wide text-[11px]">
+                    Availability &amp; Shift Preferences
+                  </p>
+                  <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                    {HIRING_DAYS.map((day) => {
+                      const slot = availability[day.key];
+                      return (
+                        <div class:list={['rounded-md px-2 py-1 border text-[11px]', slot.available ? 'bg-white border-sl-line' : 'bg-gray-50 border-gray-200 text-gray-400']}>
+                          <div class="font-extrabold">{day.short}</div>
+                          <div>
+                            {slot.available
+                              ? `${formatTime12h(slot.earliest)}–${slot.latest === '00:00' ? '12:00 a.m.' : formatTime12h(slot.latest)}`
+                              : 'Unavailable'}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {preferredShifts.length > 0 && (
+                    <p class="text-[11px] text-sl-muted">
+                      <strong>Preferred Shifts:</strong>{' '}
+                      {preferredShifts.map((s) => shiftLabels[s] || s).join(', ')}
+                    </p>
+                  )}
+                  <p class="text-[11px] text-sl-muted">
+                    <strong>Address:</strong> {app.address}
+                  </p>
+                </div>
+                <div class="rounded-lg bg-sl-canvas/50 p-3 space-y-2">
+                  <p class="font-extrabold text-sl-primary uppercase tracking-wide text-[11px]">
+                    Education &amp; Ohio DCY Credentials
+                  </p>
+                  <p>
+                    <strong>Education:</strong> {app.highestEducation}
+                    {app.schoolOrProgram && ` — ${app.schoolOrProgram}`}
+                  </p>
+                  <p>
+                    <strong>Credentials:</strong>{' '}
+                    {credentials.length > 0
+                      ? credentials.map((c) => credentialLabels[c] || c).join(', ')
+                      : 'None listed yet'}
+                  </p>
+                  {app.skillsStrengths && (
+                    <p>
+                      <strong>Skills &amp; Strengths:</strong> {app.skillsStrengths}
+                    </p>
+                  )}
+                  <p class="text-[11px] text-sl-muted">
+                    <strong>Certified Electronically:</strong> {app.certifiedAt.slice(0, 10)}
+                  </p>
+                  {app.adminNotes && (
+                    <p class="text-[11px] text-sl-primary bg-white rounded p-2 border border-sl-line">
+                      <strong>Director Notes:</strong> {app.adminNotes}
+                    </p>
+                  )}
+                </div>
+                <div class="rounded-lg bg-white border border-sl-line p-3 space-y-2">
+                  <p class="font-extrabold text-sl-primary uppercase tracking-wide text-[11px]">
+                    Work Experience ({workExperience.length})
+                  </p>
+                  {workExperience.length === 0 ? (
+                    <p class="text-sl-muted">No prior employers listed.</p>
+                  ) : (
+                    workExperience.map((exp) => (
+                      <div class="border-b border-sl-line/60 last:border-0 pb-2 last:pb-0">
+                        <p class="font-bold text-sl-primary">
+                          {exp.employer || 'Employer'} — {exp.roleTitle || 'Staff'}
+                          {exp.dates && <span class="font-normal text-sl-muted"> ({exp.dates})</span>}
+                        </p>
+                        {exp.responsibilities && <p class="text-sl-muted mt-0.5">{exp.responsibilities}</p>}
+                        {exp.reasonForLeaving && (
+                          <p class="text-[11px] text-sl-muted mt-0.5">Reason for leaving: {exp.reasonForLeaving}</p>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+                <div class="rounded-lg bg-white border border-sl-line p-3 space-y-2">
+                  <p class="font-extrabold text-sl-primary uppercase tracking-wide text-[11px]">
+                    Professional References ({references.length})
+                  </p>
+                  {references.map((ref) => (
+                    <div class="border-b border-sl-line/60 last:border-0 pb-2 last:pb-0">
+                      <p class="font-bold text-sl-primary">
+                        {ref.name} <span class="font-normal text-sl-muted">· {ref.relationship}</span>
+                      </p>
+                      <p class="text-sl-muted">
+                        <a href={`tel:${ref.phone}`} class="underline">{ref.phone}</a>
+                        {ref.email && (
+                          <>
+                            {' · '}
+                            <a href={`mailto:${ref.email}`} class="underline">{ref.email}</a>
+                          </>
+                        )}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </details>
+          </article>
+      ))}
+    </div>
+  )}
+
+  {archivedApps.length > 0 && (
+    <details class="mt-5 pt-4 border-t border-sl-line">
+      <summary class="text-xs font-bold text-sl-muted cursor-pointer hover:text-sl-primary">
+        Past Applications — Hired &amp; Declined ({archivedApps.length})
+      </summary>
+      <div class="mt-3 space-y-2">
+        {archivedApps.map((app) => (
+          <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sl-line/70 bg-sl-canvas/30 px-3 py-2 text-xs">
+            <div>
+              <span class="font-bold text-sl-primary">{app.fullLegalName}</span>
+              <span class="text-sl-muted"> · {app.email} · {app.createdAt.slice(0, 10)}</span>
+            </div>
+            <span class:list={['px-2 py-0.5 rounded-full text-[11px] font-extrabold capitalize', statusBadgeClass(app.status)]}>
+              {app.status === 'hired' ? '✓ Hired → Onboarding' : 'Declined'}
+            </span>
+          </div>
+        ))}
+      </div>
+    </details>
+  )}
+</section>
+
+<script>
+  const feedback = document.getElementById('hiring-feedback');
+
+  function showFeedback(text: string, isError = false) {
+    if (!feedback) return;
+    feedback.textContent = text;
+    feedback.className = isError
+      ? 'mb-4 p-3 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900'
+      : 'mb-4 p-3 rounded-xl text-xs font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+    feedback.classList.remove('hidden');
+  }
+
+  // Copy public apply URL
+  document.querySelectorAll<HTMLButtonElement>('[data-copy-apply-link]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const path = btn.getAttribute('data-copy-apply-link') || '';
+      const fullUrl = `${window.location.origin}${path}`;
+      try {
+        await navigator.clipboard.writeText(fullUrl);
+        showFeedback(`Copied public application link: ${fullUrl}`);
+      } catch {
+        showFeedback(`Public application link: ${fullUrl}`);
+      }
+    });
+  });
+
+  // Toggle inline interview / hire panels
+  document.querySelectorAll<HTMLButtonElement>('[data-toggle-panel]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetId = btn.getAttribute('data-toggle-panel');
+      if (!targetId) return;
+      const el = document.getElementById(targetId);
+      el?.classList.toggle('hidden');
+    });
+  });
+
+  // Schedule Interview / Save Notes
+  document.querySelectorAll<HTMLFormElement>('[data-interview-form]').forEach((form) => {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const applicationId = form.getAttribute('data-interview-form');
+      if (!applicationId) return;
+      const fd = new FormData(form);
+      const res = await fetch('/api/staff/applications', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update_status',
+          applicationId,
+          status: 'interviewing',
+          interviewDate: String(fd.get('interviewDate') || ''),
+          adminNotes: String(fd.get('adminNotes') || ''),
+        }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (res.ok && data.ok) {
+        showFeedback('Applicant marked as Interviewing. Refreshing…');
+        window.location.reload();
+      } else {
+        showFeedback(data.error || 'Failed to update applicant.', true);
+      }
+    });
+  });
+
+  // Decline Applicant
+  document.querySelectorAll<HTMLButtonElement>('[data-decline-app]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const applicationId = btn.getAttribute('data-decline-app');
+      const name = btn.getAttribute('data-applicant-name') || 'this applicant';
+      if (!applicationId) return;
+      if (!window.confirm(`Mark ${name}'s application as Declined?`)) return;
+
+      const res = await fetch('/api/staff/applications', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update_status',
+          applicationId,
+          status: 'declined',
+        }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (res.ok && data.ok) {
+        showFeedback(`${name} marked as Declined. Refreshing…`);
+        window.location.reload();
+      } else {
+        showFeedback(data.error || 'Failed to decline applicant.', true);
+      }
+    });
+  });
+
+  // 1-Click Hire -> Start Onboarding
+  document.querySelectorAll<HTMLFormElement>('[data-hire-form]').forEach((form) => {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const applicationId = form.getAttribute('data-hire-form');
+      if (!applicationId) return;
+      const fd = new FormData(form);
+      const submitBtn = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Creating Onboarding Profile…';
+      }
+
+      try {
+        const res = await fetch('/api/staff/applications', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'hire',
+            applicationId,
+            role: String(fd.get('role') || 'child_care_staff'),
+            assignedClassroom: String(fd.get('assignedClassroom') || 'Infants'),
+            hourlyRateDollars: Number(fd.get('hourlyRateDollars') || 18),
+            kioskPin: String(fd.get('kioskPin') || ''),
+            adminNotes: String(fd.get('adminNotes') || ''),
+          }),
+        });
+        const data = (await res.json()) as { ok?: boolean; error?: string };
+        if (res.ok && data.ok) {
+          showFeedback('Hired! Employee onboarding file & initial compliance log created. Refreshing…');
+          window.location.reload();
+        } else {
+          showFeedback(data.error || 'Unable to hire applicant.', true);
+        }
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = '✓ Confirm Hire & Start Onboarding';
+        }
+      }
+    });
+  });
+</script>

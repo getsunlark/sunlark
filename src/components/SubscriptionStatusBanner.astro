@@ -1,0 +1,122 @@
+---
+import { getDb } from '@/db';
+import { getOrgEntitlements, getSunlarkEdition, type OrgEntitlements } from '@/lib/entitlements';
+
+interface Props {
+  entitlements?: OrgEntitlements | null;
+  placement?: 'header' | 'below-header';
+}
+
+const { entitlements: providedEntitlements, placement = 'below-header' } = Astro.props;
+
+const isCloud = getSunlarkEdition(Astro.locals.runtime.env) === 'cloud';
+
+// STRICT RBAC: Director-ONLY banner — NEVER rendered for staff or parent!
+const memberRole = Astro.locals.memberRole;
+const isDirector = memberRole === 'owner' || memberRole === 'admin';
+const org = Astro.locals.organization;
+
+let entitlements: OrgEntitlements | null = providedEntitlements ?? null;
+if (isCloud && isDirector && org && !entitlements) {
+  try {
+    const db = getDb(Astro.locals.runtime.env.DB);
+    entitlements = await getOrgEntitlements(db, org.id, Astro.locals.runtime.env);
+  } catch {
+    entitlements = null;
+  }
+}
+
+const isTrialDays1to10 =
+  Boolean(isDirector && entitlements) &&
+  entitlements!.billingState === 'trialing' &&
+  entitlements!.trialDayNumber <= 10;
+
+const isTrialDays11to14 =
+  Boolean(isDirector && entitlements) &&
+  entitlements!.billingState === 'trialing' &&
+  entitlements!.trialDayNumber >= 11;
+
+const isPastDueOrGrace =
+  Boolean(isDirector && entitlements) &&
+  (entitlements!.billingState === 'grace_period' ||
+    entitlements!.billingState === 'read_only' ||
+    entitlements!.status === 'past_due' ||
+    entitlements!.status === 'unpaid' ||
+    entitlements!.status === 'canceled');
+
+const daysLeft = entitlements?.trialDaysRemaining ?? 0;
+const dayNum = entitlements?.trialDayNumber ?? 1;
+const dayTotal = entitlements?.trialDaysTotal ?? 14;
+---
+
+{isCloud && isDirector && entitlements && placement === 'header' && isTrialDays1to10 && (
+  <a
+    href="/settings/plan"
+    class="hidden sm:inline-flex items-center gap-1.5 min-h-[44px] px-3 py-1.5 rounded-full bg-sl-infant border border-sl-accent/25 text-sl-primary text-xs font-extrabold hover:bg-sl-toddler/70 transition-colors whitespace-nowrap"
+    title={`Free trial day ${dayNum} of ${dayTotal} — view Plan & Add-Ons`}
+  >
+    <span class="w-2 h-2 rounded-full bg-sl-accent shrink-0" aria-hidden="true" />
+    <span>Trial · {daysLeft}d left</span>
+  </a>
+)}
+
+{isCloud && isDirector && entitlements && placement === 'below-header' && isTrialDays11to14 && (
+  <div
+    role="status"
+    class="no-print bg-amber-50 border-b border-amber-300 text-amber-950"
+  >
+    <div class="max-w-7xl mx-auto px-3.5 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-200/80 text-amber-950 font-extrabold text-[11px] uppercase tracking-wider shrink-0">
+          Trial Day {dayNum}/{dayTotal}
+        </span>
+        <p class="font-semibold">
+          {daysLeft === 0
+            ? 'Your 14-day free trial ends today.'
+            : `${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left in your 14-day free trial.`}{' '}
+          <span class="text-amber-900/85 font-normal">
+            Choose a plan to keep tuition billing and parent communications uninterrupted.
+          </span>
+        </p>
+      </div>
+      <a
+        href="/settings/plan"
+        class="inline-flex items-center justify-center min-h-[44px] px-3.5 py-1.5 rounded-lg bg-amber-900 text-white font-extrabold text-xs hover:bg-amber-950 transition-colors whitespace-nowrap shrink-0"
+      >
+        Choose Plan →
+      </a>
+    </div>
+  </div>
+)}
+
+{isCloud && isDirector && entitlements && placement === 'below-header' && isPastDueOrGrace && (
+  <div
+    role="alert"
+    aria-live="assertive"
+    class="no-print bg-red-50 border-b-2 border-red-300 text-red-950"
+  >
+    <div class="max-w-7xl mx-auto px-3.5 sm:px-6 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs sm:text-sm">
+      <div class="min-w-0 space-y-0.5">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-red-200 text-red-900 font-extrabold text-[11px] uppercase tracking-wider">
+            {entitlements.billingState === 'read_only' || entitlements.status === 'canceled'
+              ? 'Billing Action Needed · Read-Only Mode'
+              : `Payment Past Due${entitlements.graceDaysRemaining > 0 ? ` · ${entitlements.graceDaysRemaining}d Grace Left` : ''}`}
+          </span>
+          <strong class="font-extrabold text-red-950">
+            Update your payment method to restore full center billing &amp; add-ons.
+          </strong>
+        </div>
+        <p class="text-red-900/90 font-semibold">
+          Child safety is never locked: Kiosk Check-In, Live Ratios, Emergency Binder &amp; Data Export remain 100% active.
+        </p>
+      </div>
+      <a
+        href="/settings/plan"
+        class="inline-flex items-center justify-center min-h-[44px] px-4 py-2 rounded-lg bg-red-700 text-white font-extrabold text-xs sm:text-sm hover:bg-red-800 transition-colors whitespace-nowrap shrink-0"
+      >
+        Update Billing →
+      </a>
+    </div>
+  </div>
+)}

@@ -1,0 +1,592 @@
+---
+import '@/styles/global.css';
+import { count } from 'drizzle-orm';
+import { getDb } from '@/db';
+import { organization } from '@/db/schema';
+import { getSunlarkEdition } from '@/lib/entitlements';
+
+// Signed-in users go straight to their workspace
+if (Astro.locals.user) {
+  if (Astro.locals.memberRole === 'parent') {
+    return Astro.redirect('/portal');
+  }
+  if (!Astro.locals.organization) {
+    return Astro.redirect('/onboarding');
+  }
+  return Astro.redirect('/dashboard');
+}
+
+// Self-hosted instances redirect `/` cleanly to /signup (0 orgs) or /login (>=1 org)
+if (getSunlarkEdition(Astro.locals.runtime.env) !== 'cloud') {
+  let orgCount = 0;
+  try {
+    const db = getDb(Astro.locals.runtime.env.DB);
+    const [row] = await db.select({ total: count() }).from(organization);
+    orgCount = Number(row?.total ?? 0);
+  } catch {
+    orgCount = 0;
+  }
+  return Astro.redirect(orgCount >= 1 ? '/login' : '/signup', 302);
+}
+
+// Public storefront intentionally uses pwaMode="none" (no PWA manifest or service worker)
+const pwaMode = 'none' as const;
+const canonicalUrl = new URL('/', Astro.url.origin).toString();
+const ogImageUrl = new URL('/assets/sunlark-og.png', Astro.url.origin).toString();
+const pageTitle = 'Sunlark — Ohio Childcare Operations, DCY Ratios, PFCC Billing & Family Portal';
+const pageDescription =
+  'Sunlark helps independent Ohio childcare centers track live OAC 5180:2-12 ratios, print Emergency Grab-and-Go Binders in one click, run a locked front-desk kiosk, manage KinderConnect PFCC billing, and share Today at School photos inside each child’s Family Circle.';
+
+const features = [
+  {
+    badge: 'Always Unlocked',
+    title: 'Emergency Grab-and-Go Binder',
+    desc: 'Print or open a state-ready evacuation binder in one click—complete with allergies, chronic health plans, authorized pickups, restricted-pickup warnings, and emergency contacts.',
+    tint: 'bg-sl-infant/70',
+  },
+  {
+    badge: 'OAC 5180:2-12',
+    title: 'Live Classroom Ratios & Capacity',
+    desc: 'Track real-time staff-to-child ratios across Infants (1:5), Toddlers (1:7), Preschool (1:12), and School-Age (1:18), updated automatically by front-desk check-ins and staff clock-ins.',
+    tint: 'bg-sl-toddler/70',
+  },
+  {
+    badge: 'Free Email Magic Link',
+    title: 'Today at School & Family Circle',
+    desc: 'Parents and grandparents tap an email link to open Today at School classroom photos, check schedules, report absences, manage authorized pickup adults, sign opt-in media waivers, and print IRS Form 2441 tax receipts.',
+    tint: 'bg-sl-preschool/70',
+  },
+  {
+    badge: 'Ohio PFCC Ready',
+    title: 'KinderConnect Auditing & Double-Entry Books',
+    desc: 'Import weekly Ohio KinderConnect CSVs, enforce automatic PFCC 0-hour copay waivers and late-pickup strikes, and export CPA-ready general ledger reports.',
+    tint: 'bg-sl-schoolage/70',
+  },
+  {
+    badge: 'Zero-Trust Isolation',
+    title: 'Locked Front-Desk Kiosk Tablet',
+    desc: 'Pair any iPad or Android tablet with an 8-character code. Families check in with a 4-digit PIN while your director dashboard, tuition ledger, and staff HR stay locked away.',
+    tint: 'bg-sl-canvas',
+  },
+  {
+    badge: 'Hiring & Clearances',
+    title: 'Staff Compliance & Online Applications',
+    desc: 'Accept mobile employment applications from your center link, hire into onboarding in one click, and get early alerts before CPR, First Aid, or BCI/FBI clearances expire.',
+    tint: 'bg-white',
+  },
+];
+
+const faqs = [
+  {
+    q: 'What happens if my card expires or I cancel? Will we lose access to child safety records?',
+    a: 'No. Your safety records are never locked and 12-month archive export stays available. Even during a billing grace period or after cancellation, Front-Desk Kiosk Check-In/Out, Live Classroom Ratios, the Emergency Grab-and-Go Binder, and full 12-month JSON/CSV export remain 100% active.',
+  },
+  {
+    q: 'Is Sunlark built specifically for Ohio DCY and PFCC requirements?',
+    a: 'Yes. Sunlark ships with Ohio OAC 5180:2-12 classroom ratios, DCY 01234 enrollment fields, DCY 01299 incident reports, PFCC 0-hour copay waiver handling, and Ohio KinderConnect CSV attendance imports.',
+  },
+  {
+    q: 'Do parents or grandparents have to download an app or pay for text messages?',
+    a: 'No. Every Sunlark center includes passwordless Email Magic Link sign-in for families at no extra cost, and the Family Portal saves right to an iPhone or Android home screen. Dedicated SMS check-in codes and alerts are an optional $29/mo add-on.',
+  },
+  {
+    q: 'How long does it take to set up a new childcare center?',
+    a: 'About 5 minutes. Our 3-step setup wizard creates your isolated center database, Ohio classroom ratios, and standard Chart of Accounts automatically—and your Day-1 Launch Checklist walks you through tuition rates, enrollment links, Emergency Binder, and kiosk pairing.',
+  },
+  {
+    q: 'Do we own our family, attendance, photo, and accounting data?',
+    a: 'Yes. Your center owns 100% of its records. Sunlark never sells family data, never shows ads, and never uses children’s information or classroom photos to train AI models. You can export your full archive anytime.',
+  },
+];
+---
+
+<!doctype html>
+<html lang="en" data-pwa-mode={pwaMode}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0F4C5C" />
+    <title>{pageTitle}</title>
+    <meta name="description" content={pageDescription} />
+    <link rel="canonical" href={canonicalUrl} />
+
+    <!-- Favicons & App Icons -->
+    <link rel="icon" type="image/svg+xml" href="/assets/sunlark-icon.svg" />
+    <link rel="icon" type="image/png" href="/assets/sunlark-favicon.png" />
+    <link rel="apple-touch-icon" href="/assets/sunlark-icon-192.png" />
+
+    <!-- Google Fonts: Bricolage Grotesque, Plus Jakarta Sans & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap"
+    />
+
+    <!-- Open Graph / Twitter Social Metadata -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Sunlark" />
+    <meta property="og:url" content={canonicalUrl} />
+    <meta property="og:title" content={pageTitle} />
+    <meta property="og:description" content={pageDescription} />
+    <meta property="og:image" content={ogImageUrl} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Sunlark — Childcare Operations & Family App" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={pageTitle} />
+    <meta name="twitter:description" content={pageDescription} />
+    <meta name="twitter:image" content={ogImageUrl} />
+  </head>
+  <body class="min-h-[100dvh] flex flex-col bg-sl-canvas text-sl-ink overflow-x-hidden">
+    <a
+      href="#main"
+      class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2.5 focus:rounded-lg focus:bg-sl-primary focus:text-white focus:font-bold"
+    >
+      Skip to main content
+    </a>
+
+    <!-- Top Compliance & Safety Guarantee Strip -->
+    <div class="bg-sl-primary text-white text-xs py-2 px-4 text-center">
+      <span class="font-bold text-sl-sun">Ohio DCY &amp; PFCC Ready</span>
+      <span class="mx-2 opacity-60">·</span>
+      <span>14-Day Free Trial — No card required</span>
+      <span class="hidden sm:inline mx-2 opacity-60">·</span>
+      <span class="hidden sm:inline">Your safety records are never locked</span>
+    </div>
+
+    <!-- Sunlark Public Header -->
+    <header class="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-sl-line">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+        <a href="/" class="flex items-center gap-2.5 min-w-0 min-h-[44px]">
+          <img
+            src="/assets/sunlark-icon.svg"
+            alt=""
+            width="36"
+            height="36"
+            class="w-9 h-9 rounded-xl shadow-sm shrink-0"
+          />
+          <div class="leading-tight min-w-0">
+            <div
+              class="font-extrabold text-sl-primary text-base tracking-tight truncate"
+              style="font-family: 'Bricolage Grotesque', 'Plus Jakarta Sans', sans-serif;"
+            >
+              Sunlark
+            </div>
+            <div class="hidden sm:block text-[11px] font-semibold text-sl-muted truncate">
+              Childcare Operations &amp; Family App
+            </div>
+          </div>
+        </a>
+
+        <nav class="hidden md:flex items-center gap-1 text-sm font-semibold text-sl-muted" aria-label="Primary navigation">
+          <a href="#features" class="px-3 py-2 rounded-lg min-h-[44px] inline-flex items-center hover:text-sl-primary hover:bg-sl-canvas transition-colors">Features</a>
+          <a href="#tour" class="px-3 py-2 rounded-lg min-h-[44px] inline-flex items-center hover:text-sl-primary hover:bg-sl-canvas transition-colors">Video Tour</a>
+          <a href="#pricing" class="px-3 py-2 rounded-lg min-h-[44px] inline-flex items-center hover:text-sl-primary hover:bg-sl-canvas transition-colors">Pricing</a>
+          <a href="#faq" class="px-3 py-2 rounded-lg min-h-[44px] inline-flex items-center hover:text-sl-primary hover:bg-sl-canvas transition-colors">FAQ</a>
+          <a href="/docs" class="px-3 py-2 rounded-lg min-h-[44px] inline-flex items-center hover:text-sl-primary hover:bg-sl-canvas transition-colors">Help Guides</a>
+        </nav>
+
+        <div class="flex items-center gap-2 shrink-0">
+          <a
+            href="/login"
+            class="sl-btn-outline text-xs sm:text-sm px-3.5 sm:px-4 whitespace-nowrap"
+          >
+            Sign In
+          </a>
+          <a
+            href="/signup"
+            class="sl-btn-sun text-xs sm:text-sm px-3.5 sm:px-4 whitespace-nowrap hidden sm:inline-flex"
+          >
+            Start Free Trial
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main id="main" class="flex-1">
+      <!-- Above-the-Fold Hero -->
+      <section class="relative bg-gradient-to-b from-white via-sl-canvas/70 to-sl-canvas border-b border-sl-line">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 py-12 sm:py-16 lg:py-20 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
+          <div class="lg:col-span-7">
+            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sl-infant border border-sl-line text-xs font-extrabold text-sl-primary mb-4">
+              Built for Independent &amp; Licensed Ohio Childcare Centers
+            </div>
+            <h1 class="text-3xl sm:text-5xl font-extrabold text-sl-primary leading-[1.08] tracking-tight">
+              Run inspection-ready Ohio rooms and share every bright classroom moment.
+            </h1>
+            <p class="mt-4 text-base sm:text-lg text-sl-muted leading-relaxed max-w-2xl">
+              Track live OAC 5180:2-12 ratios, print your Emergency Grab-and-Go Binder in one click, and run a locked front-desk kiosk. Parents and grandparents tap an email link to open Today at School photos inside their Family Circle.
+            </p>
+
+            <div class="mt-7 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+              <a href="/signup" class="sl-btn-sun text-sm sm:text-base px-6 py-3.5 shadow-sm">
+                Start Your 14-Day Free Trial
+              </a>
+              <a href="/login" class="sl-btn-outline text-sm sm:text-base px-6 py-3.5">
+                Sign In to Your Center
+              </a>
+              <a href="#tour" class="inline-flex items-center justify-center min-h-[44px] px-3 text-sm font-bold text-sl-accent hover:underline">
+                Watch Video Tour ↓
+              </a>
+            </div>
+            <p class="mt-2.5 text-xs font-semibold text-sl-muted">
+              No card required. Set up your center in 5 minutes.
+            </p>
+
+            <dl class="mt-8 pt-6 border-t border-sl-line grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+              <div>
+                <dt class="font-extrabold text-sl-primary">5-Minute Setup</dt>
+                <dd class="text-sl-muted mt-0.5">Isolated workspace, Ohio ratios &amp; Chart of Accounts seeded automatically.</dd>
+              </div>
+              <div>
+                <dt class="font-extrabold text-sl-primary">Zero Per-Child Fees</dt>
+                <dd class="text-sl-muted mt-0.5">Predictable flat monthly plans starting at $29/mo, with optional add-ons.</dd>
+              </div>
+              <div>
+                <dt class="font-extrabold text-sl-primary">Safety Never Locked</dt>
+                <dd class="text-sl-muted mt-0.5">Emergency Binder, Kiosk, Live Ratios &amp; 12-month export always stay active.</dd>
+              </div>
+            </dl>
+          </div>
+
+          <!-- Live Operations Preview Card -->
+          <div class="lg:col-span-5">
+            <div class="sl-card p-5 sm:p-6 shadow-lg border-sl-line bg-white">
+              <div class="flex items-center justify-between gap-2 pb-3 mb-4 border-b border-sl-line">
+                <div>
+                  <div class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">Director Live Board</div>
+                  <div class="font-extrabold text-sl-primary text-sm">OAC 5180:2-12 Ratio Monitor</div>
+                </div>
+                <span class="text-[11px] font-extrabold px-2.5 py-1 rounded-full bg-[#E4F4EC] text-[#115E3C]">
+                  ALL ROOMS IN RATIO
+                </span>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2.5 mb-4 tabular-nums">
+                <div class="rounded-xl p-3 bg-sl-infant border border-sl-line">
+                  <div class="flex items-center justify-between text-xs font-extrabold text-sl-primary">
+                    <span>Infants</span>
+                    <span class="text-[10px] px-1.5 py-0.5 rounded bg-[#E4F4EC] text-[#115E3C]">1:5</span>
+                  </div>
+                  <div class="mt-2 flex items-baseline justify-between">
+                    <span class="text-xl font-extrabold text-sl-primary">4 <span class="text-xs font-normal text-sl-muted">in</span></span>
+                    <span class="text-xs font-bold text-sl-ink">1 staff</span>
+                  </div>
+                </div>
+
+                <div class="rounded-xl p-3 bg-sl-toddler border border-sl-line">
+                  <div class="flex items-center justify-between text-xs font-extrabold text-sl-primary">
+                    <span>Toddlers</span>
+                    <span class="text-[10px] px-1.5 py-0.5 rounded bg-[#E4F4EC] text-[#115E3C]">1:7</span>
+                  </div>
+                  <div class="mt-2 flex items-baseline justify-between">
+                    <span class="text-xl font-extrabold text-sl-primary">11 <span class="text-xs font-normal text-sl-muted">in</span></span>
+                    <span class="text-xs font-bold text-sl-ink">2 staff</span>
+                  </div>
+                </div>
+
+                <div class="rounded-xl p-3 bg-sl-preschool border border-sl-line">
+                  <div class="flex items-center justify-between text-xs font-extrabold text-sl-primary">
+                    <span>Preschool</span>
+                    <span class="text-[10px] px-1.5 py-0.5 rounded bg-[#E4F4EC] text-[#115E3C]">1:12</span>
+                  </div>
+                  <div class="mt-2 flex items-baseline justify-between">
+                    <span class="text-xl font-extrabold text-sl-primary">16 <span class="text-xs font-normal text-sl-muted">in</span></span>
+                    <span class="text-xs font-bold text-sl-ink">2 staff</span>
+                  </div>
+                </div>
+
+                <div class="rounded-xl p-3 bg-sl-schoolage border border-sl-line">
+                  <div class="flex items-center justify-between text-xs font-extrabold text-sl-primary">
+                    <span>School-Age</span>
+                    <span class="text-[10px] px-1.5 py-0.5 rounded bg-[#E4F4EC] text-[#115E3C]">1:18</span>
+                  </div>
+                  <div class="mt-2 flex items-baseline justify-between">
+                    <span class="text-xl font-extrabold text-sl-primary">8 <span class="text-xs font-normal text-sl-muted">in</span></span>
+                    <span class="text-xs font-bold text-sl-ink">1 staff</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="space-y-2 text-xs">
+                <div class="flex items-center justify-between p-2.5 rounded-xl bg-sl-canvas border border-sl-line">
+                  <span class="font-bold text-sl-primary">Emergency Grab-and-Go Binder</span>
+                  <span class="font-extrabold text-[#115E3C]">1-Click Print</span>
+                </div>
+                <div class="flex items-center justify-between p-2.5 rounded-xl bg-sl-canvas border border-sl-line">
+                  <span class="font-bold text-sl-primary">Today at School &amp; Family Circle</span>
+                  <span class="font-extrabold text-sl-accent">Opt-In Photos</span>
+                </div>
+                <div class="flex items-center justify-between p-2.5 rounded-xl bg-sl-canvas border border-sl-line">
+                  <span class="font-bold text-sl-primary">KinderConnect PFCC &amp; Form 2441</span>
+                  <span class="font-extrabold text-sl-accent">Auto-Audited</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Feature Showcase -->
+      <section id="features" class="max-w-7xl mx-auto px-4 sm:px-6 py-14 sm:py-20 scroll-mt-20">
+        <div class="max-w-2xl mb-10">
+          <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">Built for Real Classrooms</p>
+          <h2 class="text-2xl sm:text-4xl font-extrabold text-sl-primary mt-1">
+            Everything Your Front Desk, Teachers, and Families Need
+          </h2>
+          <p class="text-sm sm:text-base text-sl-muted mt-2 leading-relaxed">
+            Sunlark brings live room ratios, Emergency Binders, tuition books, and Today at School family photos together in one straightforward tool.
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {features.map((f) => (
+            <article class={`rounded-2xl border border-sl-line p-5 sm:p-6 flex flex-col justify-between ${f.tint}`}>
+              <div>
+                <span class="inline-block text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-white border border-sl-line text-sl-primary">
+                  {f.badge}
+                </span>
+                <h3 class="text-lg font-extrabold text-sl-primary mt-3">{f.title}</h3>
+                <p class="text-sm text-sl-muted mt-2 leading-relaxed">{f.desc}</p>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <!-- Embedded Video Tour & /docs Link -->
+      <section id="tour" class="bg-white border-y border-sl-line scroll-mt-20">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 py-14 sm:py-20 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+          <div class="lg:col-span-5">
+            <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">See Sunlark in Action</p>
+            <h2 class="text-2xl sm:text-3xl font-extrabold text-sl-primary mt-1">
+              Plain-English Video Walkthroughs for Every Role
+            </h2>
+            <p class="text-sm sm:text-base text-sl-muted mt-3 leading-relaxed">
+              No guesswork for directors, teachers, or parents. Watch short, narrated walkthroughs covering daily ratios, KinderConnect CSV imports, weekly billing, kiosk check-in, and the Family Portal.
+            </p>
+            <div class="mt-6 flex flex-wrap gap-3">
+              <a href="/docs" class="sl-btn-primary text-sm px-5">
+                Explore All 8 Video Guides →
+              </a>
+              <a href="/docs#parents" class="sl-btn-outline text-sm px-4">
+                Parent Portal Tour
+              </a>
+            </div>
+          </div>
+
+          <div class="lg:col-span-7">
+            <div class="rounded-2xl border border-sl-line bg-sl-canvas/60 overflow-hidden shadow-sm">
+              <video
+                controls
+                preload="metadata"
+                playsinline
+                poster="/tutorials/04-poster.jpg?v=sunlark2"
+                class="w-full aspect-video bg-sl-primary/10"
+                src="/tutorials/04-director-dashboard-enrollment.mp4?v=sunlark2"
+              >
+                Your browser does not support video playback. <a href="/docs" class="underline font-bold">Open the video guides page.</a>
+              </video>
+              <div class="p-4 flex flex-wrap items-center justify-between gap-2 bg-white border-t border-sl-line">
+                <div>
+                  <div class="text-sm font-extrabold text-sl-primary">Director Dashboard, Live Ohio Ratios &amp; Enrollment Approval</div>
+                  <div class="text-xs text-sl-muted">0:35 preview · Full library of 8 director, staff, and parent guides at /docs</div>
+                </div>
+                <a href="/docs#director" class="text-xs font-extrabold text-sl-accent hover:underline min-h-[44px] inline-flex items-center">
+                  All Director Videos →
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Transparent Pricing Section -->
+      <section id="pricing" class="max-w-7xl mx-auto px-4 sm:px-6 py-14 sm:py-20 scroll-mt-20">
+        <div class="text-center max-w-2xl mx-auto mb-10">
+          <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">Simple, Transparent Pricing</p>
+          <h2 class="text-2xl sm:text-4xl font-extrabold text-sl-primary mt-1">
+            Flat Monthly Plans Built for Real Daycare Budgets
+          </h2>
+          <p class="text-sm sm:text-base text-sl-muted mt-2">
+            Start with a full 14-day free trial—no credit card required. Add SMS, encrypted vault storage, or online tuition autopay only when your center needs them.
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 max-w-5xl mx-auto">
+          <!-- Home Starter -->
+          <div class="sl-card p-6 sm:p-8 flex flex-col justify-between">
+            <div>
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="text-xl font-extrabold text-sl-primary">Home Starter</h3>
+                <span class="text-xs font-bold px-2.5 py-1 rounded-full bg-sl-canvas border border-sl-line text-sl-primary">
+                  Up to 12 Children
+                </span>
+              </div>
+              <p class="text-sm text-sl-muted mt-2">
+                Built for Type A &amp; Type B Ohio home daycares and startup programs.
+              </p>
+              <div class="mt-5 flex items-baseline gap-1.5 tabular-nums">
+                <span class="text-4xl font-extrabold text-sl-primary">$29</span>
+                <span class="text-sm font-semibold text-sl-muted">/ month</span>
+              </div>
+              <p class="text-xs text-sl-muted mt-1">14-day free trial included · Cancel anytime</p>
+
+              <ul class="mt-6 space-y-2.5 text-sm text-sl-ink">
+                <li class="flex items-start gap-2"><span class="text-[#115E3C] font-extrabold">✓</span> Up to 12 active enrolled children</li>
+                <li class="flex items-start gap-2"><span class="text-[#115E3C] font-extrabold">✓</span> Emergency Grab-and-Go Binder &amp; Live Ohio Ratios</li>
+                <li class="flex items-start gap-2"><span class="text-[#115E3C] font-extrabold">✓</span> Public Online Enrollment Form (DCY 01234)</li>
+                <li class="flex items-start gap-2"><span class="text-[#115E3C] font-extrabold">✓</span> Family Portal with free Email Magic Link, Today at School &amp; Family Circle</li>
+                <li class="flex items-start gap-2"><span class="text-[#115E3C] font-extrabold">✓</span> Weekly Tuition Invoicing &amp; IRS Form 2441 Receipts</li>
+                <li class="flex items-start gap-2"><span class="text-[#115E3C] font-extrabold">✓</span> Locked Front-Desk Check-In Kiosk</li>
+              </ul>
+            </div>
+            <div class="mt-8">
+              <a href="/signup?plan=starter" class="sl-btn-outline w-full py-3 text-sm">
+                Start Your 14-Day Free Trial →
+              </a>
+            </div>
+          </div>
+
+          <!-- Licensed Center Core -->
+          <div class="sl-card p-6 sm:p-8 flex flex-col justify-between border-2 border-sl-primary bg-gradient-to-b from-white to-sl-infant/40 shadow-md relative">
+            <div>
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="text-xl font-extrabold text-sl-primary">Licensed Center Core</h3>
+                <span class="text-xs font-extrabold px-2.5 py-1 rounded-full bg-sl-sun text-sl-ink">
+                  Most Popular
+                </span>
+              </div>
+              <p class="text-sm text-sl-muted mt-2">
+                Full compliance, PFCC billing, hiring, and double-entry books for licensed centers.
+              </p>
+              <div class="mt-5 flex items-baseline gap-1.5 tabular-nums">
+                <span class="text-4xl font-extrabold text-sl-primary">$79</span>
+                <span class="text-sm font-semibold text-sl-muted">/ month</span>
+                <span class="ml-2 text-xs font-bold text-sl-accent bg-sl-infant px-2 py-0.5 rounded-full">or $790/yr</span>
+              </div>
+              <p class="text-xs text-sl-muted mt-1">Unlimited enrolled children &amp; staff · 14-day free trial</p>
+
+              <ul class="mt-6 space-y-2.5 text-sm text-sl-ink">
+                <li class="flex items-start gap-2"><span class="text-[#115E3C] font-extrabold">✓</span> Everything in Home Starter, with unlimited children &amp; staff</li>
+                <li class="flex items-start gap-2"><span class="text-[#115E3C] font-extrabold">✓</span> Ohio PFCC 0-hour copay waivers &amp; KinderConnect CSV auditing</li>
+                <li class="flex items-start gap-2"><span class="text-[#115E3C] font-extrabold">✓</span> Double-Entry Accounting Ledger &amp; CPA / QuickBooks CSV exports</li>
+                <li class="flex items-start gap-2"><span class="text-[#115E3C] font-extrabold">✓</span> Online Employment Applications &amp; 1-Click Staff Onboarding</li>
+                <li class="flex items-start gap-2"><span class="text-[#115E3C] font-extrabold">✓</span> Staff CPR / BCI / FBI Compliance Alerts &amp; Payroll Exports</li>
+                <li class="flex items-start gap-2"><span class="text-[#115E3C] font-extrabold">✓</span> Multi-classroom live ratio board &amp; unlimited kiosk tablets</li>
+              </ul>
+            </div>
+            <div class="mt-8">
+              <a href="/signup?plan=core" class="sl-btn-primary w-full py-3 text-sm">
+                Start Your 14-Day Free Trial →
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <!-- Optional Add-Ons -->
+        <div class="max-w-5xl mx-auto mt-10">
+          <div class="text-center mb-5">
+            <h3 class="text-lg font-extrabold text-sl-primary">Optional Add-Ons (Enable Anytime Inside Your Plan Settings)</h3>
+            <p class="text-xs sm:text-sm text-sl-muted mt-1">
+              Keep your monthly bill predictable—only turn on add-ons your center uses.
+            </p>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 tabular-nums">
+            <div class="sl-card p-5">
+              <div class="flex items-center justify-between gap-2">
+                <h4 class="font-extrabold text-sl-primary text-sm">Dedicated SMS</h4>
+                <span class="text-xs font-extrabold text-sl-accent">$29/mo</span>
+              </div>
+              <p class="text-xs text-sl-muted mt-2 leading-relaxed">
+                Dedicated 10DLC number for parent SMS sign-in codes, absence confirmations, and center announcements. (Email Magic Link is always free.)
+              </p>
+            </div>
+
+            <div class="sl-card p-5">
+              <div class="flex items-center justify-between gap-2">
+                <h4 class="font-extrabold text-sl-primary text-sm">Encrypted Document Vault</h4>
+                <span class="text-xs font-extrabold text-sl-accent">$9/mo · 10 GB</span>
+              </div>
+              <p class="text-xs text-sl-muted mt-2 leading-relaxed">
+                AES-256-GCM encrypted R2 storage for shot records, DCY 01236 health plans, custody orders, and staff clearance scans with view/download audit logs.
+              </p>
+            </div>
+
+            <div class="sl-card p-5">
+              <div class="flex items-center justify-between gap-2">
+                <h4 class="font-extrabold text-sl-primary text-sm">Online Tuition Autopay</h4>
+                <span class="text-xs font-extrabold text-sl-accent">$0/mo · Stripe Connect</span>
+              </div>
+              <p class="text-xs text-sl-muted mt-2 leading-relaxed">
+                Accept card and ACH tuition payments straight into your center’s Stripe Standard account with transparent pass-through processing fees and automatic ledger posting.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Safety Guarantee Banner + FAQ -->
+      <section id="faq" class="bg-white border-t border-sl-line scroll-mt-20">
+        <div class="max-w-4xl mx-auto px-4 sm:px-6 py-14 sm:py-20">
+          <div class="rounded-2xl p-5 sm:p-6 bg-sl-infant/75 border border-sl-line mb-10">
+            <div class="text-xs font-extrabold uppercase tracking-wider text-sl-accent">Our Compliance-Safe Guarantee</div>
+            <h2 class="text-xl sm:text-2xl font-extrabold text-sl-primary mt-1">
+              Your safety records are never locked &amp; 12-month archive export is always available.
+            </h2>
+            <p class="text-sm text-sl-muted mt-2 leading-relaxed">
+              Child safety and state evacuation readiness should never depend on an expiring credit card. Front-Desk Kiosk Check-In/Out, Live Ratios, the Emergency Binder, and full 12-month data export stay unlocked at all times.
+            </p>
+          </div>
+
+          <h2 class="text-2xl sm:text-3xl font-extrabold text-sl-primary mb-6">Frequently Asked Questions</h2>
+          <div class="space-y-3">
+            {faqs.map((item) => (
+              <details class="sl-card p-4 sm:p-5 group">
+                <summary class="font-extrabold text-sm sm:text-base text-sl-primary cursor-pointer list-none flex items-center justify-between gap-3 min-h-[36px]">
+                  <span>{item.q}</span>
+                  <span aria-hidden="true" class="text-sl-accent font-extrabold text-lg shrink-0 transition-transform group-open:rotate-45">+</span>
+                </summary>
+                <p class="text-sm text-sl-muted mt-3 pt-3 border-t border-sl-line leading-relaxed">
+                  {item.a}
+                </p>
+              </details>
+            ))}
+          </div>
+
+          <div class="mt-12 text-center sl-card p-6 sm:p-8 bg-sl-primary border-sl-primary text-white">
+            <h2 class="text-xl sm:text-2xl font-extrabold text-white">Ready for Brighter, Inspection-Ready Days?</h2>
+            <p class="text-sm text-white/90 mt-2 max-w-xl mx-auto">
+              No card required. Set up your center in 5 minutes and start your 14-day free trial.
+            </p>
+            <div class="mt-6 flex flex-wrap items-center justify-center gap-3">
+              <a href="/signup" class="sl-btn-sun text-sm px-6 py-3">
+                Start Your 14-Day Free Trial
+              </a>
+              <a href="/login" class="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/30 text-white font-bold text-sm transition-colors">
+                Sign In
+              </a>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Public Storefront Footer -->
+    <footer class="border-t border-sl-line bg-sl-canvas">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-sl-muted">
+        <div class="text-center sm:text-left">
+          <strong class="text-sl-primary">Sunlark</strong> · Childcare Operations &amp; Family App for independent centers.
+        </div>
+        <nav aria-label="Footer navigation" class="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
+          <a href="/docs" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Help &amp; Video Guides</a>
+          <a href="/login" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Sign In</a>
+          <a href="/signup" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Start Free Trial</a>
+          <a href="/privacy" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Privacy Policy</a>
+          <a href="/terms" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Terms of Service</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

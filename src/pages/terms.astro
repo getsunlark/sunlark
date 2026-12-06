@@ -1,0 +1,195 @@
+---
+import '@/styles/global.css';
+import { getSunlarkEdition } from '@/lib/entitlements';
+
+const isCloud = getSunlarkEdition(Astro.locals.runtime.env) === 'cloud';
+const pwaMode = 'none' as const;
+const canonicalUrl = new URL('/terms', Astro.url.origin).toString();
+const ogImageUrl = new URL('/assets/sunlark-og.png', Astro.url.origin).toString();
+const pageTitle = 'Terms of Service · Sunlark';
+const pageDescription =
+  'Plain-English Terms of Service for Sunlark including our 14-day free trial, Compliance-Safe Grace Period, child safety guarantee, and 12-month archive export.';
+const effectiveDate = 'December 5, 2026';
+---
+
+<!doctype html>
+<html lang="en" data-pwa-mode={pwaMode}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0F4C5C" />
+    <title>{pageTitle}</title>
+    <meta name="description" content={pageDescription} />
+    <link rel="canonical" href={canonicalUrl} />
+
+    <!-- Favicons & App Icons -->
+    <link rel="icon" type="image/svg+xml" href="/assets/sunlark-icon.svg" />
+    <link rel="icon" type="image/png" href="/assets/sunlark-favicon.png" />
+    <link rel="apple-touch-icon" href="/assets/sunlark-icon-192.png" />
+
+    <!-- Google Fonts: Bricolage Grotesque, Plus Jakarta Sans & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap"
+    />
+
+    <!-- Open Graph / Twitter Metadata -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Sunlark" />
+    <meta property="og:url" content={canonicalUrl} />
+    <meta property="og:title" content={pageTitle} />
+    <meta property="og:description" content={pageDescription} />
+    <meta property="og:image" content={ogImageUrl} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={pageTitle} />
+    <meta name="twitter:description" content={pageDescription} />
+    <meta name="twitter:image" content={ogImageUrl} />
+  </head>
+  <body class="min-h-[100dvh] flex flex-col bg-sl-canvas text-sl-ink overflow-x-hidden">
+    <a
+      href="#main"
+      class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2.5 focus:rounded-lg focus:bg-sl-primary focus:text-white focus:font-bold"
+    >
+      Skip to main content
+    </a>
+
+    <header class="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-sl-line">
+      <div class="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+        <a href="/" class="flex items-center gap-2.5 min-h-[44px]">
+          <img
+            src="/assets/sunlark-icon.svg"
+            alt=""
+            width="36"
+            height="36"
+            class="w-9 h-9 rounded-xl shadow-sm shrink-0"
+          />
+          <span
+            class="font-extrabold text-sl-primary text-base tracking-tight"
+            style="font-family: 'Bricolage Grotesque', 'Plus Jakarta Sans', sans-serif;"
+          >
+            Sunlark
+          </span>
+        </a>
+        <nav aria-label="Legal header navigation" class="flex items-center gap-2">
+          <a href="/" class="px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold text-sl-muted hover:text-sl-primary min-h-[44px] inline-flex items-center">
+            Home
+          </a>
+          <a href="/privacy" class="px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold text-sl-muted hover:text-sl-primary min-h-[44px] inline-flex items-center">
+            Privacy
+          </a>
+          <a href="/login" class="sl-btn-outline text-xs sm:text-sm px-3.5">
+            Sign In
+          </a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main" class="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-10 sm:py-14">
+      <article class="sl-card p-6 sm:p-10 space-y-8">
+        <header class="pb-6 border-b border-sl-line">
+          <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">Plain-English Legal</p>
+          <h1 class="text-3xl sm:text-4xl font-extrabold text-sl-primary mt-1">Terms of Service</h1>
+          <p class="text-xs sm:text-sm text-sl-muted mt-2">
+            Effective {effectiveDate} · Clear, straightforward terms for childcare centers using Sunlark.
+          </p>
+        </header>
+
+        {!isCloud && (
+          <section class="rounded-2xl p-4 sm:p-5 bg-emerald-50 border border-emerald-200 text-emerald-950 space-y-1.5">
+            <div class="text-xs font-extrabold uppercase tracking-wider text-emerald-900">
+              Self-Hosted Edition Operator Notice
+            </div>
+            <p class="text-xs sm:text-sm leading-relaxed">
+              This instance is running <strong>Sunlark Self-Hosted Edition</strong> under the <strong>GNU AGPL-3.0</strong> open-source license. There are no platform subscription fees, 14-day trials, or Stripe billing locks on this deployment—SaaS subscription terms below apply only to Sunlark Managed Cloud (<code class="px-1 py-0.5 rounded bg-white border border-emerald-200">getsunlark.com</code>).
+            </p>
+          </section>
+        )}
+
+        <!-- The Short Version -->
+        <section class="rounded-2xl p-5 bg-sl-infant/70 border border-sl-line space-y-2">
+          <h2 class="text-base font-extrabold text-sl-primary">The Short Version</h2>
+          <ul class="text-sm text-sl-ink space-y-1.5 leading-relaxed">
+            <li>• <strong>14-day free trial, cancel anytime:</strong> No long-term lock-in contracts. Manage or cancel your subscription directly in Plan &amp; Add-Ons.</li>
+            <li>• <strong>Compliance-Safe Grace Period:</strong> If a payment fails or a plan lapses, <strong>child safety is never locked</strong>—Kiosk Check-In/Out, Live Ratios, Emergency Binder, and 12-Month Export stay 100% active.</li>
+            <li>• <strong>You own your center’s data:</strong> Full portable JSON/CSV archive export remains available for 12 months.</li>
+            <li>• <strong>Software tool, not legal counsel:</strong> Your center remains responsible for state licensing compliance, physical supervision, and verifying state forms.</li>
+          </ul>
+        </section>
+
+        <section class="space-y-3">
+          <h2 class="text-xl font-extrabold text-sl-primary">1. Platform Role &amp; Center Responsibility</h2>
+          <p class="text-sm text-sl-ink leading-relaxed">
+            Sunlark provides operational, attendance, billing, family communication, and recordkeeping software designed around Ohio DCY and PFCC workflows. While we work hard to keep ratio calculations, forms, and reports accurate, <strong>your childcare center and its licensed administrator remain solely responsible</strong> for physical supervision of children, verifying staff-to-child ratios in real time, maintaining valid state licenses and clearances, and confirming accuracy of tax receipts or subsidy filings.
+          </p>
+        </section>
+
+        <section class="space-y-3">
+          <h2 class="text-xl font-extrabold text-sl-primary">2. Subscriptions, 14-Day Free Trial &amp; Add-Ons</h2>
+          <ul class="text-sm text-sl-ink space-y-2 leading-relaxed list-disc pl-5">
+            <li><strong>14-Day Free Trial:</strong> New centers start with a 14-day free trial with no credit card required upfront.</li>
+            <li><strong>Core Plans:</strong> Home Starter ($29/month for up to 12 active enrolled children) and Licensed Center Core ($79/month or $790/year for unlimited children and staff).</li>
+            <li><strong>Optional Add-Ons:</strong> Dedicated SMS ($29/month), Encrypted Document Vault 10 GB ($9/month), and Online Tuition Autopay ($0/month via Stripe Connect Standard, subject to Stripe’s standard processing terms and fees).</li>
+            <li><strong>Billing &amp; Cancellation:</strong> Paid subscriptions renew automatically each billing cycle through Stripe until canceled. Directors can upgrade, downgrade, or cancel anytime in <strong>Settings → Plan &amp; Add-Ons</strong>.</li>
+          </ul>
+        </section>
+
+        <section class="space-y-3">
+          <h2 class="text-xl font-extrabold text-sl-primary">3. Compliance-Safe Grace Period &amp; Child Safety Guarantee</h2>
+          <p class="text-sm text-sl-ink leading-relaxed">
+            Child safety and emergency evacuation readiness must never be disrupted by an expired card or billing hiccup. If a subscription payment fails or a plan is canceled:
+          </p>
+          <ul class="text-sm text-sl-ink space-y-1.5 leading-relaxed list-disc pl-5">
+            <li><strong>7-Day Grace Period:</strong> Directors see a clear billing reminder banner (never shown to teachers or parents) while full operations continue so you have time to update payment details.</li>
+            <li><strong>Always-Unlocked Safety Routes:</strong> Even after a grace period expires or an account is canceled, <strong>Front-Desk Kiosk Check-In/Out, Live Classroom Ratios, the Emergency Binder, Attendance History, and 12-Month Archive Export remain 100% unlocked</strong>.</li>
+            <li><strong>Read-Only Administrative Limit:</strong> Only administrative write features (such as creating new enrollments or running new weekly billing cycles) pause until an active plan is restored.</li>
+          </ul>
+        </section>
+
+        <section class="space-y-3">
+          <h2 class="text-xl font-extrabold text-sl-primary">4. Data Ownership &amp; 12-Month Archive Export</h2>
+          <p class="text-sm text-sl-ink leading-relaxed">
+            Your center retains 100% ownership of all family, child, staff, attendance, photo, and accounting records entered into Sunlark. You may export a complete archive of your center’s records at any time during your subscription and for <strong>12 months following cancellation</strong>.
+          </p>
+        </section>
+
+        <section class="space-y-3">
+          <h2 class="text-xl font-extrabold text-sl-primary">5. Accounts, Security &amp; Acceptable Use</h2>
+          <ul class="text-sm text-sl-ink space-y-1.5 leading-relaxed list-disc pl-5">
+            <li>Directors are responsible for keeping administrator credentials, staff Kiosk PINs, and tablet pairing codes confidential, and for promptly revoking lost or retired kiosk devices in Settings.</li>
+            <li>Centers using classroom photos must honor each family’s opt-in Media Waiver status.</li>
+            <li>Centers enabling the Dedicated SMS add-on must only message parents and staff who have consented to receive operational texts, and must not send spam or prohibited carrier content.</li>
+            <li>You may not attempt to access another center’s workspace, probe or bypass security controls, or upload unlawful or malicious files.</li>
+          </ul>
+        </section>
+
+        <section class="space-y-3">
+          <h2 class="text-xl font-extrabold text-sl-primary">6. Availability, Warranty &amp; Limitation of Liability</h2>
+          <p class="text-sm text-sl-ink leading-relaxed">
+            Sunlark runs on Cloudflare’s global edge network for high availability, and we provide printable Emergency Binders so your center is never stranded during a local internet outage. To the fullest extent permitted by law, Sunlark is provided “as is,” and our total liability for any claim arising out of or relating to these Terms is limited to the subscription fees paid by your center during the 12 months preceding the claim.
+          </p>
+        </section>
+
+        <section class="space-y-3">
+          <h2 class="text-xl font-extrabold text-sl-primary">7. Changes to These Terms</h2>
+          <p class="text-sm text-sl-ink leading-relaxed">
+            If we make material updates to these Terms or to pricing for existing subscribers, we will provide at least 30 days’ advance notice via email or inside your Director dashboard before changes take effect.
+          </p>
+        </section>
+      </article>
+    </main>
+
+    <footer class="border-t border-sl-line bg-white mt-auto">
+      <div class="max-w-5xl mx-auto px-4 sm:px-6 py-6 flex flex-wrap items-center justify-between gap-3 text-xs text-sl-muted">
+        <div><strong class="text-sl-primary">Sunlark</strong> · Childcare Operations &amp; Family App for inspection-ready centers.</div>
+        <div class="flex flex-wrap items-center gap-5">
+          <a href="/" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Home</a>
+          <a href="/privacy" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Privacy Policy</a>
+          <a href="/terms" aria-current="page" class="min-h-[44px] inline-flex items-center text-sl-primary font-extrabold underline">Terms of Service</a>
+          <a href="/docs" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Help Guides</a>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>

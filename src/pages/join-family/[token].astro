@@ -1,0 +1,134 @@
+---
+import { eq } from 'drizzle-orm';
+import AppLayout from '@/layouts/AppLayout.astro';
+import { getDb } from '@/db';
+import { families, familyMembers, organization } from '@/db/schema';
+
+const token = Astro.params.token?.trim() ?? '';
+const db = getDb(Astro.locals.runtime.env.DB);
+
+const [invite] = token
+  ? await db
+      .select({
+        fm: familyMembers,
+        family: families,
+        org: organization,
+      })
+      .from(familyMembers)
+      .innerJoin(families, eq(familyMembers.familyId, families.id))
+      .innerJoin(organization, eq(familyMembers.organizationId, organization.id))
+      .where(eq(familyMembers.inviteToken, token))
+      .limit(1)
+  : [];
+
+const isUsable = Boolean(invite && invite.fm.status === 'pending');
+const isCoParent = invite?.fm.accessLevel === 'co_parent';
+---
+
+<AppLayout title="Join Family Circle" fullScreen pwaMode="portal">
+  <div class="min-h-[100dvh] flex items-center justify-center p-4 bg-gradient-to-br from-[#0F4C5C] via-[#166275] to-[#0B3945]">
+    <div class="w-full max-w-md sl-card p-6 sm:p-8 shadow-2xl">
+      <div class="text-center mb-5">
+        <img src="/assets/sunlark-icon.svg" alt="Sunlark" class="h-14 w-14 mx-auto mb-2.5 rounded-2xl shadow-xs object-contain" />
+        <p class="text-[11px] font-extrabold uppercase tracking-widest text-sl-accent">Sunlark · Family Circle Invitation</p>
+        <h1 class="text-xl sm:text-2xl font-extrabold text-sl-primary mt-1">
+          {invite ? invite.org.name : 'Family Portal Invite'}
+        </h1>
+      </div>
+
+      {!invite || invite.fm.status === 'revoked' ? (
+        <div class="p-4 rounded-2xl bg-red-50 border border-red-200 text-center space-y-2">
+          <div class="font-extrabold text-sm text-red-900">Invite Link Invalid or Revoked</div>
+          <p class="text-xs text-red-800">
+            Please ask the child’s primary parent to send you a fresh Family Circle invite link from their Parent Portal.
+          </p>
+          <a href="/login" class="sl-btn-outline text-xs mt-2">Go to Sign In</a>
+        </div>
+      ) : !isUsable ? (
+        <div class="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-center space-y-2">
+          <div class="font-extrabold text-sm text-emerald-900">Invite Already Accepted</div>
+          <p class="text-xs text-emerald-800">
+            Your Family Circle account is already active. Sign in below to view classroom updates and photos.
+          </p>
+          <a href="/login" class="sl-btn-primary text-xs mt-2">Sign In to Parent Portal</a>
+        </div>
+      ) : (
+        <>
+          <div class="p-4 rounded-2xl bg-sl-infant/50 border border-sl-line text-xs space-y-1.5 mb-5">
+            <p class="text-sl-primary font-extrabold text-sm">
+              Welcome, {invite.fm.fullName}!
+            </p>
+            <p class="text-sl-ink">
+              <strong>{invite.fm.invitedBy}</strong> invited you as a <strong>{invite.fm.relationship}</strong> to follow their scholar(s) at <strong>{invite.org.name}</strong>.
+            </p>
+            <div class="pt-1">
+              <span class="inline-block text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-white border border-sl-line text-sl-accent">
+                {isCoParent
+                  ? 'Co-Parent Access · Full Family Portal'
+                  : 'Family Viewer · Daily Care & Classroom Photos Only'}
+              </span>
+            </div>
+          </div>
+
+          <div id="join-err" class="hidden mb-3 p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-red-900"></div>
+
+          <form id="join-form" data-token={token} class="space-y-3">
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Your Email Address *</label>
+              <input
+                name="email"
+                type="email"
+                required
+                value={invite.fm.email || ''}
+                placeholder="grandma@example.com"
+                class="sl-input text-sm"
+              />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Create a Password (8+ characters) *</label>
+              <input
+                name="password"
+                type="password"
+                required
+                minlength="8"
+                placeholder="Create a secure password"
+                class="sl-input text-sm"
+              />
+            </div>
+            <button type="submit" class="sl-btn-primary w-full py-3 text-sm">
+              Accept Invite &amp; Open Family Portal
+            </button>
+          </form>
+        </>
+      )}
+    </div>
+  </div>
+
+  <script>
+    document.getElementById('join-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.target as HTMLFormElement;
+      const token = form.getAttribute('data-token');
+      const fd = new FormData(form);
+      const errEl = document.getElementById('join-err');
+      errEl?.classList.add('hidden');
+
+      const res = await fetch('/api/public/join-family', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          token,
+          email: fd.get('email'),
+          password: fd.get('password'),
+        }),
+      });
+      const d = (await res.json()) as { redirectTo?: string; error?: string };
+      if (res.ok) {
+        location.href = d.redirectTo || '/portal';
+      } else if (errEl) {
+        errEl.textContent = d.error || 'Could not accept invite.';
+        errEl.classList.remove('hidden');
+      }
+    });
+  </script>
+</AppLayout>

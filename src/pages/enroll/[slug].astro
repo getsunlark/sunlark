@@ -1,0 +1,174 @@
+---
+import { eq } from 'drizzle-orm';
+import AppLayout from '@/layouts/AppLayout.astro';
+import { getDb } from '@/db';
+import { organization, tenantSettings } from '@/db/schema';
+import { resolveTenantAccent } from '@/lib/brand';
+import { CLASSROOMS, todayIsoDate } from '@/lib/rules';
+
+const { slug } = Astro.params;
+const db = getDb(Astro.locals.runtime.env.DB);
+const [org] = slug ? await db.select().from(organization).where(eq(organization.slug, slug)).limit(1) : [];
+if (!org) {
+  return new Response('Childcare center not found.', { status: 404 });
+}
+const [settings] = await db
+  .select()
+  .from(tenantSettings)
+  .where(eq(tenantSettings.organizationId, org.id))
+  .limit(1);
+
+const today = todayIsoDate();
+---
+
+<AppLayout title={`Enroll at ${org.name}`} fullScreen={true} pwaMode="none">
+  <div class="min-h-screen bg-sl-canvas py-8 px-4">
+    <div class="max-w-3xl mx-auto sl-card p-6 sm:p-8 shadow-lg">
+      <div class="flex items-center gap-4 border-b border-sl-line pb-5 mb-6">
+        <img src={settings?.logoUrl || '/assets/sunlark-icon.svg'} alt={org.name} class="h-16 w-auto rounded-xl object-contain" />
+        <div>
+          <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">Online Child Enrollment Application (DCY 01234)</p>
+          <h1 style={`color: ${resolveTenantAccent(settings?.primaryColor)}`} class="text-2xl font-extrabold text-sl-primary">{settings?.legalName || org.name}</h1>
+          <p class="text-xs text-sl-muted">{settings?.address} {settings?.phone && `· ${settings.phone}`} · License #{settings?.licenseNumber}</p>
+        </div>
+      </div>
+
+      <div id="pub-msg" class="hidden mb-5 p-4 rounded-xl text-sm font-bold"></div>
+
+      <form id="pub-enroll-form" class="space-y-6">
+        <input type="hidden" name="orgSlug" value={org.slug} />
+
+        <div>
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent mb-3">1. Child Information</h2>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Child's Full Legal Name *</label>
+              <input name="fullLegalName" required class="sl-input" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Date of Birth *</label>
+              <input name="dob" type="date" required class="sl-input" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Program Requested *</label>
+              <select name="ageGroup" id="pub-age" class="sl-input">
+                {CLASSROOMS.map((c) => <option value={c.ageGroup} data-room={c.id}>{c.label}</option>)}
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Requested Start Date *</label>
+              <input name="startDate" type="date" value={today} required class="sl-input" />
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block text-xs font-bold text-sl-muted mb-1">Allergies, Medical Conditions or Dietary Needs</label>
+              <input name="allergies" class="sl-input" placeholder="List any allergies or write None known" />
+            </div>
+          </div>
+        </div>
+
+        <div class="pt-4 border-t border-sl-line">
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent mb-3">2. Parent / Guardian &amp; Payment</h2>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Parent / Legal Guardian Full Name *</label>
+              <input name="primaryGuardianName" required class="sl-input" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Phone Number *</label>
+              <input name="primaryPhone" required class="sl-input" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Email Address</label>
+              <input name="primaryEmail" type="email" class="sl-input" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Home Address</label>
+              <input name="address" class="sl-input" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Payment Source *</label>
+              <select name="paymentSource" class="sl-input">
+                <option value="private_pay">Private Pay (Weekly Tuition)</option>
+                <option value="pfcc">State Subsidy / Ohio PFCC Voucher</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">PFCC Case # (if applicable)</label>
+              <input name="pfccCaseNumber" class="sl-input" />
+            </div>
+          </div>
+        </div>
+
+        <div class="pt-4 border-t border-sl-line">
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent mb-3">3. Nonparent Emergency Contact &amp; Requested Schedule</h2>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Emergency Contact Name *</label>
+              <input name="emergencyContactName" required class="sl-input" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Relationship *</label>
+              <input name="emergencyContactRel" required class="sl-input" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Emergency Phone *</label>
+              <input name="emergencyContactPhone" required class="sl-input" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Earliest Drop-Off (Mon–Fri)</label>
+              <input name="earliestDropOff" type="time" value="07:30" class="sl-input" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Latest Pick-Up (Mon–Fri)</label>
+              <input name="latestPickUp" type="time" value="17:30" class="sl-input" />
+            </div>
+            <div class="flex items-end gap-4 pb-2 text-xs font-bold">
+              <label class="flex items-center gap-1.5"><input name="saturdayCare" type="checkbox" class="accent-sl-primary" /> Saturday</label>
+              <label class="flex items-center gap-1.5"><input name="eveningCareNeeded" type="checkbox" class="accent-sl-primary" /> Evening (7p–12a)</label>
+            </div>
+          </div>
+        </div>
+
+        <button type="submit" class="sl-btn-primary w-full py-3.5 text-base">
+          Submit Enrollment Application for Administrator Review
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    const form = document.getElementById('pub-enroll-form') as HTMLFormElement | null;
+    const msg = document.getElementById('pub-msg');
+    const ageSel = document.getElementById('pub-age') as HTMLSelectElement | null;
+
+    form?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!form || !msg || !ageSel) return;
+      const fd = new FormData(form);
+      const opt = ageSel.options[ageSel.selectedIndex];
+      const payload = {
+        ...Object.fromEntries(fd.entries()),
+        classroom: opt?.getAttribute('data-room') || 'Infants',
+        saturdayCare: fd.get('saturdayCare') === 'on',
+        eveningCareNeeded: fd.get('eveningCareNeeded') === 'on',
+      };
+
+      const res = await fetch('/api/public/enroll', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const d = (await res.json()) as { error?: string };
+      if (res.ok) {
+        msg.textContent = 'Thank you! Your enrollment application has been submitted. The center administrator will review and contact you shortly.';
+        msg.className = 'mb-5 p-4 rounded-xl text-sm font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+        msg.classList.remove('hidden');
+        form.reset();
+      } else {
+        msg.textContent = d.error || 'Unable to submit application.';
+        msg.className = 'mb-5 p-4 rounded-xl text-sm font-bold bg-red-50 border border-red-200 text-red-900';
+        msg.classList.remove('hidden');
+      }
+    });
+  </script>
+</AppLayout>

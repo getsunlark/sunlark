@@ -1,0 +1,795 @@
+---
+import { desc, eq, isNull } from 'drizzle-orm';
+import AppLayout from '@/layouts/AppLayout.astro';
+import {
+  attendanceLogs,
+  children,
+  employees,
+  employeeTimeLogs,
+  families,
+  invoices,
+  journalLines,
+  ledgerAccounts,
+  safetyDrills,
+} from '@/db/schema';
+import { createScopedDb, normalizeScopedRole } from '@/db/scoped';
+import { getSunlarkEdition } from '@/lib/entitlements';
+import { computeOhioReadiness } from '@/lib/ohio-readiness';
+import { CLASSROOMS, formatMoney, formatTime12h, todayIsoDate } from '@/lib/rules';
+
+if (!Astro.locals.user) {
+  return Astro.redirect('/login?next=/dashboard');
+}
+if (Astro.locals.memberRole === 'parent') {
+  return Astro.redirect('/portal');
+}
+if (!Astro.locals.organization) {
+  return Astro.redirect('/onboarding');
+}
+
+const org = Astro.locals.organization;
+const settings = Astro.locals.tenantSettings;
+const user = Astro.locals.user;
+const isDirector = Astro.locals.memberRole === 'owner' || Astro.locals.memberRole === 'admin';
+const timeZone = settings?.timezone || 'America/New_York';
+
+const scoped = createScopedDb(Astro.locals.runtime.env.DB, {
+  organizationId: org.id,
+  role: normalizeScopedRole(Astro.locals.memberRole),
+  userId: user.id,
+});
+const today = todayIsoDate(timeZone);
+
+const [allChildren, allFamilies, activeSignIns, todayAbsences, activeShifts, allEmployees, openInvoices, allLedgerLines, allAccounts, recentDrills] =
+  await Promise.all([
+    scoped.read('children').select().from(children).where(scoped.orgScope(children)),
+    isDirector ? scoped.read('families').select().from(families).where(scoped.orgScope(families)) : Promise.resolve([]),
+    scoped
+      .read('attendance_logs')
+      .select({ log: attendanceLogs, child: children })
+      .from(attendanceLogs)
+      .innerJoin(children, eq(attendanceLogs.childId, children.id))
+      .where(scoped.orgScope(attendanceLogs, isNull(attendanceLogs.checkOutAt), isNull(attendanceLogs.absentType))),
+    scoped
+      .read('attendance_logs')
+      .select({ log: attendanceLogs, child: children })
+      .from(attendanceLogs)
+      .innerJoin(children, eq(attendanceLogs.childId, children.id))
+      .where(scoped.orgScope(attendanceLogs, eq(attendanceLogs.serviceDate, today), eq(attendanceLogs.absentType, 'absent'))),
+    scoped
+      .read('employee_time_logs')
+      .select({ shift: employeeTimeLogs })
+      .from(employeeTimeLogs)
+      .where(scoped.orgScope(employeeTimeLogs, isNull(employeeTimeLogs.clockOutAt))),
+    isDirector ? scoped.read('employees').select().from(employees).where(scoped.orgScope(employees)) : Promise.resolve([]),
+    isDirector ? scoped.read('invoices').select().from(invoices).where(scoped.orgScope(invoices)).orderBy(desc(invoices.createdAt)) : Promise.resolve([]),
+    isDirector ? scoped.read('journal_lines').select().from(journalLines).where(scoped.orgScope(journalLines)) : Promise.resolve([]),
+    isDirector ? scoped.read('ledger_accounts').select().from(ledgerAccounts).where(scoped.orgScope(ledgerAccounts)) : Promise.resolve([]),
+    scoped
+      .read('safety_drills')
+      .select()
+      .from(safetyDrills)
+      .where(scoped.orgScope(safetyDrills))
+      .orderBy(desc(safetyDrills.drillDate)),
+  ]);
+
+const activeChildren = allChildren.filter((c) => c.status === 'active');
+const pendingApplications = allChildren.filter((c) => c.status === 'pending_review');
+const totalPresent = activeSignIns.length;
+const capacity = settings?.licensedCapacity || 49;
+const capacityPct = Math.min(100, Math.round((totalPresent / capacity) * 100));
+
+const classroomStats = CLASSROOMS.map((room) => {
+  const kidsIn = activeSignIns.filter((s) => s.child.classroom === room.id);
+  const staffIn = activeShifts.filter((s) => s.shift.classroom === room.id);
+  const requiredStaff = kidsIn.length > 0 ? Math.ceil(kidsIn.length / room.ratio) : 0;
+  return {
+    ...room,
+    kidsCount: kidsIn.length,
+    staffCount: staffIn.length,
+    requiredStaff,
+    inRatio: staffIn.length >= requiredStaff,
+  };
+});
+
+const pendingImmunizations = activeChildren.filter((c) => c.immunizationStatus === 'pending_30d');
+const lateStrikeScholars = activeChildren.filter((c) => c.late60MinStrikes > 0);
+const soonCpr = allEmployees.filter((e) => {
+  if (!e.cprExpiresAt) return true;
+  return (new Date(e.cprExpiresAt).getTime() - Date.now()) / 86400000 <= 45;
+});
+
+const accountMap = new Map(allAccounts.map((a) => [a.code, a]));
+let totalRevenueCents = 0;
+let totalExpenseCents = 0;
+let cashCents = 0;
+let arCents = 0;
+
+for (const line of allLedgerLines) {
+  const acc = accountMap.get(line.accountCode);
+  if (!acc) continue;
+  if (acc.code === '1000') cashCents += line.debitCents - line.creditCents;
+  if (acc.code.startsWith('11')) arCents += line.debitCents - line.creditCents;
+  if (acc.type === 'revenue') totalRevenueCents += line.creditCents - line.debitCents;
+  if (acc.type === 'expense') totalExpenseCents += line.debitCents - line.creditCents;
+}
+
+const pfccCount = allFamilies.filter((f) => f.paymentSource === 'pfcc' && f.status === 'active').length;
+const privateCount = allFamilies.filter((f) => f.paymentSource === 'private_pay' && f.status === 'active').length;
+
+const employeeMap = new Map(allEmployees.map((e) => [e.id, e]));
+const outOfRatioClassrooms = classroomStats.filter((c) => !c.inRatio).map((c) => c.id);
+const readiness = computeOhioReadiness({
+  todayIso: today,
+  activeChildren,
+  allEmployees,
+  activeShifts: activeShifts.map(({ shift }) => ({
+    employeeId: shift.employeeId,
+    classroom: shift.classroom,
+  })),
+  classroomRatiosInCompliance: outOfRatioClassrooms.length === 0,
+  outOfRatioClassrooms,
+  safetyDrills: recentDrills,
+});
+const actionableReadinessItems = readiness.items.filter((item) => item.status !== 'ok');
+const scoreColorClass =
+  readiness.score >= 85
+    ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+    : readiness.score >= 60
+      ? 'text-amber-800 bg-amber-50 border-amber-200'
+      : 'text-red-700 bg-red-50 border-red-200';
+const scoreRingStroke = readiness.score >= 85 ? '#047857' : readiness.score >= 60 ? '#b45309' : '#b91c1c';
+const scoreCircumference = 2 * Math.PI * 26;
+const scoreDashOffset = scoreCircumference - (Math.max(0, Math.min(100, readiness.score)) / 100) * scoreCircumference;
+
+const isCloud = getSunlarkEdition(Astro.locals.runtime.env) === 'cloud';
+const publicEnrollPath = `/enroll/${org.slug}`;
+const showLaunchChecklist = isDirector && activeChildren.length === 0;
+---
+
+<AppLayout title={isDirector ? 'Dashboard' : 'Classroom Board'} activeNav="dashboard">
+  <div class="flex flex-col sm:flex-row sm:flex-wrap sm:items-end justify-between gap-3 sm:gap-4 mb-6">
+    <div class="min-w-0">
+      <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">
+        {isDirector ? 'Daily Operations & Compliance' : 'Classroom Attendance & Live Ratios'}
+      </p>
+      <h1 class="text-2xl sm:text-3xl font-extrabold text-sl-primary mt-0.5">
+        Welcome, {user.name}
+      </h1>
+    </div>
+    {isDirector ? (
+      <div class="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 w-full sm:w-auto">
+        <a href="/emergency-binder" class="sl-btn-outline text-xs sm:text-sm px-3">🖨 Emergency Binder</a>
+        <a href="/enrollment#new-enrollment" class="sl-btn-outline text-xs sm:text-sm px-3">+ Enroll Scholar</a>
+        <a href="/billing" class="sl-btn-primary text-xs sm:text-sm col-span-2 sm:col-span-1">Weekly Billing Run</a>
+      </div>
+    ) : (
+      <div class="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 w-full sm:w-auto">
+        <a href="/attendance#incidents" class="sl-btn-primary text-xs sm:text-sm px-3">+ Incident Report</a>
+        <a href="/attendance#care-log" class="sl-btn-outline text-xs sm:text-sm px-3">Daily Care Log</a>
+        <a href="/emergency-binder" class="sl-btn-outline text-xs sm:text-sm px-3 col-span-2 sm:col-span-1">🖨 Evacuation Roster</a>
+      </div>
+    )}
+  </div>
+
+  {showLaunchChecklist && (
+    <section
+      aria-labelledby="launch-checklist-heading"
+      class="mb-6 sl-card p-5 sm:p-6 bg-gradient-to-br from-white via-sl-canvas/60 to-sl-infant/60 border-sl-accent/30"
+    >
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+        <div>
+          <span class="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full bg-sl-sun/40 text-sl-primary">
+            Day-1 Launch Checklist
+          </span>
+          <h2 id="launch-checklist-heading" class="text-lg sm:text-xl font-extrabold text-sl-primary mt-1.5">
+            Get {org.name} Ready for Families in 4 Quick Steps
+          </h2>
+          <p class="text-xs sm:text-sm text-sl-muted mt-0.5">
+            Your isolated workspace and Chart of Accounts are live. Complete these four steps to welcome your first scholar.
+          </p>
+        </div>
+        <div class="flex flex-wrap gap-2 shrink-0">
+          <a href="/docs#setup" class="sl-btn-outline text-xs px-3">Watch 2-Min Guides</a>
+          {isCloud ? (
+            <a href="/settings/plan" class="sl-btn-sun text-xs px-3">14-Day Trial Status →</a>
+          ) : (
+            <a href="/docs" class="sl-btn-sun text-xs px-3">Self-Hosted Setup &amp; Docs →</a>
+          )}
+        </div>
+      </div>
+
+      <ol class="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
+        <li class="rounded-2xl bg-white border border-sl-line p-4 flex flex-col justify-between gap-3">
+          <div class="flex items-start gap-3">
+            <span class="w-7 h-7 rounded-full bg-sl-primary text-white text-xs font-extrabold flex items-center justify-center shrink-0">
+              1
+            </span>
+            <div class="min-w-0">
+              <h3 class="text-sm font-extrabold text-sl-primary">Set Tuition &amp; Rooms</h3>
+              <p class="text-xs text-sl-muted mt-1 leading-relaxed">
+                Confirm your weekly and hourly rates for Infants, Toddlers, Preschool, and School-Age, plus late-pickup rules and center hours.
+              </p>
+            </div>
+          </div>
+          <div class="pl-10">
+            <a href="/settings" class="sl-btn-outline text-xs py-2 px-3">Review Tuition &amp; Settings →</a>
+          </div>
+        </li>
+
+        <li class="rounded-2xl bg-white border border-sl-line p-4 flex flex-col justify-between gap-3">
+          <div class="flex items-start gap-3">
+            <span class="w-7 h-7 rounded-full bg-sl-primary text-white text-xs font-extrabold flex items-center justify-center shrink-0">
+              2
+            </span>
+            <div class="min-w-0">
+              <h3 class="text-sm font-extrabold text-sl-primary">Share Enrollment Link or Enroll First Scholar</h3>
+              <p class="text-xs text-sl-muted mt-1 leading-relaxed">
+                Send your mobile-friendly DCY 01234 online enrollment form to families, or add your first family directly.
+              </p>
+            </div>
+          </div>
+          <div class="pl-10 flex flex-wrap items-center gap-2">
+            <a href="/enrollment#new-enrollment" class="sl-btn-primary text-xs py-2 px-3">+ Enroll First Scholar</a>
+            <button
+              id="btn-copy-enroll-link"
+              type="button"
+              data-enroll-path={publicEnrollPath}
+              class="sl-btn-outline text-xs py-2 px-3"
+            >
+              Copy Enrollment Link
+            </button>
+            <span id="copy-enroll-status" role="status" aria-live="polite" class="text-xs font-bold text-emerald-700 hidden">
+              Copied!
+            </span>
+          </div>
+        </li>
+
+        <li class="rounded-2xl bg-white border border-sl-line p-4 flex flex-col justify-between gap-3">
+          <div class="flex items-start gap-3">
+            <span class="w-7 h-7 rounded-full bg-sl-primary text-white text-xs font-extrabold flex items-center justify-center shrink-0">
+              3
+            </span>
+            <div class="min-w-0">
+              <h3 class="text-sm font-extrabold text-sl-primary">Print Your First Emergency Binder</h3>
+              <p class="text-xs text-sl-muted mt-1 leading-relaxed">
+                Preview your printable evacuation roster, allergy alerts, and emergency contacts—always unlocked for state inspections and drills.
+              </p>
+            </div>
+          </div>
+          <div class="pl-10">
+            <a href="/emergency-binder" class="sl-btn-outline text-xs py-2 px-3">Open Emergency Binder →</a>
+          </div>
+        </li>
+
+        <li class="rounded-2xl bg-white border border-sl-line p-4 flex flex-col justify-between gap-3">
+          <div class="flex items-start gap-3">
+            <span class="w-7 h-7 rounded-full bg-sl-primary text-white text-xs font-extrabold flex items-center justify-center shrink-0">
+              4
+            </span>
+            <div class="min-w-0">
+              <h3 class="text-sm font-extrabold text-sl-primary">Pair Front-Desk Kiosk Tablet</h3>
+              <p class="text-xs text-sl-muted mt-1 leading-relaxed">
+                Generate an 8-character pairing code in Settings to lock an iPad or Android tablet strictly to 4-digit PIN check-in and check-out.
+              </p>
+            </div>
+          </div>
+          <div class="pl-10">
+            <a href="/settings#kiosk" class="sl-btn-outline text-xs py-2 px-3">Pair Kiosk Tablet →</a>
+          </div>
+        </li>
+      </ol>
+    </section>
+  )}
+
+  {isDirector && pendingApplications.length > 0 && (
+    <div class="mb-6 p-4 rounded-2xl bg-sl-toddler border border-amber-300 flex flex-wrap items-center justify-between gap-3">
+      <div class="text-sm font-bold text-sl-primary">
+        {pendingApplications.length} new online enrollment application(s) awaiting administrator review.
+      </div>
+      <a href="/enrollment#pending" class="sl-btn-primary text-xs py-2">Review Applications →</a>
+    </div>
+  )}
+
+  <!-- Top KPI Strip -->
+  <div class:list={['grid grid-cols-2 gap-3 sm:gap-4 mb-6', isDirector && 'lg:grid-cols-4']}>
+    <div class="sl-card p-4 sm:p-5">
+      <div class="flex items-center justify-between gap-1">
+        <span class="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-sl-muted">Live Capacity</span>
+        <span class="text-[10px] sm:text-xs font-bold px-2 py-0.5 rounded-full bg-sl-infant text-sl-primary shrink-0">Max {capacity}</span>
+      </div>
+      <div class="text-2xl sm:text-3xl font-extrabold text-sl-primary mt-2 tabular-nums">
+        {totalPresent} <span class="text-sm sm:text-base font-semibold text-sl-muted">/ {capacity}</span>
+      </div>
+      <div class="w-full h-2 bg-sl-line rounded-full mt-2.5 sm:mt-3 overflow-hidden">
+        <div class="h-full bg-sl-accent rounded-full" style={`width: ${capacityPct}%`}></div>
+      </div>
+      <p class="text-[11px] sm:text-xs text-sl-muted mt-2">
+        {isDirector ? `${activeChildren.length} active (${privateCount} Priv · ${pfccCount} PFCC)` : `${activeChildren.length} active scholars enrolled`}
+      </p>
+    </div>
+
+    <div class="sl-card p-4 sm:p-5">
+      <span class="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-sl-muted">Staff Clocked In</span>
+      <div class="text-2xl sm:text-3xl font-extrabold text-sl-primary mt-2 tabular-nums">{activeShifts.length}</div>
+      <p class="text-[11px] sm:text-xs text-sl-muted mt-2">
+        {classroomStats.every((c) => c.inRatio) ? (
+          <span class="text-emerald-700 font-semibold">✓ All rooms in ratio</span>
+        ) : (
+          <span class="text-red-700 font-bold">⚠ Ratio alert below</span>
+        )}
+      </p>
+    </div>
+
+    {isDirector && (
+      <div class="sl-card p-4 sm:p-5">
+        <span class="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-sl-muted">Cash (1000)</span>
+        <div class="text-xl sm:text-3xl font-extrabold text-emerald-700 mt-2 tabular-nums">{formatMoney(cashCents)}</div>
+        <p class="text-[11px] sm:text-xs text-sl-muted mt-2">
+          A/R: <strong class="text-sl-primary">{formatMoney(arCents)}</strong> ({openInvoices.filter((i) => i.status === 'open' || i.status === 'partial').length} open)
+        </p>
+      </div>
+    )}
+
+    {isDirector && (
+      <div class="sl-card p-4 sm:p-5">
+        <span class="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-sl-muted">Net Income</span>
+        <div class="text-xl sm:text-3xl font-extrabold text-sl-primary mt-2 tabular-nums">{formatMoney(totalRevenueCents - totalExpenseCents)}</div>
+        <p class="text-[11px] sm:text-xs text-sl-muted mt-2">
+          Rev {formatMoney(totalRevenueCents)} · Exp {formatMoney(totalExpenseCents)}
+        </p>
+      </div>
+    )}
+  </div>
+
+  <!-- Ohio Inspection & SUTQ Readiness Score Card (Directors) / Classroom Safety & Drill Strip (Staff) -->
+  {isDirector ? (
+    <section aria-labelledby="ohio-readiness-heading" class="sl-card p-4 sm:p-5 mb-6 border-sl-accent/25 bg-gradient-to-br from-white via-white to-sl-infant/35">
+      <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div class="flex items-center gap-4 min-w-0">
+          <div class="relative w-16 h-16 shrink-0 flex items-center justify-center">
+            <svg class="w-16 h-16 -rotate-90" viewBox="0 0 64 64" aria-hidden="true">
+              <circle cx="32" cy="32" r="26" fill="none" stroke="#e5e0ec" stroke-width="6" />
+              <circle
+                cx="32"
+                cy="32"
+                r="26"
+                fill="none"
+                stroke={scoreRingStroke}
+                stroke-width="6"
+                stroke-linecap="round"
+                stroke-dasharray={scoreCircumference.toFixed(1)}
+                stroke-dashoffset={scoreDashOffset.toFixed(1)}
+              />
+            </svg>
+            <span class="absolute text-sm font-extrabold text-sl-primary tabular-nums">{readiness.score}%</span>
+          </div>
+          <div class="min-w-0">
+            <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">
+              Ohio DCY OAC 5180:2-12 &amp; SUTQ Readiness
+            </p>
+            <h2 id="ohio-readiness-heading" class="text-base sm:text-lg font-extrabold text-sl-primary">
+              Ohio Inspection &amp; SUTQ Readiness Score
+            </h2>
+            <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
+              <span
+                class:list={[
+                  'text-[11px] font-extrabold px-2.5 py-0.5 rounded-full border',
+                  readiness.onSiteCprCovered
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-red-50 text-red-800 border-red-200',
+                ]}
+              >
+                {readiness.onSiteCprCovered ? '✓ On-Site CPR/First Aid Covered' : '⚠ On-Site CPR/First Aid Needed'}
+              </span>
+              <span
+                class:list={[
+                  'text-[11px] font-bold px-2 py-0.5 rounded-full border',
+                  readiness.fireDoneThisMonth
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-amber-50 text-amber-900 border-amber-200',
+                ]}
+              >
+                Fire: {readiness.fireDoneThisMonth ? 'Done ✓' : 'Due'}
+              </span>
+              {readiness.tornadoRequiredNow && (
+                <span
+                  class:list={[
+                    'text-[11px] font-bold px-2 py-0.5 rounded-full border',
+                    readiness.tornadoDoneThisMonth
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-amber-50 text-amber-900 border-amber-200',
+                  ]}
+                >
+                  Tornado: {readiness.tornadoDoneThisMonth ? 'Done ✓' : 'Due'}
+                </span>
+              )}
+              <span
+                class:list={[
+                  'text-[11px] font-bold px-2 py-0.5 rounded-full border',
+                  readiness.lockdownDoneThisQuarter
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-amber-50 text-amber-900 border-amber-200',
+                ]}
+              >
+                Lockdown: {readiness.lockdownDoneThisQuarter ? 'Done ✓' : 'Due'}
+              </span>
+            </div>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <span class:list={['text-xs font-extrabold px-3 py-1 rounded-full border', scoreColorClass]}>
+            {readiness.score >= 85 ? 'Inspection Ready' : readiness.score >= 60 ? 'Items Due Soon' : 'Action Required'}
+          </span>
+          <a href="/attendance#drills" class="sl-btn-outline text-xs py-1.5 px-3">Log Safety Drill →</a>
+        </div>
+      </div>
+
+      {actionableReadinessItems.length === 0 ? (
+        <div class="mt-4 pt-3 border-t border-sl-line text-xs font-semibold text-emerald-700">
+          ✓ All Ohio DCY licensing &amp; SUTQ checks are current — nothing due within the next 30 days.
+        </div>
+      ) : (
+        <div class="mt-4 pt-3 border-t border-sl-line">
+          <div class="text-[11px] font-extrabold uppercase tracking-wider text-sl-muted mb-2">
+            Due Within 30 Days or Needing Action ({actionableReadinessItems.length})
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {actionableReadinessItems.map((item) => (
+              <a
+                href={item.href}
+                class:list={[
+                  'flex items-start justify-between gap-2 p-3 rounded-xl border text-xs transition hover:shadow-sm',
+                  item.status === 'action_needed'
+                    ? 'bg-red-50/80 border-red-200 text-red-950'
+                    : 'bg-amber-50/80 border-amber-200 text-amber-950',
+                ]}
+              >
+                <div class="min-w-0">
+                  <div class="font-extrabold">
+                    {item.status === 'action_needed' ? '⚠ ' : '⏱ '}
+                    {item.label}
+                  </div>
+                  <div class="text-[11px] opacity-85 mt-0.5">{item.detail}</div>
+                </div>
+                <span class="shrink-0 font-bold underline">Fix →</span>
+              </a>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
+  ) : (
+    <section aria-labelledby="staff-safety-strip-heading" class="sl-card p-4 mb-6 border-sl-accent/20 bg-gradient-to-r from-white to-sl-infant/30">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">Ohio Classroom Safety &amp; Drills</p>
+          <h2 id="staff-safety-strip-heading" class="text-sm sm:text-base font-extrabold text-sl-primary">
+            Live Ratio &amp; Monthly Drill Status
+          </h2>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span
+            class:list={[
+              'text-[11px] font-extrabold px-2.5 py-1 rounded-full border',
+              outOfRatioClassrooms.length === 0
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : 'bg-red-50 text-red-800 border-red-200',
+            ]}
+          >
+            {outOfRatioClassrooms.length === 0 ? '✓ All Rooms in Ratio' : `⚠ Ratio Alert: ${outOfRatioClassrooms.join(', ')}`}
+          </span>
+          <span
+            class:list={[
+              'text-[11px] font-bold px-2.5 py-1 rounded-full border',
+              readiness.fireDoneThisMonth
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : 'bg-amber-50 text-amber-900 border-amber-200',
+            ]}
+          >
+            Fire: {readiness.fireDoneThisMonth ? 'Done ✓' : 'Due'}
+          </span>
+          {readiness.tornadoRequiredNow && (
+            <span
+              class:list={[
+                'text-[11px] font-bold px-2.5 py-1 rounded-full border',
+                readiness.tornadoDoneThisMonth
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                  : 'bg-amber-50 text-amber-900 border-amber-200',
+              ]}
+            >
+              Tornado: {readiness.tornadoDoneThisMonth ? 'Done ✓' : 'Due'}
+            </span>
+          )}
+          <span
+            class:list={[
+              'text-[11px] font-bold px-2.5 py-1 rounded-full border',
+              readiness.lockdownDoneThisQuarter
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : 'bg-amber-50 text-amber-900 border-amber-200',
+            ]}
+          >
+            Lockdown: {readiness.lockdownDoneThisQuarter ? 'Done ✓' : 'Due'}
+          </span>
+          <a href="/attendance#drills" class="sl-btn-outline text-xs py-1 px-2.5">Log Drill →</a>
+        </div>
+      </div>
+    </section>
+  )}
+
+  <!-- Live Classroom Ratios -->
+  <section class="mb-6">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+      <h2 class="text-base sm:text-lg font-extrabold text-sl-primary">Live Staff-to-Child Ratios (Ohio OAC 5180:2-12-18)</h2>
+      {isDirector && (
+        <a href="/settings" class="text-xs font-bold text-sl-accent hover:underline">Manage Kiosk Tablets →</a>
+      )}
+    </div>
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      {classroomStats.map((room) => (
+        <div class="rounded-2xl p-4 sm:p-5 border border-sl-line min-w-0" style={`background-color: ${room.tint}`}>
+          <div class="flex flex-wrap items-center justify-between gap-1.5">
+            <h3 class="font-extrabold text-sl-primary text-sm sm:text-base">{room.id}</h3>
+            <span
+              class:list={[
+                'text-[10px] sm:text-[11px] font-extrabold px-2 py-0.5 rounded-full',
+                room.inRatio ? 'bg-emerald-100 text-emerald-800' : 'bg-red-600 text-white',
+              ]}
+            >
+              {room.inRatio ? 'IN RATIO' : 'NEED STAFF'}
+            </span>
+          </div>
+          <p class="text-[11px] sm:text-xs text-sl-muted mt-0.5">1:{room.ratio} · Max {room.maxGroup}</p>
+          <div class="mt-3 sm:mt-4 flex items-baseline justify-between gap-1">
+            <div>
+              <span class="text-xl sm:text-2xl font-extrabold text-sl-primary">{room.kidsCount}</span>
+              <span class="text-[11px] sm:text-xs text-sl-muted ml-1">in</span>
+            </div>
+            <div class="text-right">
+              <span class="text-base sm:text-lg font-bold text-sl-ink">{room.staffCount}</span>
+              <span class="text-[11px] sm:text-xs text-sl-muted ml-1">staff</span>
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  </section>
+
+  <!-- 1-Tap Teacher Room Transfer Panel -->
+  <section id="room-transfer" class="sl-card p-4 sm:p-5 mb-6 scroll-mt-20">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+      <div>
+        <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">Floating Coverage &amp; Break Relief</p>
+        <h2 class="text-base font-extrabold text-sl-primary">1-Tap Teacher Room Transfer</h2>
+      </div>
+      <span class="text-xs font-semibold text-sl-muted">{activeShifts.length} clocked-in shift(s)</span>
+    </div>
+    <div id="room-transfer-msg" class="hidden mb-3 p-2.5 rounded-xl text-xs font-bold"></div>
+    {activeShifts.length === 0 ? (
+      <p class="text-xs text-sl-muted py-2">No staff currently clocked in at the kiosk.</p>
+    ) : (
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        {activeShifts.map(({ shift }, idx) => {
+          const emp = isDirector ? employeeMap.get(shift.employeeId) : undefined;
+          const displayLabel = emp ? emp.fullName : `Clocked-In Teacher #${idx + 1}`;
+          return (
+            <div class="p-3 rounded-2xl bg-sl-canvas/70 border border-sl-line flex flex-col gap-2">
+              <div class="flex items-center justify-between gap-2 text-xs">
+                <div>
+                  <span class="font-extrabold text-sl-primary">{displayLabel}</span>
+                  <span class="text-sl-muted ml-1.5">· In {formatTime12h(shift.clockInAt, timeZone)}</span>
+                </div>
+                <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-white border border-sl-line text-sl-primary">
+                  {shift.classroom}
+                </span>
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                {CLASSROOMS.map((room) => {
+                  const isCurrent = shift.classroom === room.id;
+                  return (
+                    <button
+                      type="button"
+                      data-transfer-shift={shift.id}
+                      data-transfer-room={room.id}
+                      disabled={isCurrent}
+                      class:list={[
+                        'text-[11px] font-bold px-2.5 py-1.5 rounded-xl border transition',
+                        isCurrent
+                          ? 'bg-sl-primary text-white border-sl-primary cursor-default'
+                          : 'bg-white text-sl-primary border-sl-line hover:border-sl-accent hover:bg-sl-infant/40',
+                      ]}
+                    >
+                      {isCurrent ? `✓ ${room.id}` : `→ ${room.id}`}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    )}
+  </section>
+
+  <!-- Two-Column Operations Feed -->
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <div class="sl-card p-4 sm:p-5 lg:col-span-2">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <h2 class="text-base font-extrabold text-sl-primary">Currently Signed In ({totalPresent})</h2>
+        <a href="/attendance" class="text-xs font-bold text-sl-accent hover:underline">Full Attendance Register →</a>
+      </div>
+
+      {activeSignIns.length === 0 ? (
+        <p class="text-sm text-sl-muted py-6 text-center">No scholars currently signed in.</p>
+      ) : (
+        <>
+          <!-- Mobile Card List -->
+          <div class="md:hidden space-y-2.5">
+            {activeSignIns.map(({ log, child }) => (
+              <div class="sl-mobile-card text-xs">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="font-extrabold text-sm text-sl-primary">
+                    {child.fullLegalName}
+                    {child.allergies && child.allergies !== 'None known' && (
+                      <span class="ml-1.5 inline-block text-[10px] font-extrabold bg-amber-100 text-amber-900 px-1.5 py-0.5 rounded">
+                        ALLERGY
+                      </span>
+                    )}
+                  </div>
+                  <span class="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-sl-line text-sl-muted">
+                    {log.source === 'kinderconnect_csv' ? 'KinderConnect' : 'Kiosk'}
+                  </span>
+                </div>
+                <div class="text-sl-muted mt-1">{child.classroom}</div>
+                <div class="mt-2 pt-2 border-t border-sl-line/80 flex items-center justify-between gap-2">
+                  <span>In: <strong class="text-sl-ink">{formatTime12h(log.checkInAt, timeZone)}</strong></span>
+                  <span>Pick-Up: <strong class="text-sl-primary">{formatTime12h(log.scheduledLatestPickup, timeZone)}</strong></span>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <!-- Desktop Table -->
+          <div class="hidden md:block sl-table-wrap">
+            <table class="w-full text-sm text-left">
+              <thead>
+                <tr class="border-b border-sl-line text-xs uppercase text-sl-muted">
+                  <th class="pb-2 font-bold">Scholar</th>
+                  <th class="pb-2 font-bold">Classroom</th>
+                  <th class="pb-2 font-bold">Signed In</th>
+                  <th class="pb-2 font-bold">Approved Pick-Up</th>
+                  <th class="pb-2 font-bold">Source</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-sl-line/60">
+                {activeSignIns.map(({ log, child }) => (
+                  <tr>
+                    <td class="py-3 font-bold text-sl-ink">
+                      {child.fullLegalName}
+                      {child.allergies && child.allergies !== 'None known' && (
+                        <span class="ml-1.5 inline-block text-[10px] font-extrabold bg-amber-100 text-amber-900 px-1.5 py-0.5 rounded">
+                          ALLERGY
+                        </span>
+                      )}
+                    </td>
+                    <td class="py-3 text-sl-muted">{child.classroom}</td>
+                    <td class="py-3">{formatTime12h(log.checkInAt, timeZone)}</td>
+                    <td class="py-3 font-semibold text-sl-primary">{formatTime12h(log.scheduledLatestPickup, timeZone)}</td>
+                    <td class="py-3">
+                      <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sl-canvas border border-sl-line text-sl-muted">
+                        {log.source === 'kinderconnect_csv' ? 'KinderConnect' : 'Kiosk'}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
+
+    <div class="sl-card p-4 sm:p-5">
+      <h2 class="text-base font-extrabold text-sl-primary mb-4">State Compliance &amp; Policy Alerts</h2>
+      <div class="space-y-3 text-sm">
+        {todayAbsences.map(({ log, child }) => (
+          <div class="p-3 rounded-xl bg-blue-50 border border-blue-200">
+            <div class="font-bold text-blue-900">Reported Absence Today</div>
+            <p class="text-xs text-blue-800 mt-0.5">
+              <strong>{child.fullLegalName}</strong> ({child.classroom}) — {log.notes ?? 'Reported absent'}
+            </p>
+          </div>
+        ))}
+
+        {lateStrikeScholars.map((c) => (
+          <div class="p-3 rounded-xl bg-red-50 border border-red-200">
+            <div class="font-bold text-red-900">60+ Min Late Pickup Strike ({c.late60MinStrikes}/2)</div>
+            <p class="text-xs text-red-800 mt-0.5">
+              <strong>{c.fullLegalName}</strong> — {c.late60MinStrikes === 1 ? 'Issue written warning.' : 'Administrator disenrollment review required.'}
+            </p>
+          </div>
+        ))}
+
+        {pendingImmunizations.map((c) => (
+          <div class="p-3 rounded-xl bg-amber-50 border border-amber-200">
+            <div class="font-bold text-amber-900">30-Day Immunization Pending</div>
+            <p class="text-xs text-amber-800 mt-0.5">
+              <strong>{c.fullLegalName}</strong> — due {c.immunizationDueDate ?? 'within 30 days'}.
+            </p>
+          </div>
+        ))}
+
+        {soonCpr.map((e) => (
+          <div class="p-3 rounded-xl bg-purple-50 border border-purple-200">
+            <div class="font-bold text-sl-primary">Staff CPR / First Aid Renewal</div>
+            <p class="text-xs text-sl-muted mt-0.5">
+              <strong>{e.fullName}</strong> — expires {e.cprExpiresAt ?? 'Not set'}.
+            </p>
+          </div>
+        ))}
+
+        {lateStrikeScholars.length === 0 && pendingImmunizations.length === 0 && soonCpr.length === 0 && (
+          <p class="text-xs text-emerald-700 font-semibold">✓ All compliance items are up to date.</p>
+        )}
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const transferMsg = document.getElementById('room-transfer-msg');
+    document.querySelectorAll<HTMLButtonElement>('[data-transfer-shift]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const shiftId = btn.getAttribute('data-transfer-shift');
+        const classroom = btn.getAttribute('data-transfer-room');
+        if (!shiftId || !classroom) return;
+        btn.disabled = true;
+        try {
+          const res = await fetch('/api/attendance/room-transfer', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ shiftId, classroom }),
+          });
+          const data = (await res.json()) as { ok?: boolean; error?: string; classroom?: string };
+          if (res.ok) {
+            if (transferMsg) {
+              transferMsg.textContent = `✓ Transferred shift to ${data.classroom ?? classroom}. Updating live ratios…`;
+              transferMsg.className = 'mb-3 p-2.5 rounded-xl text-xs font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+              transferMsg.classList.remove('hidden');
+            }
+            setTimeout(() => location.reload(), 450);
+          } else {
+            btn.disabled = false;
+            if (transferMsg) {
+              transferMsg.textContent = data.error || 'Could not transfer shift.';
+              transferMsg.className = 'mb-3 p-2.5 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900';
+              transferMsg.classList.remove('hidden');
+            }
+          }
+        } catch {
+          btn.disabled = false;
+        }
+      });
+    });
+  </script>
+
+  {showLaunchChecklist && (
+    <script>
+      const copyBtn = document.getElementById('btn-copy-enroll-link');
+      const copyStatus = document.getElementById('copy-enroll-status');
+      copyBtn?.addEventListener('click', async () => {
+        const path = copyBtn.getAttribute('data-enroll-path') || '';
+        const fullUrl = `${window.location.origin}${path}`;
+        try {
+          await navigator.clipboard.writeText(fullUrl);
+          if (copyStatus) {
+            copyStatus.textContent = 'Enrollment link copied!';
+            copyStatus.classList.remove('hidden');
+            setTimeout(() => copyStatus.classList.add('hidden'), 2500);
+          }
+        } catch {
+          window.open(fullUrl, '_blank', 'noopener');
+        }
+      });
+    </script>
+  )}
+</AppLayout>

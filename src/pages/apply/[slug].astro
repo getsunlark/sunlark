@@ -1,0 +1,563 @@
+---
+import { eq } from 'drizzle-orm';
+import AppLayout from '@/layouts/AppLayout.astro';
+import { getDb } from '@/db';
+import {
+  CREDENTIAL_OPTIONS,
+  EDUCATION_OPTIONS,
+  HIRING_DAYS,
+  POSITION_OPTIONS,
+  PREFERRED_SHIFT_OPTIONS,
+} from '@/db/hiring-schema';
+import { organization, tenantSettings } from '@/db/schema';
+import { resolveTenantAccent } from '@/lib/brand';
+import { todayIsoDate } from '@/lib/rules';
+
+const { slug } = Astro.params;
+const db = getDb(Astro.locals.runtime.env.DB);
+const [org] = slug
+  ? await db.select().from(organization).where(eq(organization.slug, slug)).limit(1)
+  : [];
+
+if (!org) {
+  return new Response('Childcare center not found.', { status: 404 });
+}
+
+const [settings] = await db
+  .select()
+  .from(tenantSettings)
+  .where(eq(tenantSettings.organizationId, org.id))
+  .limit(1);
+
+const centerName = settings?.legalName || org.name;
+const today = todayIsoDate();
+---
+
+<AppLayout title={`Employment Application — ${centerName}`} fullScreen={true} pwaMode="none">
+  <div class="min-h-screen bg-sl-canvas py-6 sm:py-10 px-3 sm:px-4">
+    <div class="max-w-3xl mx-auto sl-card p-5 sm:p-8 shadow-lg">
+      <!-- Center Branding Header -->
+      <div class="flex flex-col sm:flex-row sm:items-center gap-4 border-b border-sl-line pb-5 mb-6">
+        <img
+          src={settings?.logoUrl || '/assets/sunlark-icon.svg'}
+          alt={centerName}
+          class="h-16 w-auto self-start sm:self-center rounded-xl object-contain"
+        />
+        <div class="min-w-0">
+          <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">
+            Online Employment Application · Ohio DCY Licensed Center
+          </p>
+          <h1 style={`color: ${resolveTenantAccent(settings?.primaryColor)}`} class="text-2xl font-extrabold text-sl-primary leading-tight mt-0.5">{centerName}</h1>
+          <p class="text-xs text-sl-muted mt-1">
+            {settings?.address}
+            {settings?.phone && ` · ${settings.phone}`}
+            {settings?.licenseNumber && ` · License #${settings.licenseNumber}`}
+          </p>
+          {settings?.operatingHours && (
+            <p class="text-xs text-sl-muted mt-0.5">Hours: {settings.operatingHours}</p>
+          )}
+        </div>
+      </div>
+
+      <!-- Equal Opportunity & Privacy Notice -->
+      <div class="mb-6 rounded-xl border border-amber-300 bg-amber-50/90 p-4 text-xs sm:text-sm text-amber-950 space-y-1.5">
+        <p class="font-extrabold text-amber-900">Equal Opportunity Employer &amp; Applicant Privacy Notice</p>
+        <p>
+          <strong>{centerName}</strong> is an Equal Opportunity Employer and considers qualified applicants without regard to race, color, religion, sex, national origin, age, disability, or any other legally protected status.
+        </p>
+        <p class="font-bold text-red-900">
+          Privacy Notice: Do NOT include a Social Security number (SSN) or medical history anywhere on this application.
+        </p>
+        <p class="text-xs text-amber-900/90">
+          Ohio DCY background checks (BCI/FBI), Ohio Professional Registry (OPR) verification, and medical/TB documentation are collected only after a conditional offer of employment.
+        </p>
+      </div>
+
+      <!-- Submission Status Banner -->
+      <div id="apply-msg" class="hidden mb-6 p-4 rounded-xl text-sm font-bold" role="status" aria-live="polite"></div>
+
+      <form id="pub-apply-form" class="space-y-8" novalidate>
+        <input type="hidden" name="orgSlug" value={org.slug} />
+
+        <!-- 1. Applicant Contact Information -->
+        <section>
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent mb-3">
+            1. Applicant Contact Information
+          </h2>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1" for="fullLegalName">
+                Full Legal Name *
+              </label>
+              <input id="fullLegalName" name="fullLegalName" required autocomplete="name" class="sl-input" placeholder="First Middle Last" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1" for="preferredName">
+                Preferred Name (optional)
+              </label>
+              <input id="preferredName" name="preferredName" class="sl-input" placeholder="Name you go by" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1" for="phone">
+                Phone Number *
+              </label>
+              <input id="phone" name="phone" type="tel" required autocomplete="tel" class="sl-input" placeholder="(216) 555-0199" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1" for="email">
+                Email Address *
+              </label>
+              <input id="email" name="email" type="email" required autocomplete="email" class="sl-input" placeholder="you@example.com" />
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block text-xs font-bold text-sl-muted mb-1" for="address">
+                Current Mailing Address *
+              </label>
+              <input id="address" name="address" required autocomplete="street-address" class="sl-input" placeholder="Street, Apt, City, OH ZIP" />
+            </div>
+            <div class="sm:col-span-2 rounded-xl bg-sl-canvas/70 border border-sl-line p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <span class="text-xs font-bold text-sl-ink">
+                Are you legally authorized to work in the United States? *
+              </span>
+              <div class="flex items-center gap-4 text-xs font-bold">
+                <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input type="radio" name="authorizedToWorkUs" value="true" checked class="accent-sl-primary" />
+                  Yes
+                </label>
+                <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input type="radio" name="authorizedToWorkUs" value="false" class="accent-sl-primary" />
+                  No
+                </label>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. Position & Shift Availability -->
+        <section class="pt-6 border-t border-sl-line">
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent mb-3">
+            2. Position &amp; Shift Availability (Mon–Sat, 6:00 a.m.–12:00 Midnight)
+          </h2>
+
+          <div class="mb-4">
+            <label class="block text-xs font-bold text-sl-muted mb-2">
+              Position(s) Applying For * (select all that apply)
+            </label>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {POSITION_OPTIONS.map((pos) => (
+                <label class="flex items-center gap-2.5 rounded-lg border border-sl-line bg-white px-3 py-2.5 text-xs font-semibold text-sl-ink cursor-pointer hover:border-sl-accent">
+                  <input type="checkbox" name="positions" value={pos.value} class="accent-sl-primary h-4 w-4 shrink-0" />
+                  <span>{pos.label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-5">
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1" for="employmentType">
+                Employment Type *
+              </label>
+              <select id="employmentType" name="employmentType" class="sl-input">
+                <option value="full_time">Full-Time</option>
+                <option value="part_time">Part-Time</option>
+                <option value="substitute">Substitute / On-Call</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1" for="earliestStartDate">
+                Earliest Start Date *
+              </label>
+              <input id="earliestStartDate" name="earliestStartDate" type="date" value={today} required class="sl-input" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1" for="preferredWeeklyHours">
+                Preferred Hours / Week
+              </label>
+              <input id="preferredWeeklyHours" name="preferredWeeklyHours" type="number" min="4" max="60" value="40" class="sl-input" placeholder="e.g., 40" />
+            </div>
+          </div>
+
+          <div class="mb-5">
+            <label class="block text-xs font-bold text-sl-muted mb-2">
+              Preferred Shift(s)
+            </label>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {PREFERRED_SHIFT_OPTIONS.map((shift) => (
+                <label class="flex items-center gap-2.5 rounded-lg border border-sl-line bg-sl-canvas/40 px-3 py-2 text-xs font-semibold text-sl-ink cursor-pointer hover:border-sl-accent">
+                  <input type="checkbox" name="preferredShifts" value={shift.value} class="accent-sl-primary h-4 w-4 shrink-0" />
+                  <span>{shift.label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <p class="text-xs font-bold text-sl-muted mb-2">
+              Weekly Availability (Mon–Sat, Center Hours 6:00 a.m. – 12:00 midnight; use 00:00 for Midnight)
+            </p>
+            <div class="space-y-2">
+              {HIRING_DAYS.map((day) => {
+                const defaultChecked = day.key !== 'sat';
+                return (
+                  <div class="grid grid-cols-1 sm:grid-cols-12 items-center gap-2 rounded-xl border border-sl-line bg-white p-3">
+                    <label class="sm:col-span-4 flex items-center gap-2 text-xs font-extrabold text-sl-primary cursor-pointer">
+                      <input
+                        type="checkbox"
+                        name={`avail_${day.key}_on`}
+                        checked={defaultChecked}
+                        data-avail-toggle={day.key}
+                        class="accent-sl-primary h-4 w-4"
+                      />
+                      <span>{day.label}</span>
+                    </label>
+                    <div class="sm:col-span-4 flex items-center gap-2">
+                      <span class="text-[11px] font-bold text-sl-muted w-14">Earliest</span>
+                      <input
+                        type="time"
+                        name={`avail_${day.key}_earliest`}
+                        value={defaultChecked ? '06:00' : ''}
+                        disabled={!defaultChecked}
+                        data-avail-input={day.key}
+                        class="sl-input py-1.5 text-xs disabled:bg-gray-100 disabled:text-gray-400"
+                      />
+                    </div>
+                    <div class="sm:col-span-4 flex items-center gap-2">
+                      <span class="text-[11px] font-bold text-sl-muted w-14">Latest</span>
+                      <input
+                        type="time"
+                        name={`avail_${day.key}_latest`}
+                        value={defaultChecked ? '18:00' : ''}
+                        disabled={!defaultChecked}
+                        data-avail-input={day.key}
+                        class="sl-input py-1.5 text-xs disabled:bg-gray-100 disabled:text-gray-400"
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. Education, Ohio Qualifying Pathways & Credentials -->
+        <section class="pt-6 border-t border-sl-line">
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent mb-3">
+            3. Education, Ohio Qualifying Pathways &amp; Credentials
+          </h2>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1" for="highestEducation">
+                Highest Education / Ohio Qualifying Pathway *
+              </label>
+              <select id="highestEducation" name="highestEducation" required class="sl-input">
+                {EDUCATION_OPTIONS.map((opt) => (
+                  <option value={opt}>{opt}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1" for="schoolOrProgram">
+                School, College, or Training Program
+              </label>
+              <input id="schoolOrProgram" name="schoolOrProgram" class="sl-input" placeholder="e.g., Cuyahoga Community College (ECE)" />
+            </div>
+          </div>
+
+          <div class="mb-4">
+            <label class="block text-xs font-bold text-sl-muted mb-2">
+              Current Ohio DCY Credentials &amp; Trainings (check any currently held)
+            </label>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {CREDENTIAL_OPTIONS.map((cred) => (
+                <label class="flex items-center gap-2.5 rounded-lg border border-sl-line bg-white px-3 py-2.5 text-xs font-semibold text-sl-ink cursor-pointer hover:border-sl-accent">
+                  <input type="checkbox" name="credentials" value={cred.value} class="accent-sl-primary h-4 w-4 shrink-0" />
+                  <span>{cred.label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div class="rounded-xl bg-sl-canvas/70 border border-sl-line p-3.5 flex items-center justify-between gap-2">
+              <div>
+                <p class="text-xs font-bold text-sl-ink">Ohio Professional Registry (OPR) Profile?</p>
+                <p class="text-[11px] text-sl-muted">OCCRRA / Ohio Workforce Registry</p>
+              </div>
+              <label class="inline-flex items-center gap-2 text-xs font-bold cursor-pointer">
+                <input type="checkbox" name="hasOprProfile" class="accent-sl-primary h-4 w-4" />
+                Yes, I have an OPR
+              </label>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1" for="cprExpiresAt">
+                CPR / First Aid Expiration Date (if current)
+              </label>
+              <input id="cprExpiresAt" name="cprExpiresAt" type="date" class="sl-input" />
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. Work Experience & Skills -->
+        <section class="pt-6 border-t border-sl-line">
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent mb-1">
+            4. Work Experience &amp; Classroom Strengths
+          </h2>
+          <p class="text-xs text-sl-muted mb-4">
+            List up to 2 recent employers (childcare, education, caregiving, or related experience preferred).
+          </p>
+
+          <div class="space-y-4 mb-4">
+            {[0, 1].map((idx) => (
+              <div class="rounded-xl border border-sl-line bg-sl-canvas/30 p-4 space-y-3">
+                <p class="text-xs font-extrabold uppercase tracking-wide text-sl-primary">
+                  Employer #{idx + 1} {idx === 0 ? '(Most Recent)' : '(Previous — Optional)'}
+                </p>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label class="block text-[11px] font-bold text-sl-muted mb-1">Employer / Center Name</label>
+                    <input name={`exp_${idx}_employer`} class="sl-input text-xs" placeholder="Organization name" />
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-bold text-sl-muted mb-1">Role / Title</label>
+                    <input name={`exp_${idx}_roleTitle`} class="sl-input text-xs" placeholder="e.g., Toddler Teacher" />
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-bold text-sl-muted mb-1">Dates Worked</label>
+                    <input name={`exp_${idx}_dates`} class="sl-input text-xs" placeholder="e.g., Jan 2024 – Present" />
+                  </div>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label class="block text-[11px] font-bold text-sl-muted mb-1">Key Responsibilities</label>
+                    <input name={`exp_${idx}_responsibilities`} class="sl-input text-xs" placeholder="Age groups cared for, daily duties" />
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-bold text-sl-muted mb-1">Reason for Leaving</label>
+                    <input name={`exp_${idx}_reasonForLeaving`} class="sl-input text-xs" placeholder="e.g., Relocation, seeking full-time" />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1" for="skillsStrengths">
+              Skills, Classroom Strengths &amp; Why You Love Working With Children
+            </label>
+            <textarea
+              id="skillsStrengths"
+              name="skillsStrengths"
+              rows="3"
+              class="sl-input"
+              placeholder="Share age groups you enjoy, lesson planning, infant care, bilingual skills, special needs experience, or other strengths..."
+            ></textarea>
+          </div>
+        </section>
+
+        <!-- 5. Professional References (2 Required) -->
+        <section class="pt-6 border-t border-sl-line">
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent mb-1">
+            5. Professional References (2 Required)
+          </h2>
+          <p class="text-xs text-sl-muted mb-4">
+            Please provide 2 non-relative professional or character references (supervisors, directors, instructors, or colleagues).
+          </p>
+
+          <div class="space-y-4">
+            {[0, 1].map((idx) => (
+              <div class="rounded-xl border border-sl-line bg-white p-4">
+                <p class="text-xs font-extrabold uppercase tracking-wide text-sl-primary mb-3">
+                  Reference #{idx + 1} *
+                </p>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label class="block text-[11px] font-bold text-sl-muted mb-1">Full Name *</label>
+                    <input name={`ref_${idx}_name`} required class="sl-input text-xs" placeholder="Reference full name" />
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-bold text-sl-muted mb-1">Relationship / Title *</label>
+                    <input name={`ref_${idx}_relationship`} required class="sl-input text-xs" placeholder="e.g., Former Center Director" />
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-bold text-sl-muted mb-1">Phone Number *</label>
+                    <input name={`ref_${idx}_phone`} type="tel" required class="sl-input text-xs" placeholder="(216) 555-0144" />
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-bold text-sl-muted mb-1">Email (optional)</label>
+                    <input name={`ref_${idx}_email`} type="email" class="sl-input text-xs" placeholder="reference@example.com" />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <!-- 6. Pre-Employment Licensing Certification -->
+        <section class="pt-6 border-t border-sl-line">
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent mb-3">
+            6. Pre-Employment Licensing Certification &amp; Signature
+          </h2>
+          <div class="rounded-xl border border-sl-line bg-sl-infant/40 p-4 text-xs text-sl-ink space-y-2.5 mb-4">
+            <p>
+              I certify that all information provided in this application is true, accurate, and complete to the best of my knowledge. I understand that any false statement or material omission may result in disqualification from employment or termination if hired.
+            </p>
+            <p>
+              I understand that employment in an Ohio Department of Children and Youth (DCY) licensed childcare center (OAC 5180:2-12) requires post-offer verification of my Ohio Professional Registry (OPR) profile, BCI &amp; FBI criminal background checks, required health/immunization documentation, and preliminary DCY approval prior to caring for children unsupervised.
+            </p>
+            <label class="flex items-start gap-2.5 pt-1 font-bold text-sl-primary cursor-pointer">
+              <input id="certifiedTruthful" name="certifiedTruthful" type="checkbox" required class="accent-sl-primary h-4 w-4 mt-0.5 shrink-0" />
+              <span>I have read and agree to the Pre-Employment Licensing Certification above. *</span>
+            </label>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1" for="certifiedSignature">
+                Electronic Signature (Type Full Legal Name) *
+              </label>
+              <input id="certifiedSignature" name="certifiedSignature" required class="sl-input" placeholder="Type your full legal name" />
+            </div>
+            <div class="text-xs text-sl-muted pb-2">
+              Date of Certification: <strong class="text-sl-primary">{today}</strong>
+            </div>
+          </div>
+        </section>
+
+        <button
+          id="apply-submit-btn"
+          type="submit"
+          class="sl-btn-primary w-full py-3.5 text-base"
+        >
+          Submit Employment Application
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    const form = document.getElementById('pub-apply-form') as HTMLFormElement | null;
+    const msg = document.getElementById('apply-msg');
+    const submitBtn = document.getElementById('apply-submit-btn') as HTMLButtonElement | null;
+
+    // Enable/disable day availability time inputs when checkbox toggles
+    document.querySelectorAll<HTMLInputElement>('[data-avail-toggle]').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        const day = cb.getAttribute('data-avail-toggle');
+        if (!day) return;
+        const inputs = document.querySelectorAll<HTMLInputElement>(`[data-avail-input="${day}"]`);
+        inputs.forEach((inp) => {
+          inp.disabled = !cb.checked;
+          if (cb.checked && !inp.value) {
+            inp.value = inp.name.endsWith('_earliest') ? '06:00' : '18:00';
+          }
+          if (!cb.checked) {
+            inp.value = '';
+          }
+        });
+      });
+    });
+
+    const days = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
+
+    form?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!form || !msg || !submitBtn) return;
+
+      const fd = new FormData(form);
+
+      const positions = fd.getAll('positions').map(String);
+      const preferredShifts = fd.getAll('preferredShifts').map(String);
+      const credentials = fd.getAll('credentials').map(String);
+
+      const availability: Record<string, { available: boolean; earliest: string; latest: string }> = {};
+      for (const day of days) {
+        const available = fd.get(`avail_${day}_on`) === 'on';
+        availability[day] = {
+          available,
+          earliest: available ? String(fd.get(`avail_${day}_earliest`) || '') : '',
+          latest: available ? String(fd.get(`avail_${day}_latest`) || '') : '',
+        };
+      }
+
+      const workExperience = [0, 1].map((idx) => ({
+        employer: String(fd.get(`exp_${idx}_employer`) || ''),
+        roleTitle: String(fd.get(`exp_${idx}_roleTitle`) || ''),
+        dates: String(fd.get(`exp_${idx}_dates`) || ''),
+        responsibilities: String(fd.get(`exp_${idx}_responsibilities`) || ''),
+        reasonForLeaving: String(fd.get(`exp_${idx}_reasonForLeaving`) || ''),
+      }));
+
+      const references = [0, 1].map((idx) => ({
+        name: String(fd.get(`ref_${idx}_name`) || ''),
+        relationship: String(fd.get(`ref_${idx}_relationship`) || ''),
+        phone: String(fd.get(`ref_${idx}_phone`) || ''),
+        email: String(fd.get(`ref_${idx}_email`) || ''),
+      }));
+
+      const rawHours = String(fd.get('preferredWeeklyHours') || '').trim();
+
+      const payload = {
+        orgSlug: String(fd.get('orgSlug') || ''),
+        fullLegalName: String(fd.get('fullLegalName') || ''),
+        preferredName: String(fd.get('preferredName') || ''),
+        phone: String(fd.get('phone') || ''),
+        email: String(fd.get('email') || ''),
+        address: String(fd.get('address') || ''),
+        positions,
+        employmentType: String(fd.get('employmentType') || 'full_time'),
+        earliestStartDate: String(fd.get('earliestStartDate') || ''),
+        preferredWeeklyHours: rawHours ? Number(rawHours) : null,
+        availability,
+        preferredShifts,
+        authorizedToWorkUs: fd.get('authorizedToWorkUs') !== 'false',
+        highestEducation: String(fd.get('highestEducation') || ''),
+        schoolOrProgram: String(fd.get('schoolOrProgram') || ''),
+        credentials,
+        hasOprProfile: fd.get('hasOprProfile') === 'on',
+        cprExpiresAt: String(fd.get('cprExpiresAt') || ''),
+        workExperience,
+        skillsStrengths: String(fd.get('skillsStrengths') || ''),
+        references,
+        certifiedTruthful: fd.get('certifiedTruthful') === 'on',
+        certifiedSignature: String(fd.get('certifiedSignature') || ''),
+      };
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Submitting Application…';
+
+      try {
+        const res = await fetch('/api/public/apply', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = (await res.json()) as { ok?: boolean; error?: string };
+
+        if (res.ok && data.ok) {
+          msg.textContent =
+            'Thank you for applying! Your employment application has been received by the center director. We will review your qualifications and contact you if we would like to schedule an interview.';
+          msg.className =
+            'mb-6 p-4 rounded-xl text-sm font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+          msg.classList.remove('hidden');
+          form.reset();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        } else {
+          msg.textContent = data.error || 'Please check the required fields and try again.';
+          msg.className =
+            'mb-6 p-4 rounded-xl text-sm font-bold bg-red-50 border border-red-200 text-red-900';
+          msg.classList.remove('hidden');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      } catch {
+        msg.textContent = 'Network error while submitting. Please check your connection and try again.';
+        msg.className =
+          'mb-6 p-4 rounded-xl text-sm font-bold bg-red-50 border border-red-200 text-red-900';
+        msg.classList.remove('hidden');
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Submit Employment Application';
+      }
+    });
+  </script>
+</AppLayout>

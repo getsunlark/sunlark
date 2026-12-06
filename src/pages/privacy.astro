@@ -1,0 +1,200 @@
+---
+import '@/styles/global.css';
+import { getSunlarkEdition } from '@/lib/entitlements';
+
+const isCloud = getSunlarkEdition(Astro.locals.runtime.env) === 'cloud';
+const pwaMode = 'none' as const;
+const canonicalUrl = new URL('/privacy', Astro.url.origin).toString();
+const ogImageUrl = new URL('/assets/sunlark-og.png', Astro.url.origin).toString();
+const pageTitle = 'Privacy Policy · Sunlark';
+const pageDescription =
+  'Plain-English Privacy Policy for Sunlark covering children’s records, opt-in Media Waivers, encrypted document storage, 12-month archive export, and zero data selling.';
+const effectiveDate = 'December 5, 2026';
+---
+
+<!doctype html>
+<html lang="en" data-pwa-mode={pwaMode}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0F4C5C" />
+    <title>{pageTitle}</title>
+    <meta name="description" content={pageDescription} />
+    <link rel="canonical" href={canonicalUrl} />
+
+    <!-- Favicons & App Icons -->
+    <link rel="icon" type="image/svg+xml" href="/assets/sunlark-icon.svg" />
+    <link rel="icon" type="image/png" href="/assets/sunlark-favicon.png" />
+    <link rel="apple-touch-icon" href="/assets/sunlark-icon-192.png" />
+
+    <!-- Google Fonts: Bricolage Grotesque, Plus Jakarta Sans & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap"
+    />
+
+    <!-- Open Graph / Twitter Metadata -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Sunlark" />
+    <meta property="og:url" content={canonicalUrl} />
+    <meta property="og:title" content={pageTitle} />
+    <meta property="og:description" content={pageDescription} />
+    <meta property="og:image" content={ogImageUrl} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={pageTitle} />
+    <meta name="twitter:description" content={pageDescription} />
+    <meta name="twitter:image" content={ogImageUrl} />
+  </head>
+  <body class="min-h-[100dvh] flex flex-col bg-sl-canvas text-sl-ink overflow-x-hidden">
+    <a
+      href="#main"
+      class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2.5 focus:rounded-lg focus:bg-sl-primary focus:text-white focus:font-bold"
+    >
+      Skip to main content
+    </a>
+
+    <header class="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-sl-line">
+      <div class="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+        <a href="/" class="flex items-center gap-2.5 min-h-[44px]">
+          <img
+            src="/assets/sunlark-icon.svg"
+            alt=""
+            width="36"
+            height="36"
+            class="w-9 h-9 rounded-xl shadow-sm shrink-0"
+          />
+          <span
+            class="font-extrabold text-sl-primary text-base tracking-tight"
+            style="font-family: 'Bricolage Grotesque', 'Plus Jakarta Sans', sans-serif;"
+          >
+            Sunlark
+          </span>
+        </a>
+        <nav aria-label="Legal header navigation" class="flex items-center gap-2">
+          <a href="/" class="px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold text-sl-muted hover:text-sl-primary min-h-[44px] inline-flex items-center">
+            Home
+          </a>
+          <a href="/terms" class="px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold text-sl-muted hover:text-sl-primary min-h-[44px] inline-flex items-center">
+            Terms
+          </a>
+          <a href="/login" class="sl-btn-outline text-xs sm:text-sm px-3.5">
+            Sign In
+          </a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main" class="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-10 sm:py-14">
+      <article class="sl-card p-6 sm:p-10 space-y-8">
+        <header class="pb-6 border-b border-sl-line">
+          <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">Plain-English Legal</p>
+          <h1 class="text-3xl sm:text-4xl font-extrabold text-sl-primary mt-1">Privacy Policy</h1>
+          <p class="text-xs sm:text-sm text-sl-muted mt-2">
+            Effective {effectiveDate} · Applies to childcare centers, directors, staff, and families using Sunlark.
+          </p>
+        </header>
+
+        {!isCloud && (
+          <section class="rounded-2xl p-4 sm:p-5 bg-emerald-50 border border-emerald-200 text-emerald-950 space-y-1.5">
+            <div class="text-xs font-extrabold uppercase tracking-wider text-emerald-900">
+              Self-Hosted Edition Operator Notice
+            </div>
+            <p class="text-xs sm:text-sm leading-relaxed">
+              This instance is running <strong>Sunlark Self-Hosted Edition (AGPL-3.0)</strong>. Your childcare center or hosting operator directly controls the Cloudflare D1 database, R2 object storage, and any optional email or SMS providers configured for this deployment—no data is sent to Sunlark Managed Cloud.
+            </p>
+          </section>
+        )}
+
+        <!-- The Short Version -->
+        <section class="rounded-2xl p-5 bg-sl-infant/70 border border-sl-line space-y-2">
+          <h2 class="text-base font-extrabold text-sl-primary">The Short Version</h2>
+          <ul class="text-sm text-sl-ink space-y-1.5 leading-relaxed">
+            <li>• <strong>Your childcare center owns its records.</strong> We process family, child, attendance, and accounting data only to run Sunlark for your center.</li>
+            <li>• <strong>Zero data selling, zero ads, zero AI training.</strong> We never sell personal data, never show third-party ads on pages containing children’s information, and never use children’s records or photos to train AI models.</li>
+            <li>• <strong>Opt-in Media Waivers only.</strong> Today at School classroom care photos require explicit parent/guardian opt-in consent and can be revoked anytime.</li>
+            <li>• <strong>12-month archive export is always available</strong>—even during a billing grace period or after cancellation.</li>
+          </ul>
+        </section>
+
+        <section class="space-y-3">
+          <h2 class="text-xl font-extrabold text-sl-primary">1. Who Controls Children’s &amp; Family Records</h2>
+          <p class="text-sm text-sl-ink leading-relaxed">
+            Each childcare center using Sunlark is the <strong>Data Controller</strong> for its enrolled families, children, staff, and financial records. Sunlark acts strictly as a <strong>Service Provider / Data Processor</strong> operating under the center’s instructions. Parents and guardians seeking to review, correct, or delete their child’s enrollment or attendance records should contact their childcare center director first, and Sunlark assists centers promptly with every verified request.
+          </p>
+        </section>
+
+        <section class="space-y-3">
+          <h2 class="text-xl font-extrabold text-sl-primary">2. What Information We Collect &amp; Process</h2>
+          <ul class="text-sm text-sl-ink space-y-2 leading-relaxed list-disc pl-5">
+            <li><strong>Center &amp; Director Account Data:</strong> Center legal name, license number, operating hours, director name, work email, and subscription billing metadata.</li>
+            <li><strong>Children’s Enrollment &amp; Safety Records (e.g., Ohio DCY 01234 / 01299):</strong> Child legal name, date of birth, classroom assignment, allergies, chronic health conditions, immunization due dates, emergency transport authorizations, incident reports, and daily attendance check-in/out timestamps.</li>
+            <li><strong>Family Circle &amp; Authorized Pickups:</strong> Parent/guardian names, phone numbers, email addresses, authorized pickup adults, restricted-pickup notices, and payment source (private-pay or PFCC subsidy).</li>
+            <li><strong>Staff &amp; Hiring Records:</strong> Employee contact info, classroom schedules, timeclock shifts, CPR/First Aid/BCI/FBI compliance expiration dates, and online employment applications. We explicitly instruct job applicants <em>not</em> to submit Social Security numbers or medical history on public application forms.</li>
+            <li><strong>Private Document Vault Uploads:</strong> Optional scans uploaded by centers or parents (shot records, DCY 01236 health plans, custody orders, staff clearances), stored in isolated Cloudflare R2 object storage with AES-256-GCM encryption when enabled and logged for view/download audits.</li>
+          </ul>
+        </section>
+
+        <section class="space-y-3">
+          <h2 class="text-xl font-extrabold text-sl-primary">3. Opt-In Media &amp; Classroom Photo Waiver Policy</h2>
+          <p class="text-sm text-sl-ink leading-relaxed">
+            Classroom Today at School daily care photos are strictly <strong>opt-in</strong>. Each child’s record tracks an explicit Media Waiver status (<em>Pending</em>, <em>Granted</em>, or <em>Declined</em>) with the signing parent/guardian’s name and timestamp. Parents can update or revoke photo consent at any time through the Family Portal or by notifying their director. Classroom photos are stored in tenant-isolated Cloudflare R2 buckets—never shared publicly, never indexed by search engines, and never used for advertising or AI model training.
+          </p>
+        </section>
+
+        <section class="space-y-3">
+          <h2 class="text-xl font-extrabold text-sl-primary">4. Security, Multi-Tenant Isolation &amp; Kiosk Controls</h2>
+          <p class="text-sm text-sl-ink leading-relaxed">
+            Every childcare center operates in a logically isolated tenant boundary enforced on every database query and file lookup. Role-based access control ensures:
+          </p>
+          <ul class="text-sm text-sl-ink space-y-1.5 leading-relaxed list-disc pl-5">
+            <li><strong>Parents &amp; Family Circle Members</strong> see only their own linked family and children.</li>
+            <li><strong>Teachers &amp; Staff</strong> see classroom attendance, ratios, and care logs—never center financials, payroll, or billing settings.</li>
+            <li><strong>Front-Desk Kiosk Tablets</strong> use paired device tokens strictly isolated from director dashboards, books, and HR records.</li>
+            <li><strong>Encryption:</strong> All traffic is encrypted in transit via HTTPS/TLS; sensitive Document Vault files support AES-256-GCM encryption at rest.</li>
+          </ul>
+        </section>
+
+        <section class="space-y-3">
+          <h2 class="text-xl font-extrabold text-sl-primary">5. Data Retention &amp; 12-Month Archive Export</h2>
+          <p class="text-sm text-sl-ink leading-relaxed">
+            Childcare licensing agencies require centers to maintain attendance, incident, and financial records for state audits. Sunlark retains your center’s active operational records for as long as your account is open, and we guarantee <strong>12-month archive retention and full portable JSON/CSV export</strong> even if your subscription enters a Compliance-Safe Grace Period or is canceled. Upon a verified center closure and deletion request (after state-required retention windows or export confirmation), we permanently delete tenant database rows and R2 media objects.
+          </p>
+        </section>
+
+        <section class="space-y-3">
+          <h2 class="text-xl font-extrabold text-sl-primary">6. Who Helps Us Run the Service (Subprocessors)</h2>
+          <p class="text-sm text-sl-ink leading-relaxed">
+            Sunlark uses a small, focused set of trusted infrastructure providers—never data brokers or ad networks:
+          </p>
+          <ul class="text-sm text-sl-ink space-y-1.5 leading-relaxed list-disc pl-5">
+            <li><strong>Cloudflare (Workers, D1, R2):</strong> Application hosting, database storage, and tenant-isolated photo/document storage.</li>
+            <li><strong>Stripe:</strong> Subscription billing, Customer Portal, and optional Stripe Connect Standard tuition payments. We never store raw credit card numbers.</li>
+            <li><strong>Resend (or configured transactional email provider):</strong> Passwordless Parent Email Magic Links, enrollment confirmations, and operational notices.</li>
+            <li><strong>Twilio (optional):</strong> Used only if a center enables the optional Dedicated SMS add-on for parent check-in codes and text alerts.</li>
+          </ul>
+        </section>
+
+        <section class="space-y-3">
+          <h2 class="text-xl font-extrabold text-sl-primary">7. Your Choices &amp; Contact</h2>
+          <p class="text-sm text-sl-ink leading-relaxed">
+            Directors can export their center archive anytime from <strong>Settings</strong>, manage billing and add-ons in <strong>Plan &amp; Add-Ons</strong>, or revoke paired kiosk tablets immediately. For privacy inquiries, data processing questions, or security reports, contact your center administrator or reach the Sunlark support team through the contact link in your center’s Settings page.
+          </p>
+        </section>
+      </article>
+    </main>
+
+    <footer class="border-t border-sl-line bg-white mt-auto">
+      <div class="max-w-5xl mx-auto px-4 sm:px-6 py-6 flex flex-wrap items-center justify-between gap-3 text-xs text-sl-muted">
+        <div><strong class="text-sl-primary">Sunlark</strong> · Childcare Operations &amp; Family App for inspection-ready centers.</div>
+        <div class="flex flex-wrap items-center gap-5">
+          <a href="/" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Home</a>
+          <a href="/privacy" aria-current="page" class="min-h-[44px] inline-flex items-center text-sl-primary font-extrabold underline">Privacy Policy</a>
+          <a href="/terms" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Terms of Service</a>
+          <a href="/docs" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Help Guides</a>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>

@@ -1,0 +1,485 @@
+---
+import AppLayout from '@/layouts/AppLayout.astro';
+import { getDb } from '@/db';
+import { verifyKioskRequest } from '@/lib/kiosk-auth';
+import { resolveTenantAccent } from '@/lib/brand';
+import { CLASSROOMS } from '@/lib/rules';
+
+const db = getDb(Astro.locals.runtime.env.DB);
+// Strictly verifies the HttpOnly kiosk device cookie ONLY — never loads user/admin sessions!
+const kiosk = await verifyKioskRequest(db, Astro.request);
+const kioskAccent = kiosk ? resolveTenantAccent(kiosk.primaryColor) : '#0F4C5C';
+---
+
+<AppLayout title={kiosk ? `${kiosk.orgName} Kiosk` : 'Pair Front Desk Kiosk'} fullScreen={true} pwaMode="kiosk">
+  <div class="min-h-[100dvh] bg-gradient-to-br from-sl-canvas via-white to-sl-infant flex flex-col overflow-x-hidden">
+    <!-- Isolated Kiosk Header — ZERO links to Admin Dashboard or Billing -->
+    <header
+      style={`background-color: ${kioskAccent}`}
+      class:list={[
+        'text-white px-4 sm:px-6 pb-3.5 pt-[max(0.875rem,env(safe-area-inset-top))] flex items-center justify-between gap-3 shadow-md',
+        kiosk && 'lg:hidden',
+      ]}
+    >
+      <div class="flex items-center gap-3 min-w-0">
+        <img
+          src={kiosk?.logoUrl || '/assets/sunlark-icon.svg'}
+          alt={kiosk?.orgName || 'Check-In Kiosk'}
+          class="h-10 sm:h-12 w-auto bg-white rounded-xl p-1 shrink-0 object-contain"
+        />
+        <div class="min-w-0">
+          <div class="font-extrabold text-base sm:text-lg leading-tight truncate">{kiosk ? kiosk.orgName : 'Front Desk Check-In Kiosk'}</div>
+          <div class="text-[11px] sm:text-xs text-sl-sun font-semibold truncate">
+            {kiosk ? `Tablet: ${kiosk.deviceName} · Kiosk Mode` : 'Unpaired Device · Setup Required'}
+          </div>
+        </div>
+      </div>
+      <div class="text-right shrink-0">
+        <div id="kiosk-clock" class="text-lg sm:text-xl font-extrabold text-sl-sun tabular-nums">--:--</div>
+        <div class="text-[10px] sm:text-[11px] text-white/80">
+          {kiosk ? `Capacity: ${kiosk.licensedCapacity}` : 'Standalone Kiosk PWA'}
+        </div>
+      </div>
+    </header>
+
+    <div class="flex-1 flex items-center justify-center p-4 sm:p-6 lg:p-8 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+      {!kiosk ? (
+        <div class="w-full max-w-md sl-card p-6 sm:p-8 shadow-xl">
+          <div class="text-center mb-6">
+            <span class="inline-block text-[11px] font-extrabold uppercase tracking-wider px-3 py-1 rounded-full bg-sl-infant text-sl-primary mb-2">
+              Zero-Trust Kiosk Pairing
+            </span>
+            <h1 class="text-2xl font-extrabold text-sl-primary">Pair Front Desk Tablet</h1>
+            <p class="text-xs text-sl-muted mt-1">
+              In your Administrator Portal, open <strong>Settings &amp; Kiosk</strong> and generate an 8-character pairing code for this tablet.
+            </p>
+          </div>
+
+          <div id="pair-err" class="hidden mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-900 text-xs font-bold text-center"></div>
+
+          <form id="pair-form" class="space-y-4">
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">8-Character Pairing Code</label>
+              <input
+                name="pairingCode"
+                required
+                autocomplete="off"
+                class="sl-input text-center text-2xl font-extrabold tracking-widest uppercase"
+                placeholder="XXXX-XXXX"
+              />
+            </div>
+            <button type="submit" class="sl-btn-sun w-full py-3.5 text-base">
+              Pair This Tablet
+            </button>
+          </form>
+
+          <p class="text-[11px] text-sl-muted text-center mt-5">
+            Once paired, this tablet is locked strictly to check-in/check-out for your center and can never access dashboards, billing, or books.
+          </p>
+        </div>
+      ) : (
+        <div class="w-full max-w-xl lg:max-w-5xl mx-auto lg:grid lg:grid-cols-12 lg:gap-8 lg:items-center">
+          <!-- Landscape Tablet Branding & Live Clock Column -->
+          <aside
+            style={`background-color: ${kioskAccent}`}
+            class="hidden lg:flex lg:col-span-5 flex-col justify-between text-white p-8 shadow-2xl min-h-[540px] rounded-3xl"
+          >
+            <div>
+              <div class="flex items-center gap-4">
+                <img
+                  src={kiosk.logoUrl || '/assets/sunlark-icon.svg'}
+                  alt={kiosk.orgName}
+                  class="h-16 w-auto bg-white rounded-2xl p-1.5 shadow-sm shrink-0 object-contain"
+                />
+                <div class="min-w-0">
+                  <span class="inline-block text-[10px] font-extrabold uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-white/15 text-sl-sun mb-1">
+                    Front Desk Kiosk
+                  </span>
+                  <div class="font-extrabold text-2xl leading-tight text-white">{kiosk.orgName}</div>
+                </div>
+              </div>
+
+              <div class="mt-10 pt-8 border-t border-white/15">
+                <div id="kiosk-clock-lg" class="text-5xl font-extrabold text-sl-sun tabular-nums tracking-tight">--:--:--</div>
+                <div id="kiosk-date-lg" class="text-sm font-semibold text-white/85 mt-2">Loading date...</div>
+              </div>
+            </div>
+
+            <div class="space-y-3 mt-8">
+              <div class="p-4 rounded-2xl bg-white/10 border border-white/15 text-xs text-white/90 leading-relaxed">
+                <strong class="text-sl-sun block mb-1">PFCC Voucher Families</strong>
+                Please also record attendance on Ohio KinderSign / KinderSmart.
+              </div>
+              <div class="flex items-center justify-between text-[11px] text-white/80 px-1">
+                <span>Tablet: <strong class="text-white">{kiosk.deviceName}</strong></span>
+                <span>Licensed Capacity: <strong class="text-white">{kiosk.licensedCapacity}</strong></span>
+              </div>
+            </div>
+          </aside>
+
+          <!-- Interactive PIN Pad & Action Column -->
+          <div class="lg:col-span-7 min-w-0">
+            <div id="pin-panel" class="sl-card p-5 sm:p-8 shadow-xl">
+              <div class="text-center mb-5 sm:mb-6">
+                <h1 class="text-2xl sm:text-3xl font-extrabold text-sl-primary">Enter Your PIN</h1>
+                <p class="text-xs sm:text-sm text-sl-muted mt-1">
+                  Parents sign scholars in &amp; out · Staff clock in &amp; out for shifts
+                </p>
+              </div>
+
+              <div class="max-w-sm mx-auto">
+                <div
+                  id="pin-display"
+                  aria-live="polite"
+                  class="h-16 sm:h-18 rounded-2xl bg-sl-canvas border-2 border-sl-line flex items-center justify-center text-3xl sm:text-4xl font-extrabold tracking-[0.5em] text-sl-primary mb-4 select-none"
+                >
+                  ----
+                </div>
+
+                <div id="pin-error" class="hidden mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs sm:text-sm font-bold text-center"></div>
+
+                <div class="grid grid-cols-3 gap-3 sm:gap-3.5">
+                  {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'Clear', '0', 'Go'].map((key) => (
+                    <button
+                      type="button"
+                      data-key={key}
+                      class:list={[
+                        'pin-key h-16 sm:h-20 rounded-2xl font-extrabold transition-all duration-100 active:scale-95 cursor-pointer select-none touch-manipulation flex items-center justify-center',
+                        key === 'Go'
+                          ? 'bg-sl-sun text-sl-primary shadow-sm text-xl sm:text-2xl active:brightness-90'
+                          : key === 'Clear'
+                            ? 'bg-sl-canvas text-sl-muted border-2 border-sl-line text-base sm:text-lg active:bg-sl-line/60'
+                            : 'bg-white border-2 border-sl-line text-sl-primary text-2xl sm:text-3xl hover:border-sl-accent active:bg-sl-infant active:border-sl-primary shadow-xs',
+                      ]}
+                    >
+                      {key}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div class="lg:hidden mt-5 pt-4 border-t border-sl-line text-center text-xs text-sl-muted">
+                <strong>PFCC Voucher Families:</strong> Please also record attendance on Ohio KinderSign / KinderSmart.
+              </div>
+            </div>
+
+            <div id="action-panel" class="hidden sl-card p-5 sm:p-8 shadow-xl">
+              <div class="flex flex-wrap items-center justify-between gap-3 border-b border-sl-line pb-4 mb-5">
+                <div class="min-w-0">
+                  <span id="actor-badge" class="inline-block text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-sl-infant text-sl-primary"></span>
+                  <h2 id="actor-name" class="text-xl sm:text-2xl font-extrabold text-sl-primary mt-1 truncate"></h2>
+                </div>
+                <button id="btn-reset" type="button" class="sl-btn-outline text-sm px-4">
+                  Lock / Done
+                </button>
+              </div>
+
+              <div id="action-feedback" class="hidden mb-4 p-4 rounded-xl text-sm font-bold"></div>
+              <div id="action-content" class="space-y-4"></div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  </div>
+
+  <script define:vars={{ classrooms: CLASSROOMS.map((c) => c.id), isPaired: Boolean(kiosk) }}>
+    function tickClock() {
+      const now = new Date();
+      const timeStr = now.toLocaleTimeString('en-US', {
+        hour: 'numeric',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+      const el = document.getElementById('kiosk-clock');
+      if (el) el.textContent = timeStr;
+      const elLg = document.getElementById('kiosk-clock-lg');
+      if (elLg) elLg.textContent = timeStr;
+      const dateLg = document.getElementById('kiosk-date-lg');
+      if (dateLg) {
+        dateLg.textContent = now.toLocaleDateString('en-US', {
+          weekday: 'long',
+          month: 'long',
+          day: 'numeric',
+          year: 'numeric',
+        });
+      }
+    }
+    tickClock();
+    setInterval(tickClock, 1000);
+
+    if (!isPaired) {
+      const pairForm = document.getElementById('pair-form');
+      const pairErr = document.getElementById('pair-err');
+      pairForm?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        pairErr?.classList.add('hidden');
+        const fd = new FormData(pairForm);
+        const res = await fetch('/api/kiosk/pair', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pairingCode: fd.get('pairingCode') }),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (res.ok) {
+          location.reload();
+        } else if (pairErr) {
+          pairErr.textContent = d.error || 'Could not pair tablet.';
+          pairErr.classList.remove('hidden');
+        }
+      });
+    } else {
+      let pin = '';
+      let autoLockTimer = null;
+      const pinDisplay = document.getElementById('pin-display');
+      const pinError = document.getElementById('pin-error');
+      const pinPanel = document.getElementById('pin-panel');
+      const actionPanel = document.getElementById('action-panel');
+      const actorBadge = document.getElementById('actor-badge');
+      const actorName = document.getElementById('actor-name');
+      const actionContent = document.getElementById('action-content');
+      const actionFeedback = document.getElementById('action-feedback');
+
+      function bumpAutoLock() {
+        if (autoLockTimer) clearTimeout(autoLockTimer);
+        autoLockTimer = setTimeout(resetKiosk, 30000); // Auto-lock after 30s inactivity
+      }
+
+      function renderPin() {
+        if (pinDisplay) pinDisplay.textContent = pin.length ? '•'.repeat(pin.length) : '----';
+      }
+
+      function resetKiosk() {
+        if (autoLockTimer) clearTimeout(autoLockTimer);
+        pin = '';
+        renderPin();
+        pinError?.classList.add('hidden');
+        actionFeedback?.classList.add('hidden');
+        actionPanel?.classList.add('hidden');
+        pinPanel?.classList.remove('hidden');
+      }
+
+      document.getElementById('btn-reset')?.addEventListener('click', resetKiosk);
+
+      function showFeedback(msg, isError = false) {
+        if (!actionFeedback) return;
+        actionFeedback.textContent = msg;
+        actionFeedback.className = isError
+          ? 'mb-4 p-4 rounded-xl text-sm font-bold bg-red-50 border border-red-200 text-red-900'
+          : 'mb-4 p-4 rounded-xl text-sm font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+        actionFeedback.classList.remove('hidden');
+      }
+
+      async function lookupPin() {
+        if (pin.length < 4) return;
+        pinError?.classList.add('hidden');
+        const res = await fetch('/api/kiosk/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'lookup_pin', pin }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401) {
+          location.reload();
+          return;
+        }
+        if (!res.ok) {
+          if (pinError) {
+            pinError.textContent = data.error || 'PIN not recognized';
+            pinError.classList.remove('hidden');
+          }
+          pin = '';
+          renderPin();
+          return;
+        }
+
+        pinPanel?.classList.add('hidden');
+        actionPanel?.classList.remove('hidden');
+        actionFeedback?.classList.add('hidden');
+        bumpAutoLock();
+
+        if (data.type === 'employee') renderEmployeeView(data.employee, data.activeShift);
+        else renderFamilyView(data.family, data.scholars);
+      }
+
+      function renderEmployeeView(emp, activeShift) {
+        actorBadge.textContent = `Staff Timeclock · ${emp.role.replace(/_/g, ' ')}`;
+        actorName.textContent = emp.fullName;
+
+        if (!emp.dcyPreliminaryApproved) {
+          actionContent.innerHTML = `<div class="p-4 rounded-xl bg-red-50 border border-red-200 text-red-900 text-sm font-bold">State Preliminary Approval is not yet on file. Please see the Administrator before clocking in.</div>`;
+          return;
+        }
+
+        if (activeShift) {
+          actionContent.innerHTML = `
+            <div class="p-4 rounded-xl bg-emerald-50 border border-emerald-200">
+              <div class="text-xs font-bold uppercase text-emerald-800">Currently Clocked In</div>
+              <div class="text-lg font-extrabold text-emerald-950 mt-1">Classroom: ${activeShift.classroom}</div>
+              <div class="text-xs text-emerald-800 mt-0.5">Started at ${new Date(activeShift.clockInAt).toLocaleTimeString()}</div>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Shift Handoff Notes (counts, incidents, care notes)</label>
+              <input id="handoff-notes" class="sl-input" placeholder="e.g., All children accounted for, meals logged" />
+            </div>
+            <button id="btn-clockout" class="sl-btn-primary w-full py-4 text-lg min-h-[56px]">Clock Out of Shift</button>
+          `;
+          document.getElementById('btn-clockout').addEventListener('click', async () => {
+            const notes = document.getElementById('handoff-notes').value;
+            const r = await fetch('/api/kiosk/action', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'staff_clockout', timeLogId: activeShift.id, handoffNotes: notes }),
+            });
+            const d = await r.json();
+            if (r.ok) {
+              showFeedback(`Clocked out! Shift logged: ${Math.floor(d.totalMinutes / 60)}h ${d.totalMinutes % 60}m.`);
+              actionContent.innerHTML = '';
+              setTimeout(resetKiosk, 2500);
+            } else {
+              showFeedback(d.error || 'Error clocking out', true);
+            }
+          });
+        } else {
+          const options = [...classrooms, 'Office / Float']
+            .map((c) => `<option value="${c}" ${c === emp.assignedClassroom ? 'selected' : ''}>${c}</option>`)
+            .join('');
+          actionContent.innerHTML = `
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Select Assigned Classroom</label>
+              <select id="staff-room" class="sl-input text-base font-semibold min-h-[52px]">${options}</select>
+            </div>
+            <button id="btn-clockin" class="sl-btn-sun w-full py-4 text-lg min-h-[56px]">Clock In for Shift</button>
+          `;
+          document.getElementById('btn-clockin').addEventListener('click', async () => {
+            const classroom = document.getElementById('staff-room').value;
+            const r = await fetch('/api/kiosk/action', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'staff_clockin', employeeId: emp.id, classroom }),
+            });
+            const d = await r.json();
+            if (r.ok) {
+              showFeedback(`Clocked in to ${classroom}!`);
+              actionContent.innerHTML = '';
+              setTimeout(resetKiosk, 2200);
+            } else {
+              showFeedback(d.error || 'Error clocking in', true);
+            }
+          });
+        }
+      }
+
+      function renderFamilyView(family, scholars) {
+        actorBadge.textContent = family.paymentSource === 'pfcc' ? 'Subsidy (PFCC) Family' : 'Private-Pay Family';
+        actorName.textContent = family.primaryGuardianName;
+
+        actionContent.innerHTML = scholars
+          .map(({ child, openLog, pickups }) => {
+            const allowed = pickups.filter((p) => !p.isRestricted);
+            const restricted = pickups.filter((p) => p.isRestricted);
+            const pickupOpts = allowed
+              .map((p) => `<option value="${p.fullName}">${p.fullName} (${p.relationship})</option>`)
+              .join('');
+
+            return `
+              <div class="p-4 rounded-2xl border-2 ${openLog ? 'border-emerald-300 bg-emerald-50/40' : 'border-sl-line bg-sl-canvas/50'}">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="font-extrabold text-lg text-sl-primary">${child.fullLegalName}</div>
+                    <div class="text-xs text-sl-muted">${child.classroom} · Allergies: <strong>${child.allergies || 'None'}</strong></div>
+                  </div>
+                  <span class="text-xs font-extrabold px-2.5 py-1 rounded-full shrink-0 ${openLog ? 'bg-emerald-100 text-emerald-800' : 'bg-sl-infant text-sl-primary'}">
+                    ${openLog ? 'SIGNED IN' : 'NOT IN BUILDING'}
+                  </span>
+                </div>
+                ${
+                  restricted.length
+                    ? `<div class="mt-2 p-2.5 rounded-lg bg-red-100 text-red-900 text-xs font-extrabold">⚠ CUSTODY RESTRICTION: Do NOT release to ${restricted.map((r) => r.fullName).join(', ')}</div>`
+                    : ''
+                }
+                <div class="mt-3 flex flex-col sm:flex-row gap-2.5">
+                  <select id="pickup-${child.id}" class="sl-input flex-1 min-h-[52px]">
+                    ${pickupOpts || `<option value="${family.primaryGuardianName}">${family.primaryGuardianName}</option>`}
+                  </select>
+                  ${
+                    openLog
+                      ? `<button data-checkout="${child.id}" data-log="${openLog.id}" class="sl-btn-primary px-6 py-3 min-h-[52px] text-base">Sign Out</button>`
+                      : `<button data-checkin="${child.id}" class="sl-btn-sun px-6 py-3 min-h-[52px] text-base">Sign In</button>`
+                  }
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+
+        actionContent.querySelectorAll('[data-checkin]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            bumpAutoLock();
+            const childId = btn.getAttribute('data-checkin');
+            const dropOffBy = document.getElementById(`pickup-${childId}`).value;
+            const r = await fetch('/api/kiosk/action', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'child_checkin', childId, dropOffBy }),
+            });
+            const d = await r.json();
+            if (r.ok) {
+              showFeedback(`Signed in! Approved pickup today: ${d.scheduledLatestPickup || 'Per signed schedule'}.`);
+              setTimeout(lookupPin, 900);
+            } else {
+              showFeedback(d.error || 'Unable to sign in', true);
+            }
+          });
+        });
+
+        actionContent.querySelectorAll('[data-checkout]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            bumpAutoLock();
+            const childId = btn.getAttribute('data-checkout');
+            const logId = btn.getAttribute('data-log');
+            const pickUpBy = document.getElementById(`pickup-${childId}`).value;
+            const r = await fetch('/api/kiosk/action', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'child_checkout', logId, childId, pickUpBy }),
+            });
+            const d = await r.json();
+            if (r.ok) {
+              if (d.is60MinStrike) {
+                showFeedback(`Signed out (${d.lateMinutes}m late). Late fee & 60+ min warning logged per policy.`, true);
+              } else if (d.feeApplies) {
+                showFeedback(`Signed out (${d.lateMinutes}m past approved pickup). Late pickup fee flagged.`, true);
+              } else {
+                showFeedback('Signed out safely! Thank you.');
+              }
+              setTimeout(lookupPin, 1400);
+            } else {
+              showFeedback(d.error || 'Unable to sign out', true);
+            }
+          });
+        });
+      }
+
+      document.querySelectorAll('.pin-key').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const key = btn.getAttribute('data-key');
+          if (key === 'Clear') {
+            pin = '';
+            renderPin();
+            return;
+          }
+          if (key === 'Go') {
+            lookupPin();
+            return;
+          }
+          if (pin.length < 6) {
+            pin += key;
+            renderPin();
+            if (pin.length === 4) lookupPin();
+          }
+        });
+      });
+    }
+  </script>
+</AppLayout>

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Sunlark icon">
+  <!-- Deep Morning Teal rounded square -->
+  <rect x="8" y="8" width="496" height="496" rx="112" ry="112" fill="#0F4C5C" />
+
+  <!-- Rising Warm Honey Sun semicircle -->
+  <path d="M 96 392 A 160 160 0 0 1 416 392 Z" fill="#F4B942" />
+
+  <!-- Clean teal separation channel between sun and songbird -->
+  <path
+    d="M 96 279 C 118 279, 138 269, 162 246 C 206 203, 250 132, 316 132 C 349 132, 372 151, 378 171 L 414 166 L 380 198 C 373 249, 326 303, 255 316 C 188 329, 114 316, 94 287 C 90 282, 92 279, 96 279 Z"
+    fill="none"
+    stroke="#0F4C5C"
+    stroke-width="20"
+    stroke-linejoin="round"
+  />
+
+  <!-- Friendly Sunlit Porcelain songbird silhouette -->
+  <path
+    d="M 96 279 C 118 279, 138 269, 162 246 C 206 203, 250 132, 316 132 C 349 132, 372 151, 378 171 L 414 166 L 380 198 C 373 249, 326 303, 255 316 C 188 329, 114 316, 94 287 C 90 282, 92 279, 96 279 Z"
+    fill="#FDFBF6"
+  />
+
+  <!-- Eye -->
+  <circle cx="339" cy="173" r="10.5" fill="#0F4C5C" />
+
+  <!-- Sunrise Persimmon wing accent -->
+  <path
+    d="M 168 288 C 168 275, 198 250, 240 227 C 277 207, 304 198, 311 205 C 318 213, 302 242, 267 266 C 228 292, 168 299, 168 288 Z"
+    fill="#B84118"
+  />
+</svg>

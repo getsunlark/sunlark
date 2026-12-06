@@ -1,0 +1,251 @@
+---
+import AppLayout from '@/layouts/AppLayout.astro';
+const nextUrl = Astro.url.searchParams.get('next') || '/';
+---
+
+<AppLayout title="Sign In" fullScreen={true} pwaMode="none">
+  <div class="min-h-[100dvh] bg-gradient-to-br from-sl-canvas via-white to-sl-infant flex items-center justify-center px-4 py-6 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+    <div class="w-full max-w-md sl-card p-6 sm:p-8 shadow-xl">
+      <div class="text-center mb-5">
+        <img src="/assets/sunlark-icon.svg" alt="Sunlark" class="h-14 w-14 mx-auto mb-3 rounded-2xl shadow-xs" />
+        <p class="text-[11px] font-extrabold uppercase tracking-widest text-sl-accent">Sunlark · Childcare Operations &amp; Family App</p>
+        <h1 class="text-2xl font-extrabold text-sl-primary mt-1">Sign In to Your Center</h1>
+        <p class="text-xs text-sl-muted mt-1">Sign in with Phone Code or Email &amp; Password (Parents, Staff &amp; Directors)</p>
+      </div>
+
+      <!-- Mode Switcher Tabs -->
+      <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-sl-canvas border border-sl-line mb-5">
+        <button id="tab-parent" type="button" class="min-h-[44px] py-2 rounded-lg text-xs font-extrabold bg-sl-primary text-white cursor-pointer">
+          Parent (Phone Code)
+        </button>
+        <button id="tab-staff" type="button" class="min-h-[44px] py-2 rounded-lg text-xs font-bold text-sl-muted hover:text-sl-primary cursor-pointer">
+          Email &amp; Password
+        </button>
+      </div>
+
+      <div id="login-err" role="alert" aria-live="assertive" class="hidden mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-900 text-xs font-bold"></div>
+      <div id="login-info" role="status" aria-live="polite" class="hidden mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold"></div>
+
+      <!-- TAB 1: PARENT PASSWORDLESS (PHONE CODE OR EMAIL MAGIC LINK) -->
+      <div id="panel-parent">
+        <form id="otp-request-form" class="space-y-4">
+          <div>
+            <label for="parent-phone" class="block text-xs font-bold text-sl-muted mb-1">Parent Cell Phone Number</label>
+            <input
+              name="phone"
+              id="parent-phone"
+              type="tel"
+              required
+              autocomplete="tel"
+              class="sl-input text-base"
+              placeholder="(216) 555-0211"
+            />
+            <p class="text-xs text-sl-muted mt-1">We’ll text you a 6-digit confirmation code—no password needed.</p>
+          </div>
+          <button type="submit" class="sl-btn-sun w-full py-3 text-sm">Send 6-Digit Code</button>
+        </form>
+
+        <div class="my-4 flex items-center gap-3 text-xs text-sl-muted">
+          <div class="h-px flex-1 bg-sl-line"></div>
+          <span class="font-bold uppercase tracking-wider">Or sign in by email link</span>
+          <div class="h-px flex-1 bg-sl-line"></div>
+        </div>
+
+        <form id="magic-link-form" class="space-y-3">
+          <div>
+            <label for="parent-magic-email" class="block text-xs font-bold text-sl-muted mb-1">Parent Email (Free Passwordless Link)</label>
+            <input
+              name="email"
+              id="parent-magic-email"
+              type="email"
+              required
+              autocomplete="email"
+              class="sl-input text-base"
+              placeholder="parent@example.com"
+            />
+          </div>
+          <button type="submit" class="sl-btn-outline w-full py-2.5 text-sm">Email Me a Sign-In Link</button>
+        </form>
+
+        <form id="otp-verify-form" class="hidden space-y-4">
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Enter 6-Digit Verification Code</label>
+            <input
+              name="code"
+              id="parent-code"
+              inputmode="numeric"
+              pattern="[0-9]{6}"
+              maxlength="6"
+              required
+              autocomplete="one-time-code"
+              class="sl-input text-center text-2xl font-extrabold tracking-[0.4em]"
+              placeholder="000000"
+            />
+          </div>
+          <button type="submit" class="sl-btn-primary w-full py-3 text-sm">Verify &amp; Open Parent Portal →</button>
+          <button id="btn-change-phone" type="button" class="w-full text-xs font-bold text-sl-accent hover:underline cursor-pointer">
+            ← Use a different phone number
+          </button>
+        </form>
+      </div>
+
+      <!-- TAB 2: EMAIL / PASSWORD (DIRECTORS, STAFF & PARENTS) -->
+      <form id="login-form" class="hidden space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-sl-muted mb-1">Email Address</label>
+          <input name="email" type="email" required autocomplete="email" class="sl-input" placeholder="you@example.com" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-sl-muted mb-1">Password</label>
+          <input name="password" type="password" required autocomplete="current-password" class="sl-input" placeholder="••••••••" />
+        </div>
+        <button type="submit" class="sl-btn-primary w-full py-3 text-sm">Sign In</button>
+      </form>
+
+      <div class="mt-6 pt-4 border-t border-sl-line text-center text-xs text-sl-muted space-y-2">
+        <p>
+          Launching a new daycare center?{' '}
+          <a href="/signup" class="font-bold text-sl-accent hover:underline">Create an account →</a>
+        </p>
+        <p class="text-[11px]">
+          Need help? Read the <a href="/docs" class="font-bold text-sl-primary underline">Plain-English Setup Guide</a> · Tablet Kiosk: <a href="/kiosk/" class="font-bold text-sl-primary underline">/kiosk/</a>
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <script define:vars={{ nextUrl }}>
+    const tabParent = document.getElementById('tab-parent');
+    const tabStaff = document.getElementById('tab-staff');
+    const panelParent = document.getElementById('panel-parent');
+    const formStaff = document.getElementById('login-form');
+    const otpReqForm = document.getElementById('otp-request-form');
+    const otpVerForm = document.getElementById('otp-verify-form');
+    const errEl = document.getElementById('login-err');
+    const infoEl = document.getElementById('login-info');
+    let activePhone = '';
+
+    function showErr(msg) {
+      if (infoEl) infoEl.classList.add('hidden');
+      if (errEl) {
+        errEl.textContent = msg;
+        errEl.classList.remove('hidden');
+      }
+    }
+    function showInfo(msg) {
+      if (errEl) errEl.classList.add('hidden');
+      if (infoEl) {
+        infoEl.textContent = msg;
+        infoEl.classList.remove('hidden');
+      }
+    }
+
+    function setTab(mode) {
+      errEl?.classList.add('hidden');
+      infoEl?.classList.add('hidden');
+      if (mode === 'parent') {
+        tabParent.className = 'min-h-[44px] py-2 rounded-lg text-xs font-extrabold bg-sl-primary text-white cursor-pointer';
+        tabStaff.className = 'min-h-[44px] py-2 rounded-lg text-xs font-bold text-sl-muted hover:text-sl-primary cursor-pointer';
+        panelParent?.classList.remove('hidden');
+        formStaff?.classList.add('hidden');
+      } else {
+        tabStaff.className = 'min-h-[44px] py-2 rounded-lg text-xs font-extrabold bg-sl-primary text-white cursor-pointer';
+        tabParent.className = 'min-h-[44px] py-2 rounded-lg text-xs font-bold text-sl-muted hover:text-sl-primary cursor-pointer';
+        formStaff?.classList.remove('hidden');
+        panelParent?.classList.add('hidden');
+      }
+    }
+
+    tabParent?.addEventListener('click', () => setTab('parent'));
+    tabStaff?.addEventListener('click', () => setTab('staff'));
+
+    // Auto-select Director/Staff tab if redirected from an admin path
+    if (nextUrl && nextUrl !== '/' && nextUrl !== '/portal') {
+      setTab('staff');
+    }
+
+    otpReqForm?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(otpReqForm);
+      const phone = String(fd.get('phone') || '').trim();
+      const res = await fetch('/api/auth/parent-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'send', phone }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (res.ok) {
+        activePhone = d.phone || phone;
+        otpReqForm.classList.add('hidden');
+        otpVerForm?.classList.remove('hidden');
+        showInfo(d.devCode ? `Code sent! (Local dev code: ${d.devCode})` : d.message || 'Verification code sent!');
+        document.getElementById('parent-code')?.focus();
+      } else {
+        showErr(d.error || 'Could not send verification code.');
+      }
+    });
+
+    otpVerForm?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(otpVerForm);
+      const code = String(fd.get('code') || '').trim();
+      const res = await fetch('/api/auth/parent-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'verify', phone: activePhone, code }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (res.ok) {
+        location.href = d.redirectTo || '/portal';
+      } else {
+        showErr(d.error || 'Invalid or expired code.');
+      }
+    });
+
+    document.getElementById('btn-change-phone')?.addEventListener('click', () => {
+      otpVerForm?.classList.add('hidden');
+      otpReqForm?.classList.remove('hidden');
+      errEl?.classList.add('hidden');
+      infoEl?.classList.add('hidden');
+    });
+
+    document.getElementById('magic-link-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      errEl?.classList.add('hidden');
+      infoEl?.classList.add('hidden');
+      const form = e.currentTarget;
+      const fd = new FormData(form);
+      const res = await fetch('/api/auth/magic-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'send', email: String(fd.get('email') || '').trim().toLowerCase() }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (res.ok) {
+        showInfo(d.devUrl ? `Sign-in link ready: ${d.devUrl}` : d.message || 'Check your email for your sign-in link.');
+      } else {
+        showErr(d.error || 'Could not send sign-in link.');
+      }
+    });
+
+    formStaff?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      errEl?.classList.add('hidden');
+      const fd = new FormData(formStaff);
+      const res = await fetch('/api/auth/sign-in/email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: String(fd.get('email') || '').trim().toLowerCase(),
+          password: String(fd.get('password') || ''),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        location.href = nextUrl.startsWith('/') ? nextUrl : '/';
+      } else {
+        showErr(data.message || data.error || 'Invalid email or password.');
+      }
+    });
+  </script>
+</AppLayout>

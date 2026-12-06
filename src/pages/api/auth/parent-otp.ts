@@ -1,0 +1,163 @@
+import type { APIRoute } from 'astro';
+import { and, eq } from 'drizzle-orm';
+import { z } from 'zod';
+import { getDb } from '@/db';
+import { families, member, session, user } from '@/db/schema';
+import { createAuth, normalizeUsPhone } from '@/lib/auth';
+
+const ActionSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('send'),
+    phone: z.string().min(10, 'Enter your 10-digit cell phone number'),
+  }),
+  z.object({
+    action: z.literal('verify'),
+    phone: z.string().min(10),
+    code: z.string().regex(/^\d{6}$/, 'Enter the 6-digit verification code'),
+  }),
+]);
+
+function digitsOnly(v: string | null | undefined): string {
+  return (v ?? '').replace(/\D/g, '').slice(-10);
+}
+
+export const POST: APIRoute = async ({ request, locals, url }) => {
+  try {
+    const parsed = ActionSchema.safeParse(await request.json());
+    if (!parsed.success) {
+      return Response.json({ error: 'Please enter a valid 10-digit phone number and 6-digit code.' }, { status: 400 });
+    }
+
+    const db = getDb(locals.runtime.env.DB);
+    const normalized = normalizeUsPhone(parsed.data.phone);
+    const targetDigits = digitsOnly(normalized);
+
+    // Indexed lookup first (avoids full-table scan across all tenants), with legacy fallback for unbackfilled rows
+    const indexedFamilies = await db
+      .select()
+      .from(families)
+      .where(eq(families.normalizedPhone, normalized));
+
+    let matchedFamily = indexedFamilies.find((f) => f.status !== 'inactive');
+    if (!matchedFamily) {
+      const legacyFamilies = await db.select().from(families);
+      matchedFamily = legacyFamilies.find(
+        (f) =>
+          f.status !== 'inactive' &&
+          (digitsOnly(f.cellPhone) === targetDigits || digitsOnly(f.primaryPhone) === targetDigits)
+      );
+      if (matchedFamily) {
+        // Opportunistically backfill normalizedPhone so future logins hit the index
+        await db
+          .update(families)
+          .set({ normalizedPhone: normalized })
+          .where(eq(families.id, matchedFamily.id));
+      }
+    }
+
+    if (!matchedFamily) {
+      return Response.json(
+        { error: 'We could not find an enrolled family with that phone number. Please check with your center administrator.' },
+        { status: 404 }
+      );
+    }
+
+    if (parsed.data.action === 'send') {
+      let generatedCode = '';
+      const auth = createAuth(locals.runtime.env, url.origin, (code) => {
+        generatedCode = code;
+      });
+
+      await auth.api.sendPhoneNumberOTP({
+        body: { phoneNumber: normalized },
+      });
+
+      const isLocal = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+      return Response.json({
+        ok: true,
+        phone: normalized,
+        message: 'A 6-digit verification code has been sent to your phone.',
+        // Only echoed on localhost when Twilio is not configured for local dev / automated testing
+        ...(isLocal && generatedCode ? { devCode: generatedCode } : {}),
+      });
+    }
+
+    // Verify 6-digit OTP via Better Auth phoneNumber plugin (creates real signed Better Auth session cookie!)
+    const auth = createAuth(locals.runtime.env, url.origin);
+    const verifyRes = await auth.api.verifyPhoneNumber({
+      body: {
+        phoneNumber: normalized,
+        code: parsed.data.code,
+      },
+      asResponse: true,
+    });
+
+    if (!verifyRes.ok) {
+      const errBody = await verifyRes.json().catch(() => ({}));
+      return Response.json(
+        { error: (errBody as { message?: string }).message || 'Invalid or expired 6-digit code.' },
+        { status: 400 }
+      );
+    }
+
+    const payload = (await verifyRes.json()) as { user?: { id: string } };
+    const userId = payload.user?.id;
+
+    if (userId) {
+      // Update user name to guardian's real name
+      await db
+        .update(user)
+        .set({ name: matchedFamily.primaryGuardianName, updatedAt: new Date() })
+        .where(eq(user.id, userId));
+
+      // Ensure parent membership in the family's organization
+      const [existingMember] = await db
+        .select()
+        .from(member)
+        .where(and(eq(member.organizationId, matchedFamily.organizationId), eq(member.userId, userId)))
+        .limit(1);
+
+      if (!existingMember) {
+        await db.insert(member).values({
+          id: crypto.randomUUID(),
+          organizationId: matchedFamily.organizationId,
+          userId,
+          role: 'parent',
+          createdAt: new Date(),
+        });
+      }
+
+      // Link family record + confirm cell phone & SMS opt-in automatically on OTP verification
+      await db
+        .update(families)
+        .set({
+          linkedUserId: userId,
+          cellPhone: normalized,
+          smsOptIn: true,
+          contactConfirmedAt: new Date().toISOString(),
+        })
+        .where(eq(families.id, matchedFamily.id));
+
+      // Set activeOrganizationId on the newly created session
+      await db
+        .update(session)
+        .set({ activeOrganizationId: matchedFamily.organizationId, updatedAt: new Date() })
+        .where(eq(session.userId, userId));
+    }
+
+    // Forward Better Auth's Set-Cookie headers directly to the browser
+    const headers = new Headers({ 'Content-Type': 'application/json' });
+    const setCookies = verifyRes.headers.getSetCookie?.() ?? [];
+    for (const sc of setCookies) {
+      headers.append('Set-Cookie', sc);
+    }
+
+    return new Response(JSON.stringify({ ok: true, redirectTo: '/portal' }), {
+      status: 200,
+      headers,
+    });
+  } catch (err) {
+    console.error('Parent OTP auth error:', err);
+    return Response.json({ error: 'Unable to process verification code.' }, { status: 500 });
+  }
+};

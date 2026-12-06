@@ -1,0 +1,360 @@
+---
+import { desc } from 'drizzle-orm';
+import AppLayout from '@/layouts/AppLayout.astro';
+import { authorizedPickups, children, families, safetyDrills } from '@/db/schema';
+import { createScopedDb, normalizeScopedRole } from '@/db/scoped';
+import { CLASSROOMS, todayIsoDate } from '@/lib/rules';
+
+const org = Astro.locals.organization!;
+const settings = Astro.locals.tenantSettings!;
+const user = Astro.locals.user!;
+const isDirector = Astro.locals.memberRole === 'owner' || Astro.locals.memberRole === 'admin';
+const today = todayIsoDate();
+
+const scoped = createScopedDb(Astro.locals.runtime.env.DB, {
+  organizationId: org.id,
+  role: normalizeScopedRole(Astro.locals.memberRole),
+  userId: user.id,
+});
+
+const [allChildren, allPickups, allFamilies, recentDrills] = await Promise.all([
+  scoped.read('children').select().from(children).where(scoped.orgScope(children)),
+  scoped.read('authorized_pickups').select().from(authorizedPickups).where(scoped.orgScope(authorizedPickups)),
+  isDirector
+    ? scoped.read('families').select().from(families).where(scoped.orgScope(families))
+    : Promise.resolve([]),
+  scoped
+    .read('safety_drills')
+    .select()
+    .from(safetyDrills)
+    .where(scoped.orgScope(safetyDrills))
+    .orderBy(desc(safetyDrills.drillDate), desc(safetyDrills.createdAt))
+    .limit(15),
+]);
+
+const drillTypeLabels: Record<string, string> = {
+  fire: 'Fire Evacuation',
+  tornado: 'Weather / Tornado',
+  lockdown: 'Lockdown / Threat',
+};
+
+const activeChildren = allChildren
+  .filter((c) => c.status === 'active')
+  .sort((a, b) => a.classroom.localeCompare(b.classroom) || a.fullLegalName.localeCompare(b.fullLegalName));
+
+const pickupsByChild = new Map<string, typeof allPickups>();
+for (const p of allPickups) {
+  const list = pickupsByChild.get(p.childId) ?? [];
+  list.push(p);
+  pickupsByChild.set(p.childId, list);
+}
+
+const familyMap = new Map(allFamilies.map((f) => [f.id, f]));
+
+const childrenByClassroom = CLASSROOMS.map((room) => ({
+  room,
+  scholars: activeChildren.filter((c) => c.classroom === room.id),
+})).filter((g) => g.scholars.length > 0);
+
+const generatedTimestamp = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  dateStyle: 'medium',
+  timeStyle: 'short',
+}).format(new Date());
+---
+
+<AppLayout title="Emergency Grab-and-Go Binder" activeNav="attendance">
+  <!-- Screen-Only Action Bar -->
+  <div class="no-print mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-red-50 via-white to-sl-infant/50 border-2 border-red-200">
+    <div class="min-w-0">
+      <p class="text-[11px] font-extrabold uppercase tracking-widest text-red-700">
+        Ohio OAC 5180:2-12-15 · 5180:2-12-16 · 5180:2-12-18 Compliance
+      </p>
+      <h1 class="text-xl sm:text-2xl font-extrabold text-sl-primary mt-0.5">
+        Emergency Grab-and-Go Binder &amp; Outage Kit
+      </h1>
+      <p class="text-xs text-sl-muted mt-1 max-w-2xl">
+        Print this packet weekly (and whenever a new scholar enrolls) and place it in each classroom’s <strong>Red Emergency Go-Bag</strong>. Includes OAC-required Name + Date of Birth evacuation rosters, pen-and-paper outage sign-in columns{isDirector ? ', and individual tear-out DCY 01234 EMS emergency cards' : ''}.
+      </p>
+    </div>
+    <div class="flex flex-wrap gap-2 shrink-0">
+      <button id="btn-print-binder" type="button" class="sl-btn-primary text-xs sm:text-sm px-4">
+        🖨 Print / Save PDF Binder
+      </button>
+      {isDirector && (
+        <a href="/api/tenant/export-archive" class="sl-btn-outline text-xs sm:text-sm px-3">
+          Download 12-Mo Archive
+        </a>
+      )}
+    </div>
+  </div>
+
+  <!-- Printable Header Banner -->
+  <div class="sl-card p-5 mb-6 border-2 border-sl-primary/30">
+    <div class="flex flex-wrap items-start justify-between gap-4 border-b border-sl-line pb-3 mb-3">
+      <div>
+        <div class="text-xs font-extrabold uppercase tracking-wider text-red-700">EMERGENCY GRAB-AND-GO BINDER · KEEP WITH CLASSROOM AT ALL TIMES</div>
+        <h2 class="text-xl font-extrabold text-sl-primary mt-0.5">{settings.legalName || org.name}</h2>
+        <p class="text-xs text-sl-muted mt-0.5">
+          License #{settings.licenseNumber || 'Pending'} · Capacity: {settings.licensedCapacity} · {settings.address || 'Address on file'} · {settings.phone || ''}
+        </p>
+      </div>
+      <div class="text-right text-xs">
+        <div class="font-extrabold text-sl-primary">Printed: {generatedTimestamp}</div>
+        <div class="text-sl-muted">Active Scholars: {activeChildren.length} · Prepared by {user.name}</div>
+      </div>
+    </div>
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] text-sl-ink">
+      <div class="p-2.5 rounded-xl bg-sl-canvas border border-sl-line">
+        <strong>Outage Protocol:</strong> If power or Wi-Fi is down, record arrival/departure times in pen below and enter them into the ERP once service returns.
+      </div>
+      <div class="p-2.5 rounded-xl bg-sl-canvas border border-sl-line">
+        <strong>Evacuation Rule (OAC 5180:2-12-18):</strong> Classroom roster with Name &amp; DOB must stay with the group during outdoor play, room combines, and evacuations.
+      </div>
+      <div class="p-2.5 rounded-xl bg-sl-canvas border border-sl-line">
+        <strong>EMS Transport (OAC 5180:2-12-15):</strong> Tear out and send the child’s DCY 01234 emergency sheet with emergency responders.
+      </div>
+    </div>
+  </div>
+
+  <!-- SECTION 1: CLASSROOM EVACUATION & OUTAGE ATTENDANCE ROSTERS -->
+  {childrenByClassroom.length === 0 ? (
+    <div class="sl-card p-8 text-center text-sm text-sl-muted">
+      No active scholars enrolled yet.
+    </div>
+  ) : (
+    childrenByClassroom.map(({ room, scholars }, idx) => (
+      <section
+        class:list={[
+          'sl-card p-5 mb-6',
+          idx > 0 && 'print:break-before-page',
+        ]}
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-sl-line pb-2.5 mb-3">
+          <div>
+            <div class="text-[10px] font-extrabold uppercase tracking-wider text-sl-accent">
+              OAC 5180:2-12-18 Classroom Tracking &amp; Evacuation Roster
+            </div>
+            <h3 class="text-lg font-extrabold text-sl-primary">
+              {room.id} Classroom ({scholars.length} Active) · Ratio 1:{room.ratio} (Max {room.maxGroup})
+            </h3>
+          </div>
+          <div class="text-xs text-right">
+            <div><strong>Date:</strong> ______ / ______ / 20____</div>
+            <div><strong>Lead Staff:</strong> ________________________</div>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs text-left border-collapse">
+            <thead>
+              <tr class="border-b-2 border-sl-primary text-[11px] uppercase text-sl-primary">
+                <th class="py-2 pr-2 font-extrabold">Scholar Full Name</th>
+                <th class="py-2 pr-2 font-extrabold">Date of Birth</th>
+                <th class="py-2 pr-2 font-extrabold">Allergies / Alerts</th>
+                <th class="py-2 px-2 font-extrabold border-l border-sl-line text-center">Time In</th>
+                <th class="py-2 px-2 font-extrabold border-l border-sl-line text-center">Time Out</th>
+                <th class="py-2 px-2 font-extrabold border-l border-sl-line text-center">Evac ✓</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-sl-line">
+              {scholars.map((child) => {
+                const restricted = (pickupsByChild.get(child.id) ?? []).filter((p) => p.isRestricted);
+                const hasAllergy = Boolean(child.allergies && child.allergies !== 'None known');
+                return (
+                  <tr>
+                    <td class="py-2.5 pr-2 font-bold text-sl-ink">
+                      {child.fullLegalName}
+                      {restricted.length > 0 && (
+                        <div class="text-[10px] font-extrabold text-red-700 mt-0.5">
+                          ⚠ DO NOT RELEASE: {restricted.map((r) => r.fullName).join(', ')}
+                        </div>
+                      )}
+                    </td>
+                    <td class="py-2.5 pr-2 font-semibold tabular-nums whitespace-nowrap">{child.dob}</td>
+                    <td class="py-2.5 pr-2">
+                      {hasAllergy ? (
+                        <span class="font-extrabold text-amber-900 bg-amber-100 px-1.5 py-0.5 rounded">
+                          {child.allergies}
+                        </span>
+                      ) : (
+                        <span class="text-sl-muted">None known</span>
+                      )}
+                    </td>
+                    <td class="py-2.5 px-2 border-l border-sl-line text-center text-sl-muted">____:____</td>
+                    <td class="py-2.5 px-2 border-l border-sl-line text-center text-sl-muted">____:____</td>
+                    <td class="py-2.5 px-2 border-l border-sl-line text-center">☐</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="mt-4 pt-3 border-t border-sl-line flex flex-wrap justify-between gap-4 text-[11px] text-sl-muted">
+          <span>Evacuation Headcount #1: _____ / _____ (Time: ____:____)</span>
+          <span>Evacuation Headcount #2: _____ / _____ (Time: ____:____)</span>
+          <span>Safe Site Relocation: ________________________</span>
+        </div>
+      </section>
+    ))
+  )}
+
+  <!-- SECTION 2 (DIRECTOR ONLY): INDIVIDUAL TEAR-OUT DCY 01234 EMS EMERGENCY CARDS -->
+  {isDirector && activeChildren.length > 0 && (
+    <section class="print:break-before-page">
+      <div class="mb-4">
+        <p class="text-[11px] font-extrabold uppercase tracking-wider text-red-700">
+          OAC 5180:2-12-15 · Must Accompany Child During Emergency Transport
+        </p>
+        <h2 class="text-lg font-extrabold text-sl-primary">
+          Individual Scholar Emergency &amp; DCY 01234 Tear-Out Cards ({activeChildren.length})
+        </h2>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4 print:block print:space-y-4">
+        {activeChildren.map((child) => {
+          const fam = familyMap.get(child.familyId);
+          const pickups = pickupsByChild.get(child.id) ?? [];
+          const restricted = pickups.filter((p) => p.isRestricted);
+          const allowed = pickups.filter((p) => !p.isRestricted);
+          const hasAllergy = Boolean(child.allergies && child.allergies !== 'None known');
+          return (
+            <article class="sl-card p-4 border-2 border-sl-primary/25 text-xs space-y-2.5 break-inside-avoid">
+              <div class="flex items-start justify-between gap-2 border-b border-sl-line pb-2">
+                <div>
+                  <div class="text-[10px] font-extrabold uppercase text-sl-accent">DCY 01234 Emergency Summary Card</div>
+                  <div class="text-base font-extrabold text-sl-primary">{child.fullLegalName}</div>
+                  <div class="text-[11px] text-sl-muted">DOB: <strong class="text-sl-ink">{child.dob}</strong> · Room: <strong class="text-sl-ink">{child.classroom}</strong></div>
+                </div>
+                <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-sl-infant text-sl-primary shrink-0">
+                  {child.emergencyTransportAuthorized ? 'EMS Transport Authorized ✓' : 'Check EMS Auth'}
+                </span>
+              </div>
+
+              <div class="p-2 rounded-xl bg-amber-50 border border-amber-200">
+                <strong class="text-amber-950">Allergies / Medical Notes:</strong>{' '}
+                <span class={hasAllergy ? 'font-extrabold text-red-800' : 'text-sl-ink'}>
+                  {child.allergies || 'None known'}
+                </span>
+              </div>
+
+              {fam && (
+                <div class="p-2 rounded-xl bg-sl-canvas border border-sl-line space-y-0.5">
+                  <div class="font-extrabold text-sl-primary">Primary Parent / Guardian: {fam.primaryGuardianName}</div>
+                  <div>
+                    Primary: <strong>{fam.primaryPhone}</strong>
+                    {fam.cellPhone && <> · Cell: <strong>{fam.cellPhone}</strong></>}
+                  </div>
+                  {fam.address && <div class="text-sl-muted">Address: {fam.address}</div>}
+                </div>
+              )}
+
+              {restricted.length > 0 && (
+                <div class="p-2 rounded-xl bg-red-50 border-2 border-red-400 text-red-950">
+                  <div class="font-extrabold uppercase text-[10px]">⚠ COURT RESTRICTED — DO NOT RELEASE</div>
+                  {restricted.map((p) => (
+                    <div class="font-bold">{p.fullName} ({p.relationship}) {p.notes ? `— ${p.notes}` : ''}</div>
+                  ))}
+                </div>
+              )}
+
+              <div>
+                <div class="font-extrabold text-sl-muted text-[10px] uppercase mb-1">Authorized Pickups &amp; Emergency Contacts</div>
+                {allowed.length === 0 ? (
+                  <div class="text-sl-muted italic">Primary guardian only.</div>
+                ) : (
+                  <ul class="space-y-0.5">
+                    {allowed.map((p) => (
+                      <li>
+                        <strong>{p.fullName}</strong> ({p.relationship}) — {p.phone}
+                        {p.isEmergencyContact && <span class="font-extrabold text-sl-accent"> · EMERGENCY CONTACT</span>}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div class="pt-1.5 border-t border-sl-line flex justify-between text-[10px] text-sl-muted">
+                <span>Immunization: {child.immunizationStatus}</span>
+                <span>Printed: {today} · {settings.legalName || org.name}</span>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  )}
+
+  <!-- SECTION 3: RECENT OHIO SAFETY DRILL LOG (OAC 5180:2-12-16) -->
+  <section id="drill-log" class="sl-card p-5 mt-6 print:break-before-page">
+    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-sl-line pb-2.5 mb-3">
+      <div>
+        <div class="text-[10px] font-extrabold uppercase tracking-wider text-sl-accent">
+          Ohio DCY Inspection Record · Fire (Monthly) · Tornado (Mar–Sep) · Lockdown (Quarterly)
+        </div>
+        <h2 class="text-lg font-extrabold text-sl-primary">
+          Recent Ohio Safety Drill Log (OAC 5180:2-12-16)
+        </h2>
+      </div>
+      <a href="/attendance#drills" class="no-print text-xs font-bold text-sl-accent hover:underline">
+        + Log New Drill →
+      </a>
+    </div>
+
+    <div class="overflow-x-auto">
+      <table class="w-full text-xs text-left border-collapse">
+        <thead>
+          <tr class="border-b-2 border-sl-primary text-[11px] uppercase text-sl-primary">
+            <th class="py-2 pr-2 font-extrabold">Date</th>
+            <th class="py-2 pr-2 font-extrabold">Time</th>
+            <th class="py-2 pr-2 font-extrabold">Drill Type</th>
+            <th class="py-2 px-2 font-extrabold text-center">Children</th>
+            <th class="py-2 px-2 font-extrabold text-center">Staff</th>
+            <th class="py-2 px-2 font-extrabold text-center">Duration</th>
+            <th class="py-2 pr-2 font-extrabold">Conducted By</th>
+            <th class="py-2 font-extrabold">Notes</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-sl-line">
+          {recentDrills.length === 0 ? (
+            <tr>
+              <td colspan="8" class="py-4 text-center text-sl-muted">
+                No safety drills recorded in the system yet. Log drills at /attendance#drills or record in pen below.
+              </td>
+            </tr>
+          ) : (
+            recentDrills.map((d) => (
+              <tr>
+                <td class="py-2 pr-2 font-semibold tabular-nums whitespace-nowrap">{d.drillDate}</td>
+                <td class="py-2 pr-2 tabular-nums whitespace-nowrap">{d.drillTime || '—'}</td>
+                <td class="py-2 pr-2 font-bold text-sl-primary">{drillTypeLabels[d.drillType] ?? d.drillType}</td>
+                <td class="py-2 px-2 text-center tabular-nums font-semibold">{d.childrenCount}</td>
+                <td class="py-2 px-2 text-center tabular-nums font-semibold">{d.staffCount}</td>
+                <td class="py-2 px-2 text-center tabular-nums">{d.durationSeconds ? `${d.durationSeconds}s` : '—'}</td>
+                <td class="py-2 pr-2">{d.conductedBy}</td>
+                <td class="py-2 text-sl-muted">{d.notes || '—'}</td>
+              </tr>
+            ))
+          )}
+          <tr>
+            <td class="py-2.5 pr-2 text-sl-muted">____/____/20__</td>
+            <td class="py-2.5 pr-2 text-sl-muted">____:____</td>
+            <td class="py-2.5 pr-2 text-sl-muted">☐ Fire ☐ Tornado ☐ Lockdown</td>
+            <td class="py-2.5 px-2 text-center text-sl-muted">____</td>
+            <td class="py-2.5 px-2 text-center text-sl-muted">____</td>
+            <td class="py-2.5 px-2 text-center text-sl-muted">____s</td>
+            <td class="py-2.5 pr-2 text-sl-muted">________________</td>
+            <td class="py-2.5 text-sl-muted">______________________</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <script>
+    document.getElementById('btn-print-binder')?.addEventListener('click', () => {
+      window.print();
+    });
+  </script>
+</AppLayout>

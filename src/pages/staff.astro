@@ -1,0 +1,430 @@
+---
+import { desc, eq } from 'drizzle-orm';
+import AppLayout from '@/layouts/AppLayout.astro';
+import HiringPipelinePanel from '@/components/HiringPipelinePanel.astro';
+import DocumentVaultCard from '@/components/DocumentVaultCard.astro';
+import { getDb } from '@/db';
+import { employees, employeeTimeLogs, staffComplianceLogs } from '@/db/schema';
+import { CLASSROOMS, formatMoney, formatTime12h, todayIsoDate } from '@/lib/rules';
+
+const org = Astro.locals.organization!;
+const db = getDb(Astro.locals.runtime.env.DB);
+const orgId = org.id;
+const today = todayIsoDate();
+
+const [allEmployees, timeLogs, complianceLogs] = await Promise.all([
+  db.select().from(employees).where(eq(employees.organizationId, orgId)),
+  db
+    .select({ log: employeeTimeLogs, employee: employees })
+    .from(employeeTimeLogs)
+    .innerJoin(employees, eq(employeeTimeLogs.employeeId, employees.id))
+    .where(eq(employeeTimeLogs.organizationId, orgId))
+    .orderBy(desc(employeeTimeLogs.shiftDate), desc(employeeTimeLogs.clockInAt))
+    .limit(50),
+  db
+    .select({ log: staffComplianceLogs, employee: employees })
+    .from(staffComplianceLogs)
+    .innerJoin(employees, eq(staffComplianceLogs.employeeId, employees.id))
+    .where(eq(staffComplianceLogs.organizationId, orgId))
+    .orderBy(desc(staffComplianceLogs.createdAt))
+    .limit(50),
+]);
+---
+
+<AppLayout title="Staff, State Compliance Logs & Timeclock" activeNav="staff">
+  <div class="flex flex-col sm:flex-row sm:flex-wrap sm:items-end justify-between gap-3 sm:gap-4 mb-6">
+    <div class="min-w-0">
+      <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">Ohio DCY OAC 5180:2-12-08 · Immutable Audit Log · Payroll</p>
+      <h1 class="text-2xl sm:text-3xl font-extrabold text-sl-primary mt-0.5">Staff Onboarding, State Compliance &amp; Timeclock</h1>
+    </div>
+    <div class="grid grid-cols-1 sm:flex sm:flex-wrap gap-2 w-full sm:w-auto">
+      <a href="/api/staff/export-compliance" class="sl-btn-outline text-xs sm:text-sm">↓ State Inspection Compliance CSV</a>
+      <a href="/api/staff/export-payroll" class="sl-btn-sun text-xs sm:text-sm">↓ Export Payroll Hours CSV</a>
+    </div>
+  </div>
+
+  <!-- Pending Employment Applications & 1-Click Hire Pipeline -->
+  <div class="mb-6">
+    <HiringPipelinePanel />
+  </div>
+
+  <!-- Employee Compliance Roster -->
+  <section class="sl-card p-4 sm:p-5 mb-6">
+    <h2 class="text-base font-extrabold text-sl-primary mb-4">Team &amp; State Licensing Readiness ({allEmployees.length})</h2>
+    {allEmployees.length === 0 ? (
+      <p class="text-xs text-sl-muted py-6 text-center">No staff onboarded yet. Add your first team member below.</p>
+    ) : (
+      <>
+        <!-- Mobile Staff Cards -->
+        <div class="md:hidden space-y-3">
+          {allEmployees.map((emp) => (
+            <div class="sl-mobile-card text-xs">
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="font-extrabold text-sm text-sl-primary">{emp.fullName}</div>
+                  <div class="text-sl-muted capitalize">{emp.role.replace(/_/g, ' ')} · {emp.phone}</div>
+                </div>
+                <div class="text-right shrink-0">
+                  <div class="font-extrabold text-sl-ink tabular-nums">{formatMoney(emp.hourlyRateCents)}/hr</div>
+                  <div class="text-[11px] text-sl-muted">PIN: <code class="bg-white px-1.5 py-0.5 rounded font-bold text-sl-primary">{emp.kioskPin}</code></div>
+                </div>
+              </div>
+              <div class="mt-2 text-[11px] text-sl-muted flex flex-wrap gap-x-3 gap-y-1">
+                <span>Room: <strong class="text-sl-ink">{emp.assignedClassroom}</strong></span>
+                <span>OPR: <strong class="text-sl-ink">{emp.oprId ?? 'Pending'}</strong></span>
+                <span>CPR Exp: <strong class="text-sl-ink">{emp.cprExpiresAt ?? 'Not set'}</strong></span>
+              </div>
+              <div class="flex flex-wrap gap-1.5 mt-2.5 pt-2 border-t border-sl-line/80 text-[10px]">
+                <span class:list={['px-2 py-0.5 rounded-full font-bold', emp.dcyPreliminaryApproved ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-900']}>
+                  {emp.dcyPreliminaryApproved ? '✓ Prelim OK' : '✗ No Prelim'}
+                </span>
+                <span class:list={['px-2 py-0.5 rounded-full font-bold', emp.dcyEligibleAlone ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900']}>
+                  {emp.dcyEligibleAlone ? '✓ Eligible Alone' : 'Supervised Only'}
+                </span>
+                <span class:list={['px-2 py-0.5 rounded-full font-bold', emp.bciFbiStatus === 'cleared' ? 'bg-sl-infant text-sl-primary' : 'bg-amber-100 text-amber-900']}>
+                  BCI/FBI: {emp.bciFbiStatus}
+                </span>
+              </div>
+              <details class="mt-2.5 pt-2 border-t border-sl-line/80">
+                <summary class="font-bold text-sl-accent cursor-pointer">Staff Document Vault (CPR, BCI/FBI, TB)</summary>
+                <div class="mt-2">
+                  <DocumentVaultCard
+                    entityType="employee"
+                    entityId={emp.id}
+                    title={`Staff Vault — ${emp.fullName}`}
+                    allowedCategories={['cpr_card', 'bci_fbi', 'tb_immunization', 'other']}
+                    canDelete={true}
+                  />
+                </div>
+              </details>
+            </div>
+          ))}
+        </div>
+
+        <!-- Desktop Staff Table -->
+        <div class="hidden md:block sl-table-wrap">
+          <table class="w-full text-sm text-left">
+            <thead>
+              <tr class="border-b border-sl-line text-xs uppercase text-sl-muted">
+                <th class="pb-2 font-bold">Employee</th>
+                <th class="pb-2 font-bold">Classroom / PIN</th>
+                <th class="pb-2 font-bold">Rate</th>
+                <th class="pb-2 font-bold">OPR ID</th>
+                <th class="pb-2 font-bold">State Clearances</th>
+                <th class="pb-2 font-bold">CPR Expiry</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-sl-line/60">
+              {allEmployees.map((emp) => (
+                <tr>
+                  <td class="py-3">
+                    <div class="font-bold text-sl-primary">{emp.fullName}</div>
+                    <div class="text-xs text-sl-muted capitalize">{emp.role.replace(/_/g, ' ')} · {emp.phone}</div>
+                  </td>
+                  <td class="py-3 text-xs">
+                    <div class="font-semibold">{emp.assignedClassroom}</div>
+                    <div class="text-sl-muted">PIN: <code class="bg-sl-canvas px-1.5 py-0.5 rounded font-bold text-sl-primary">{emp.kioskPin}</code></div>
+                  </td>
+                  <td class="py-3 font-semibold tabular-nums">{formatMoney(emp.hourlyRateCents)}/hr</td>
+                  <td class="py-3 text-xs text-sl-muted">{emp.oprId ?? 'Pending'}</td>
+                  <td class="py-3">
+                    <div class="flex flex-wrap gap-1 text-[11px]">
+                      <span class:list={['px-2 py-0.5 rounded-full font-bold', emp.dcyPreliminaryApproved ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-900']}>
+                        {emp.dcyPreliminaryApproved ? '✓ Prelim OK' : '✗ No Prelim'}
+                      </span>
+                      <span class:list={['px-2 py-0.5 rounded-full font-bold', emp.dcyEligibleAlone ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900']}>
+                        {emp.dcyEligibleAlone ? '✓ Eligible Alone' : 'Supervised Only'}
+                      </span>
+                      <span class:list={['px-2 py-0.5 rounded-full font-bold', emp.bciFbiStatus === 'cleared' ? 'bg-sl-infant text-sl-primary' : 'bg-amber-100 text-amber-900']}>
+                        BCI/FBI: {emp.bciFbiStatus}
+                      </span>
+                    </div>
+                  </td>
+                  <td class="py-3 text-xs font-semibold text-sl-ink">{emp.cprExpiresAt ?? 'Not set'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </>
+    )}
+  </section>
+
+  <!-- State Staff Compliance Audit Log + Log New Verification -->
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
+    <section class="sl-card p-4 sm:p-5 lg:col-span-2">
+      <h2 class="text-base font-extrabold text-sl-primary mb-4">Immutable State Staff Compliance Log ({complianceLogs.length})</h2>
+      {complianceLogs.length === 0 ? (
+        <p class="text-xs text-sl-muted py-6 text-center">No compliance entries logged yet.</p>
+      ) : (
+        <>
+          <!-- Mobile Compliance Cards -->
+          <div class="md:hidden space-y-2.5">
+            {complianceLogs.map(({ log, employee }) => (
+              <div class="sl-mobile-card text-xs">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="font-extrabold text-sl-primary">{employee.fullName}</div>
+                    <div class="text-[11px] text-sl-muted capitalize">{log.category.replace(/_/g, ' ')} · {log.effectiveDate}</div>
+                  </div>
+                  <span class:list={['shrink-0 uppercase font-extrabold px-2 py-0.5 rounded-full text-[10px]', log.status === 'verified' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900']}>
+                    {log.status}
+                  </span>
+                </div>
+                <p class="text-sl-muted mt-1.5">
+                  <strong class="text-sl-ink">{log.verifiedBy}</strong> — {log.notes}
+                </p>
+                {log.expiresAt && <div class="text-[11px] text-sl-accent font-semibold mt-1">Expires: {log.expiresAt}</div>}
+              </div>
+            ))}
+          </div>
+
+          <!-- Desktop Compliance Table -->
+          <div class="hidden md:block sl-table-wrap">
+            <table class="w-full text-xs text-left">
+              <thead>
+                <tr class="border-b border-sl-line uppercase text-sl-muted">
+                  <th class="pb-2">Date</th>
+                  <th class="pb-2">Employee</th>
+                  <th class="pb-2">Category</th>
+                  <th class="pb-2">Status / Expires</th>
+                  <th class="pb-2">Verified By &amp; Notes</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-sl-line/60">
+                {complianceLogs.map(({ log, employee }) => (
+                  <tr>
+                    <td class="py-2.5 font-semibold whitespace-nowrap">{log.effectiveDate}</td>
+                    <td class="py-2.5 font-bold text-sl-primary">{employee.fullName}</td>
+                    <td class="py-2.5 capitalize">{log.category.replace(/_/g, ' ')}</td>
+                    <td class="py-2.5">
+                      <span class:list={['uppercase font-extrabold px-2 py-0.5 rounded-full text-[10px]', log.status === 'verified' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900']}>
+                        {log.status}
+                      </span>
+                      {log.expiresAt && <div class="text-[10px] text-sl-muted mt-0.5">Exp: {log.expiresAt}</div>}
+                    </td>
+                    <td class="py-2.5 text-sl-muted">
+                      <strong class="text-sl-ink">{log.verifiedBy}</strong> — {log.notes}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </section>
+
+    <section class="sl-card p-4 sm:p-5">
+      <h2 class="text-base font-extrabold text-sl-primary mb-3">Log State Compliance Event</h2>
+      <div id="comp-msg" class="hidden mb-3 p-2.5 rounded-xl text-xs font-bold"></div>
+      <form id="compliance-form" class="space-y-2.5">
+        <select name="employeeId" required class="sl-input text-xs">
+          <option value="">Select Employee *</option>
+          {allEmployees.map((e) => <option value={e.id}>{e.fullName}</option>)}
+        </select>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <select name="category" class="sl-input text-xs">
+            <option value="background_check">BCI/FBI Background Check</option>
+            <option value="opr_verification">OPR Verification</option>
+            <option value="cpr_first_aid">CPR / First Aid Renewal</option>
+            <option value="tb_immunization">TB / MMR / Tdap</option>
+            <option value="eprp_annual">Annual EPRP Review</option>
+            <option value="handbook">Handbook Acknowledgment</option>
+            <option value="training">In-Service Training</option>
+          </select>
+          <select name="status" class="sl-input text-xs">
+            <option value="verified">Verified</option>
+            <option value="pending">Pending</option>
+            <option value="expired">Expired</option>
+          </select>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div>
+            <label class="block text-[10px] font-bold text-sl-muted mb-0.5">Effective Date</label>
+            <input name="effectiveDate" type="date" value={today} required class="sl-input text-xs" />
+          </div>
+          <div>
+            <label class="block text-[10px] font-bold text-sl-muted mb-0.5">Expiration (if any)</label>
+            <input name="expiresAt" type="date" class="sl-input text-xs" />
+          </div>
+        </div>
+        <input name="notes" required class="sl-input text-xs" placeholder="e.g., Red Cross Pediatric CPR card #88412 verified" />
+        <button type="submit" class="sl-btn-primary w-full py-2.5 text-sm sm:text-xs">Record Compliance Entry</button>
+      </form>
+    </section>
+  </div>
+
+  <!-- Timeclock Shifts + Onboard New Staff -->
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <section class="sl-card p-4 sm:p-5 lg:col-span-2">
+      <h2 class="text-base font-extrabold text-sl-primary mb-4">Staff Timeclock &amp; Shift Handoff Log</h2>
+      {timeLogs.length === 0 ? (
+        <p class="text-xs text-sl-muted py-6 text-center">No shift timeclock entries yet.</p>
+      ) : (
+        <>
+          <!-- Mobile Timeclock Cards -->
+          <div class="md:hidden space-y-2.5">
+            {timeLogs.map(({ log, employee }) => (
+              <div class="sl-mobile-card text-xs">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="font-extrabold text-sl-primary">{employee.fullName}</div>
+                    <div class="text-[11px] text-sl-muted">{log.shiftDate} · {log.classroom}</div>
+                  </div>
+                  <div class="text-right shrink-0 font-semibold">
+                    {formatTime12h(log.clockInAt)} → {log.clockOutAt ? formatTime12h(log.clockOutAt) : <span class="text-emerald-700 font-bold">On Shift</span>}
+                  </div>
+                </div>
+                {log.handoffNotes && (
+                  <p class="text-[11px] text-sl-muted mt-1.5 pt-1.5 border-t border-sl-line/80">{log.handoffNotes}</p>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <!-- Desktop Timeclock Table -->
+          <div class="hidden md:block sl-table-wrap">
+            <table class="w-full text-sm text-left">
+              <thead>
+                <tr class="border-b border-sl-line text-xs uppercase text-sl-muted">
+                  <th class="pb-2 font-bold">Date</th>
+                  <th class="pb-2 font-bold">Employee</th>
+                  <th class="pb-2 font-bold">Classroom</th>
+                  <th class="pb-2 font-bold">In / Out</th>
+                  <th class="pb-2 font-bold">Handoff Notes</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-sl-line/60">
+                {timeLogs.map(({ log, employee }) => (
+                  <tr>
+                    <td class="py-2.5 text-xs font-semibold whitespace-nowrap">{log.shiftDate}</td>
+                    <td class="py-2.5 font-bold text-sl-primary">{employee.fullName}</td>
+                    <td class="py-2.5 text-xs">{log.classroom}</td>
+                    <td class="py-2.5 text-xs whitespace-nowrap">
+                      {formatTime12h(log.clockInAt)} → {log.clockOutAt ? formatTime12h(log.clockOutAt) : <span class="text-emerald-700 font-bold">On Shift</span>}
+                    </td>
+                    <td class="py-2.5 text-xs text-sl-muted">{log.handoffNotes ?? '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </section>
+
+    <section class="sl-card p-4 sm:p-5">
+      <h2 class="text-base font-extrabold text-sl-primary mb-3">Onboard New Staff Member</h2>
+      <div id="staff-msg" class="hidden mb-3 p-3 rounded-xl text-xs font-bold"></div>
+      <form id="staff-form" class="space-y-3">
+        <div>
+          <label class="block text-xs font-bold text-sl-muted mb-1">Full Legal Name *</label>
+          <input name="fullName" required class="sl-input" />
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Role</label>
+            <select name="role" class="sl-input">
+              <option value="child_care_staff">Child Care Staff</option>
+              <option value="lead_teacher">Lead Teacher</option>
+              <option value="assistant">Assistant</option>
+              <option value="administrator">Administrator</option>
+              <option value="substitute">Substitute</option>
+              <option value="kitchen">Kitchen</option>
+              <option value="office">Office</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Classroom</label>
+            <select name="assignedClassroom" class="sl-input">
+              {CLASSROOMS.map((c) => <option value={c.id}>{c.id}</option>)}
+              <option value="Office / Float">Office / Float</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Phone *</label>
+            <input name="phone" type="tel" required class="sl-input" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Hourly Rate ($) *</label>
+            <input name="hourlyRateDollars" type="number" step="0.25" value="18.00" required class="sl-input" />
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Kiosk PIN (4 digits) *</label>
+            <input name="kioskPin" required pattern="\d{4,6}" inputmode="numeric" class="sl-input" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">OPR ID</label>
+            <input name="oprId" class="sl-input" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-sl-muted mb-1">CPR / First Aid Expiration</label>
+          <input name="cprExpiresAt" type="date" class="sl-input" />
+        </div>
+        <div class="space-y-2 pt-1 text-xs font-semibold text-sl-ink">
+          <label class="flex items-center gap-2"><input name="dcyPreliminaryApproved" type="checkbox" class="h-4 w-4 accent-sl-primary" /> State Preliminary Approval on file</label>
+          <label class="flex items-center gap-2"><input name="dcyEligibleAlone" type="checkbox" class="h-4 w-4 accent-sl-primary" /> Eligible to be alone with children</label>
+          <label class="flex items-center gap-2"><input name="tbVerified" type="checkbox" class="h-4 w-4 accent-sl-primary" /> TB / Immunizations verified</label>
+        </div>
+        <button type="submit" class="sl-btn-primary w-full py-2.5 text-sm">Add Staff Member</button>
+      </form>
+    </section>
+  </div>
+
+  <script>
+    document.getElementById('compliance-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.target as HTMLFormElement;
+      const fd = new FormData(form);
+      const res = await fetch('/api/staff/compliance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(Object.fromEntries(fd.entries())),
+      });
+      if (res.ok) location.reload();
+    });
+
+    document.getElementById('staff-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.target as HTMLFormElement;
+      const fd = new FormData(form);
+      const res = await fetch('/api/staff', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: fd.get('fullName'),
+          role: fd.get('role'),
+          assignedClassroom: fd.get('assignedClassroom'),
+          phone: fd.get('phone'),
+          hourlyRateDollars: Number(fd.get('hourlyRateDollars')),
+          kioskPin: fd.get('kioskPin'),
+          oprId: fd.get('oprId'),
+          cprExpiresAt: fd.get('cprExpiresAt'),
+          dcyPreliminaryApproved: fd.get('dcyPreliminaryApproved') === 'on',
+          dcyEligibleAlone: fd.get('dcyEligibleAlone') === 'on',
+          bciFbiStatus: fd.get('dcyEligibleAlone') === 'on' ? 'cleared' : 'pending',
+          tbVerified: fd.get('tbVerified') === 'on',
+        }),
+      });
+      const d = (await res.json()) as { error?: string };
+      const msg = document.getElementById('staff-msg');
+      if (!msg) return;
+      if (res.ok) {
+        msg.textContent = 'Employee added & compliance audit logged! Reloading...';
+        msg.className = 'mb-3 p-3 rounded-xl text-xs font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+        msg.classList.remove('hidden');
+        setTimeout(() => location.reload(), 900);
+      } else {
+        msg.textContent = d.error || 'Error adding employee.';
+        msg.className = 'mb-3 p-3 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900';
+        msg.classList.remove('hidden');
+      }
+    });
+  </script>
+</AppLayout>

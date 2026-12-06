@@ -1,0 +1,426 @@
+---
+import { and, eq } from 'drizzle-orm';
+import AppLayout from '@/layouts/AppLayout.astro';
+import DocumentVaultCard from '@/components/DocumentVaultCard.astro';
+import { getDb } from '@/db';
+import { attendanceAgreements, authorizedPickups, children, families } from '@/db/schema';
+import { CLASSROOMS, formatMoney, formatTime12h, todayIsoDate, type WeeklyScheduleMap } from '@/lib/rules';
+
+const org = Astro.locals.organization!;
+const db = getDb(Astro.locals.runtime.env.DB);
+const orgId = org.id;
+
+const [allChildren, allFamilies, allAgreements, allPickups] = await Promise.all([
+  db.select().from(children).where(eq(children.organizationId, orgId)),
+  db.select().from(families).where(eq(families.organizationId, orgId)),
+  db
+    .select()
+    .from(attendanceAgreements)
+    .where(and(eq(attendanceAgreements.organizationId, orgId), eq(attendanceAgreements.isActive, true))),
+  db.select().from(authorizedPickups).where(eq(authorizedPickups.organizationId, orgId)),
+]);
+
+const famMap = new Map(allFamilies.map((f) => [f.id, f]));
+const agrMap = new Map(allAgreements.map((a) => [a.childId, a]));
+const pendingChildren = allChildren.filter((c) => c.status === 'pending_review');
+const activeChildren = allChildren.filter((c) => c.status !== 'pending_review');
+const today = todayIsoDate();
+---
+
+<AppLayout title="Enrollment & Signed Schedules" activeNav="enrollment">
+  <div class="flex flex-col sm:flex-row sm:flex-wrap sm:items-end justify-between gap-3 sm:gap-4 mb-6">
+    <div class="min-w-0">
+      <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">Ohio DCY 01234 &amp; Versioned Attendance Agreements</p>
+      <h1 class="text-2xl sm:text-3xl font-extrabold text-sl-primary mt-0.5">Scholars, Families &amp; Approved Schedules</h1>
+    </div>
+    <div class="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 w-full sm:w-auto">
+      <a href={`/enroll/${org.slug}`} target="_blank" class="sl-btn-outline text-xs sm:text-sm px-3">Public Intake ↗</a>
+      <a href="#new-enrollment" class="sl-btn-primary text-xs sm:text-sm px-3">+ Enroll Scholar</a>
+    </div>
+  </div>
+
+  <!-- Pending Online Applications Review Queue -->
+  {pendingChildren.length > 0 && (
+    <section id="pending" class="sl-card p-4 sm:p-6 mb-6 scroll-mt-20 border-2 border-amber-300 bg-sl-toddler/40">
+      <h2 class="text-lg font-extrabold text-sl-primary mb-3">Pending Online Enrollment Applications ({pendingChildren.length})</h2>
+      <div class="space-y-3">
+        {pendingChildren.map((child) => {
+          const fam = famMap.get(child.familyId);
+          return (
+            <div class="p-4 rounded-xl bg-white border border-sl-line flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="font-extrabold text-sl-primary">{child.fullLegalName} ({child.classroom})</div>
+                <div class="text-xs text-sl-muted mt-0.5">
+                  DOB: {child.dob} · Start: {child.startDate} · Guardian: <strong>{fam?.primaryGuardianName}</strong> ({fam?.primaryPhone}) · {fam?.paymentSource === 'pfcc' ? 'Ohio PFCC' : 'Private Pay'}
+                </div>
+              </div>
+              <button data-approve={child.id} type="button" class="sl-btn-primary text-xs py-2 w-full sm:w-auto">
+                Approve &amp; Activate Enrollment
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  )}
+
+  <!-- Active Scholars Roster -->
+  {activeChildren.length === 0 ? (
+    <div class="sl-card p-8 text-center mb-8">
+      <p class="text-sm text-sl-muted">No active scholars enrolled yet. Enroll your first scholar below or share your public intake link.</p>
+    </div>
+  ) : (
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-8">
+      {activeChildren.map((child) => {
+        const fam = famMap.get(child.familyId);
+        const agr = agrMap.get(child.id);
+        const sched = agr ? (JSON.parse(agr.scheduleJson) as WeeklyScheduleMap) : null;
+        const pickups = allPickups.filter((p) => p.childId === child.id);
+
+        return (
+          <div class="sl-card p-5">
+            <div class="flex items-start justify-between gap-3">
+              <div>
+                <div class="flex items-center gap-2 flex-wrap">
+                  <h2 class="text-lg font-extrabold text-sl-primary">{child.fullLegalName}</h2>
+                  <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-sl-infant text-sl-primary">{child.classroom}</span>
+                  {fam?.paymentSource === 'pfcc' ? (
+                    <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-sl-sun/40 text-sl-primary">
+                      PFCC · Copay {formatMoney(fam.pfccWeeklyCopayCents)}/wk
+                    </span>
+                  ) : (
+                    <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Private Pay</span>
+                  )}
+                </div>
+                <p class="text-xs text-sl-muted mt-1">
+                  DOB: {child.dob} · Guardian: <strong>{fam?.primaryGuardianName}</strong> ({fam?.primaryPhone}) · PIN: <code class="bg-sl-canvas px-1.5 py-0.5 rounded font-bold text-sl-primary">{fam?.kioskPin}</code>
+                </p>
+                {child.kinderConnectId && (
+                  <p class="text-xs text-sl-accent font-semibold mt-0.5">
+                    KinderConnect ID: {child.kinderConnectId} · Case: {fam?.pfccCaseNumber ?? '—'}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2 mt-3 text-xs">
+              <span class="px-2 py-1 rounded-lg bg-sl-canvas border border-sl-line">
+                Allergies: <strong>{child.allergies || 'None'}</strong>
+              </span>
+              {child.immunizationStatus === 'complete' ? (
+                <span class="px-2 py-1 rounded-lg border font-semibold bg-emerald-50 border-emerald-200 text-emerald-800">
+                  ✓ Immunizations Complete
+                </span>
+              ) : (
+                <button
+                  data-mark-imm={child.id}
+                  type="button"
+                  class="px-2 py-1 rounded-lg border font-semibold bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100 cursor-pointer"
+                >
+                  Immunizations Due {child.immunizationDueDate ?? '30d'} · Mark Complete
+                </button>
+              )}
+              {child.late60MinStrikes > 0 && (
+                <span class="px-2 py-1 rounded-lg bg-red-100 text-red-900 font-bold">
+                  60m Late Strikes: {child.late60MinStrikes}/2
+                </span>
+              )}
+            </div>
+
+            {sched && (
+              <div class="mt-4 pt-3 border-t border-sl-line">
+                <div class="flex items-center justify-between text-xs mb-2">
+                  <span class="font-bold text-sl-primary">
+                    Signed Schedule ({agr?.agreementType}) · Eff. {agr?.effectiveDate}
+                  </span>
+                  <span class="text-sl-muted">{agr?.weeklyScheduledHours} hrs/wk</span>
+                </div>
+                <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5 text-[11px] text-center">
+                  {(['mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const).map((day) => (
+                    <div
+                      class:list={[
+                        'rounded-lg p-1.5 border',
+                        sched[day]?.attending ? 'bg-sl-canvas border-sl-line text-sl-ink' : 'bg-gray-50 border-gray-200 text-gray-400',
+                      ]}
+                    >
+                      <div class="font-extrabold uppercase">{day}</div>
+                      {sched[day]?.attending ? (
+                        <div class="leading-tight mt-0.5">
+                          {formatTime12h(sched[day].earliest).replace(' ', '')}
+                          <br />
+                          {formatTime12h(sched[day].latest).replace(' ', '')}
+                        </div>
+                      ) : (
+                        <div class="mt-1">Off</div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div class="mt-3 text-xs text-sl-muted">
+              <strong class="text-sl-primary">Authorized Pickups:</strong>{' '}
+              {pickups.map((p) => `${p.fullName} (${p.relationship}${p.isRestricted ? ' — RESTRICTED' : ''})`).join(' · ')}
+            </div>
+
+            <!-- Replace Attendance Agreement (Versioned Written Change) -->
+            <details class="mt-3 pt-2 border-t border-sl-line text-xs">
+              <summary class="font-bold text-sl-accent cursor-pointer py-1">Document Vault (Shot Records, Health Plans, Custody Orders)</summary>
+              <div class="mt-3">
+                <DocumentVaultCard
+                  entityType="child"
+                  entityId={child.id}
+                  title="Child Document Vault"
+                  allowedCategories={['shot_record', 'health_plan_01236', 'custody_order', 'attendance_agreement', 'other']}
+                  canDelete={true}
+                />
+              </div>
+            </details>
+
+            <details class="mt-2 pt-2 border-t border-sl-line text-xs">
+              <summary class="font-bold text-sl-accent cursor-pointer py-1">Issue Replacement Signed Attendance Agreement</summary>
+              <form class="replace-agr-form mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5" data-child={child.id}>
+                <input name="effectiveDate" type="date" value={today} required class="sl-input text-xs" />
+                <input name="parentSignedName" value={fam?.primaryGuardianName ?? ''} required class="sl-input text-xs" placeholder="Parent Signature Name" />
+                <input name="earliestDropOff" type="time" value="07:30" required class="sl-input text-xs" />
+                <input name="latestPickUp" type="time" value="17:30" required class="sl-input text-xs" />
+                <label class="flex items-center gap-2 font-bold min-h-[36px]">
+                  <input name="saturdayCare" type="checkbox" class="h-4 w-4 accent-sl-primary" /> Saturday Care
+                </label>
+                <button type="submit" class="sl-btn-primary text-xs py-2 w-full">Replace &amp; Sign</button>
+              </form>
+            </details>
+          </div>
+        );
+      })}
+    </div>
+  )}
+
+  <!-- Direct Admin Enrollment Form -->
+  <section id="new-enrollment" class="sl-card p-4 sm:p-8 scroll-mt-20">
+    <div class="mb-5">
+      <h2 class="text-xl font-extrabold text-sl-primary">Enroll New Scholar (DCY 01234 + Attendance Agreement)</h2>
+      <p class="text-xs text-sl-muted mt-1">
+        Creates the Family account, Scholar file, Authorized Pickups, and Initial Signed Attendance Agreement.
+      </p>
+    </div>
+
+    <div id="enroll-msg" class="hidden mb-4 p-3 rounded-xl text-sm font-bold"></div>
+
+    <form id="enroll-form" class="space-y-6">
+      <div>
+        <h3 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent mb-3">1. Scholar Information</h3>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Child's Full Legal Name *</label>
+            <input name="fullLegalName" required class="sl-input" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Date of Birth *</label>
+            <input name="dob" type="date" required class="sl-input" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Program / Classroom *</label>
+            <select name="ageGroup" id="age-group-select" class="sl-input">
+              {CLASSROOMS.map((c) => <option value={c.ageGroup} data-room={c.id}>{c.label}</option>)}
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Start Date *</label>
+            <input name="startDate" type="date" required value={today} class="sl-input" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Allergies / Medical Notes</label>
+            <input name="allergies" class="sl-input" placeholder="None known, or list allergies" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Immunization Status</label>
+            <select name="immunizationStatus" class="sl-input">
+              <option value="pending_30d">Pending (30-day DCY window)</option>
+              <option value="complete">Complete &amp; On File</option>
+              <option value="exempt">Lawful Exemption On File</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="pt-4 border-t border-sl-line">
+        <h3 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent mb-3">2. Parent / Guardian &amp; Billing Source</h3>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Primary Guardian Name *</label>
+            <input name="primaryGuardianName" required class="sl-input" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Primary Phone *</label>
+            <input name="primaryPhone" required class="sl-input" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Email (for receipts)</label>
+            <input name="primaryEmail" type="email" class="sl-input" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Payment Source *</label>
+            <select name="paymentSource" class="sl-input">
+              <option value="private_pay">Private Pay (Weekly)</option>
+              <option value="pfcc">Ohio PFCC / Voucher</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">PFCC Case # &amp; KinderConnect ID</label>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input name="pfccCaseNumber" class="sl-input" placeholder="Case #" />
+              <input name="kinderConnectId" class="sl-input" placeholder="KC ID" />
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">PFCC Weekly Copay ($) / Kiosk PIN *</label>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input name="pfccWeeklyCopayDollars" type="number" step="0.01" value="0" class="sl-input" />
+              <input name="kioskPin" required pattern="\d{4,6}" inputmode="numeric" class="sl-input" placeholder="4-digit PIN" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="pt-4 border-t border-sl-line">
+        <h3 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent mb-3">3. Emergency Contact &amp; Signed Attendance Hours</h3>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Nonparent Emergency Contact *</label>
+            <input name="emergencyContactName" required class="sl-input" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Relationship *</label>
+            <input name="emergencyContactRel" required class="sl-input" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Emergency Phone *</label>
+            <input name="emergencyContactPhone" required class="sl-input" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Earliest Drop-Off (Mon–Fri)</label>
+            <input name="earliestDropOff" type="time" value="07:30" class="sl-input" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Latest Pick-Up (Mon–Fri)</label>
+            <input name="latestPickUp" type="time" value="17:30" class="sl-input" />
+          </div>
+          <div class="flex items-end gap-4 pb-2">
+            <label class="flex items-center gap-2 text-xs font-bold text-sl-ink">
+              <input name="saturdayCare" type="checkbox" class="h-4 w-4 accent-sl-primary" /> Saturday
+            </label>
+            <label class="flex items-center gap-2 text-xs font-bold text-sl-ink">
+              <input name="eveningCareNeeded" type="checkbox" class="h-4 w-4 accent-sl-primary" /> Evening (7p–12a)
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex justify-end">
+        <button type="submit" class="sl-btn-primary w-full sm:w-auto px-6 py-3">Save Enrollment &amp; Signed Schedule</button>
+      </div>
+    </form>
+  </section>
+
+  <script>
+    document.querySelectorAll('[data-approve]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const childId = btn.getAttribute('data-approve');
+        const res = await fetch('/api/enrollment', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'approve_enrollment', childId }),
+        });
+        if (res.ok) location.reload();
+      });
+    });
+
+    document.querySelectorAll('[data-mark-imm]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const childId = btn.getAttribute('data-mark-imm');
+        const res = await fetch('/api/enrollment', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'update_immunization', childId, immunizationStatus: 'complete' }),
+        });
+        if (res.ok) location.reload();
+      });
+    });
+
+    document.querySelectorAll('.replace-agr-form').forEach((f) => {
+      f.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const form = e.target as HTMLFormElement;
+        const fd = new FormData(form);
+        const res = await fetch('/api/enrollment', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'replace_agreement',
+            childId: form.getAttribute('data-child'),
+            effectiveDate: fd.get('effectiveDate'),
+            parentSignedName: fd.get('parentSignedName'),
+            earliestDropOff: fd.get('earliestDropOff'),
+            latestPickUp: fd.get('latestPickUp'),
+            saturdayCare: fd.get('saturdayCare') === 'on',
+          }),
+        });
+        if (res.ok) location.reload();
+      });
+    });
+
+    const form = document.getElementById('enroll-form') as HTMLFormElement | null;
+    const msg = document.getElementById('enroll-msg');
+    const ageSel = document.getElementById('age-group-select') as HTMLSelectElement | null;
+
+    form?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!ageSel || !msg) return;
+      const fd = new FormData(form);
+      const selectedOpt = ageSel.options[ageSel.selectedIndex];
+      const payload = {
+        fullLegalName: fd.get('fullLegalName'),
+        dob: fd.get('dob'),
+        ageGroup: fd.get('ageGroup'),
+        classroom: selectedOpt?.getAttribute('data-room') || 'Infants',
+        startDate: fd.get('startDate'),
+        allergies: fd.get('allergies'),
+        immunizationStatus: fd.get('immunizationStatus'),
+        primaryGuardianName: fd.get('primaryGuardianName'),
+        primaryPhone: fd.get('primaryPhone'),
+        primaryEmail: fd.get('primaryEmail'),
+        paymentSource: fd.get('paymentSource'),
+        pfccCaseNumber: fd.get('pfccCaseNumber'),
+        kinderConnectId: fd.get('kinderConnectId'),
+        pfccWeeklyCopayDollars: Number(fd.get('pfccWeeklyCopayDollars') || 0),
+        kioskPin: fd.get('kioskPin'),
+        emergencyContactName: fd.get('emergencyContactName'),
+        emergencyContactRel: fd.get('emergencyContactRel'),
+        emergencyContactPhone: fd.get('emergencyContactPhone'),
+        earliestDropOff: fd.get('earliestDropOff'),
+        latestPickUp: fd.get('latestPickUp'),
+        saturdayCare: fd.get('saturdayCare') === 'on',
+        eveningCareNeeded: fd.get('eveningCareNeeded') === 'on',
+      };
+
+      const res = await fetch('/api/enrollment', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (res.ok) {
+        msg.textContent = 'Scholar enrolled & signed attendance agreement saved! Reloading...';
+        msg.className = 'mb-4 p-3 rounded-xl text-sm font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+        msg.classList.remove('hidden');
+        setTimeout(() => location.reload(), 900);
+      } else {
+        msg.textContent = data.error || 'Error saving enrollment.';
+        msg.className = 'mb-4 p-3 rounded-xl text-sm font-bold bg-red-50 border border-red-200 text-red-900';
+        msg.classList.remove('hidden');
+      }
+    });
+  </script>
+</AppLayout>

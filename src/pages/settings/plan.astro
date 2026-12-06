@@ -1,0 +1,841 @@
+---
+import AppLayout from '@/layouts/AppLayout.astro';
+import { getDb } from '@/db';
+import { getOrgEntitlements, getSunlarkEdition, type AddonKey, type PlanKey } from '@/lib/entitlements';
+
+const memberRole = Astro.locals.memberRole;
+const isDirector = memberRole === 'owner' || memberRole === 'admin';
+if (!isDirector) {
+  return Astro.redirect(memberRole === 'parent' ? '/portal' : '/dashboard');
+}
+
+const org = Astro.locals.organization!;
+const runtimeEnv = Astro.locals.runtime.env;
+const edition = getSunlarkEdition(runtimeEnv);
+const isCloud = edition === 'cloud';
+const db = getDb(runtimeEnv.DB);
+const entitlements = await getOrgEntitlements(db, org.id, runtimeEnv);
+
+const rawHighlight = (Astro.url.searchParams.get('highlight') || '').toLowerCase();
+const highlightedAddon: AddonKey | null =
+  rawHighlight === 'sms'
+    ? 'sms'
+    : rawHighlight === 'vault'
+      ? 'vault'
+      : rawHighlight === 'autopay' || rawHighlight === 'tuition_autopay'
+        ? 'autopay'
+        : null;
+
+const checkoutParam = Astro.url.searchParams.get('checkout');
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
+  const gb = bytes / (1024 * 1024 * 1024);
+  if (gb >= 1) return `${gb.toFixed(gb >= 10 ? 0 : 2)} GB`;
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 0.1) return `${mb.toFixed(1)} MB`;
+  const kb = bytes / 1024;
+  return `${Math.max(1, Math.round(kb))} KB`;
+}
+
+function formatDate(iso: string | null): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+const storagePercent =
+  entitlements.storageQuotaBytes > 0
+    ? Math.min(100, Math.round((entitlements.storageUsedBytes / entitlements.storageQuotaBytes) * 100))
+    : 0;
+
+const smsEnabled = entitlements.addons.sms.enabled;
+const smsAllotment = entitlements.smsCreditsMonthlyAllotment;
+const smsRemaining = entitlements.smsCreditsRemaining;
+const smsPercent = smsAllotment > 0 ? Math.min(100, Math.round((smsRemaining / smsAllotment) * 100)) : 0;
+
+const statusBadge =
+  entitlements.billingState === 'active'
+    ? { label: 'Active Subscription', cls: 'bg-emerald-100 text-emerald-900 border border-emerald-200' }
+    : entitlements.billingState === 'trialing'
+      ? {
+          label: `14-Day Free Trial · Day ${entitlements.trialDayNumber} of ${entitlements.trialDaysTotal}`,
+          cls: entitlements.trialDayNumber >= 11
+            ? 'bg-amber-100 text-amber-950 border border-amber-300'
+            : 'bg-sl-infant text-sl-primary border border-sl-accent/25',
+        }
+      : entitlements.billingState === 'grace_period'
+        ? {
+            label: `Past Due · ${entitlements.graceDaysRemaining}d Compliance-Safe Grace`,
+            cls: 'bg-red-100 text-red-900 border border-red-300',
+          }
+        : {
+            label: 'Read-Only Billing Mode (Safety Active)',
+            cls: 'bg-red-100 text-red-900 border border-red-300',
+          };
+
+const planOptions: Array<{
+  key: PlanKey;
+  name: string;
+  price: string;
+  cadence: string;
+  badge?: string;
+  capacity: string;
+  summary: string;
+}> = [
+  {
+    key: 'starter_monthly',
+    name: 'Home Starter',
+    price: '$29',
+    cadence: '/month',
+    capacity: 'Up to 12 active children',
+    summary: 'Ideal for licensed Type B / small home daycares. Includes Ohio DCY compliance, Kiosk, Parent Portal & Email Magic Links.',
+  },
+  {
+    key: 'core_monthly',
+    name: 'Licensed Center Core',
+    price: '$79',
+    cadence: '/month',
+    badge: 'Most Popular',
+    capacity: 'Unlimited children & staff',
+    summary: 'Full multi-classroom Sunlark suite for licensed Ohio centers: live OAC ratios, PFCC/KinderConnect exports, payroll & books.',
+  },
+  {
+    key: 'core_annual',
+    name: 'Licensed Center Core (Annual)',
+    price: '$790',
+    cadence: '/year',
+    badge: 'Save 2 Months',
+    capacity: 'Unlimited children & staff',
+    summary: 'Everything in Licensed Center Core with predictable annual billing (2 months free compared to monthly).',
+  },
+];
+
+const addonCards: Array<{
+  key: AddonKey;
+  title: string;
+  price: string;
+  subtitle: string;
+  description: string;
+  bullets: string[];
+}> = [
+  {
+    key: 'sms',
+    title: 'Dedicated Center SMS',
+    price: '$29/mo',
+    subtitle: 'Dedicated A2P-ready number + monthly SMS credits',
+    description:
+      'Send parent SMS OTP login codes, weather closures, and late-pickup notices from a dedicated number without affecting other centers.',
+    bullets: [
+      'Monthly SMS credit allotment with 15% low-credit director alert',
+      'Automatic free Email Magic Link fallback if credits hit 0',
+      'Isolated sender reputation for reliable parent delivery',
+    ],
+  },
+  {
+    key: 'vault',
+    title: 'Encrypted Document Vault (10 GB)',
+    price: '$9/mo',
+    subtitle: 'AES-256-GCM R2 storage + audit trail',
+    description:
+      'Store immunization shot records, DCY 01236 health plans, custody orders, and staff CPR/BCI/FBI clearances encrypted at rest.',
+    bullets: [
+      '10 GB dedicated tenant storage quota on Cloudflare R2',
+      'AES-256-GCM encryption + per-document view/download audit logs',
+      'Role-scoped access for directors, staff, and parents',
+    ],
+  },
+  {
+    key: 'autopay',
+    title: 'Online Tuition Autopay',
+    price: 'Stripe Connect',
+    subtitle: 'Zero monthly platform fee · Parent-paid pass-through',
+    description:
+      'Let families pay weekly tuition and copays online by card or ACH directly into your center bank account via Stripe Connect Standard.',
+    bullets: [
+      'Zero monthly active-account fee (Stripe handles KYC & disputes)',
+      'Transparent parent-paid processing fee pass-through option',
+      'Auto-posts paid receipts directly to the Family Tuition Ledger',
+    ],
+  },
+];
+---
+
+<AppLayout title="Plan & Add-Ons" activeNav="settings">
+  <div class="flex flex-wrap items-end justify-between gap-4 mb-4">
+    <div>
+      <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">
+        {isCloud ? 'Subscription, Usage & Optional Add-Ons' : 'Open-Source Edition, Storage & Setup'}
+      </p>
+      <h1 class="text-2xl sm:text-3xl font-extrabold text-sl-primary mt-0.5">
+        {isCloud ? 'Plan & Add-Ons' : 'Self-Hosted Edition & Usage'}
+      </h1>
+    </div>
+    {isCloud && (
+      <button
+        id="btn-sync-plan"
+        type="button"
+        class="sl-btn-outline text-xs sm:text-sm"
+      >
+        ↻ Refresh Plan Status
+      </button>
+    )}
+  </div>
+
+  <!-- Settings Sub-Navigation -->
+  <nav aria-label="Settings sections" class="flex flex-wrap items-center gap-2 border-b border-sl-line pb-3 mb-6">
+    <a
+      href="/settings"
+      class="inline-flex items-center min-h-[44px] px-4 py-2 rounded-xl text-sm font-bold text-sl-muted bg-white border border-sl-line hover:text-sl-primary hover:bg-sl-infant/50 transition-colors"
+    >
+      Center Profile
+    </a>
+    <a
+      href="/settings/plan"
+      aria-current="page"
+      class="inline-flex items-center min-h-[44px] px-4 py-2 rounded-xl text-sm font-extrabold bg-sl-primary text-white shadow-xs"
+    >
+      Plan &amp; Add-Ons
+    </a>
+  </nav>
+
+  {!isCloud ? (
+    <>
+      <!-- Self-Hosted Open Source Edition Card + Setup Checklist -->
+      <section class="sl-card p-5 sm:p-6 mb-6" aria-labelledby="self-hosted-heading">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 border-b border-sl-line">
+          <div class="space-y-2 min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-extrabold bg-emerald-100 text-emerald-900 border border-emerald-200">
+                Active · No License Keys Required
+              </span>
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-sl-infant text-sl-primary border border-sl-accent/25">
+                AGPL-3.0
+              </span>
+            </div>
+            <h2 id="self-hosted-heading" class="text-xl sm:text-2xl font-extrabold text-sl-primary">
+              Sunlark Self-Hosted Edition (AGPL-3.0)
+            </h2>
+            <p class="text-xs sm:text-sm text-sl-muted max-w-3xl leading-relaxed">
+              Running on your own Cloudflare Workers, D1, and R2 infrastructure. All core operations—unlimited enrolled children &amp; staff, Front-Desk Kiosk, Live OAC Ratios, Emergency Binder, Family Circle, Encrypted Document Vault, and Double-Entry Books—are unlocked with zero subscription locks.
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+            <a href="/settings" class="sl-btn-primary text-xs sm:text-sm">
+              Center Profile &amp; Branding →
+            </a>
+            <a href="/docs" class="sl-btn-outline text-xs sm:text-sm">
+              Setup &amp; Video Guides
+            </a>
+          </div>
+        </div>
+
+        <div class="pt-5">
+          <h3 class="text-xs font-extrabold uppercase tracking-wider text-sl-accent mb-3">
+            Self-Hosted Instance Checklist
+          </h3>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs sm:text-sm">
+            <div class="rounded-2xl border border-sl-line bg-sl-canvas/50 p-4 space-y-1">
+              <div class="font-extrabold text-sl-primary">1. Cloudflare D1 &amp; R2 Storage</div>
+              <p class="text-xs text-sl-muted leading-relaxed">
+                Bind <code class="px-1 py-0.5 rounded bg-white border border-sl-line">DB</code> (D1) and <code class="px-1 py-0.5 rounded bg-white border border-sl-line">DOCS_BUCKET</code> (R2) in <code class="px-1 py-0.5 rounded bg-white border border-sl-line">wrangler.jsonc</code> so center logos, Today at School photos, and encrypted compliance documents persist across deploys.
+              </p>
+            </div>
+            <div class="rounded-2xl border border-sl-line bg-sl-canvas/50 p-4 space-y-1">
+              <div class="font-extrabold text-sl-primary">2. Auth &amp; Transactional Email</div>
+              <p class="text-xs text-sl-muted leading-relaxed">
+                Set <code class="px-1 py-0.5 rounded bg-white border border-sl-line">BETTER_AUTH_SECRET</code>, <code class="px-1 py-0.5 rounded bg-white border border-sl-line">APP_URL</code>, and <code class="px-1 py-0.5 rounded bg-white border border-sl-line">EMAIL_FROM</code> (plus <code class="px-1 py-0.5 rounded bg-white border border-sl-line">RESEND_API_KEY</code> or Cloudflare Email Routing) for free parent Email Magic Links.
+              </p>
+            </div>
+            <div class="rounded-2xl border border-sl-line bg-sl-canvas/50 p-4 space-y-1">
+              <div class="font-extrabold text-sl-primary">3. Optional SMS &amp; Vault Encryption</div>
+              <p class="text-xs text-sl-muted leading-relaxed">
+                Add <code class="px-1 py-0.5 rounded bg-white border border-sl-line">TWILIO_ACCOUNT_SID</code> / <code class="px-1 py-0.5 rounded bg-white border border-sl-line">TWILIO_AUTH_TOKEN</code> for parent SMS OTP codes, and <code class="px-1 py-0.5 rounded bg-white border border-sl-line">VAULT_MASTER_KEY</code> for AES-256-GCM document encryption at rest.
+              </p>
+            </div>
+            <div class="rounded-2xl border border-sl-line bg-sl-canvas/50 p-4 space-y-1">
+              <div class="font-extrabold text-sl-primary">4. Center Branding &amp; Kiosk Pairing</div>
+              <p class="text-xs text-sl-muted leading-relaxed">
+                Upload your center crest and set classroom tuition rates in <a href="/settings" class="underline font-bold text-sl-primary">Center Profile</a>, then pair a tablet for PIN check-in at <a href="/kiosk/" class="underline font-bold text-sl-primary">/kiosk</a>.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Self-Hosted Storage Meter -->
+      <section class="grid grid-cols-1 md:grid-cols-2 gap-5 mb-6" aria-label="Instance usage">
+        <div class="sl-card p-5">
+          <div class="flex items-center justify-between gap-2 mb-2">
+            <div>
+              <h2 class="text-base font-extrabold text-sl-primary">Photo &amp; Document Storage</h2>
+              <p class="text-xs text-sl-muted">Cloudflare R2 tenant media, logos &amp; compliance scans</p>
+            </div>
+            <span class="text-xs font-extrabold text-sl-primary whitespace-nowrap">
+              {formatBytes(entitlements.storageUsedBytes)} / {formatBytes(entitlements.storageQuotaBytes)}
+            </span>
+          </div>
+          <div
+            role="progressbar"
+            aria-label="Storage used"
+            aria-valuenow={storagePercent}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            class="w-full h-3 rounded-full bg-sl-line/70 overflow-hidden mt-3"
+          >
+            <div
+              class:list={[
+                'h-full rounded-full transition-all',
+                storagePercent >= 85 ? 'bg-red-600' : storagePercent >= 70 ? 'bg-amber-500' : 'bg-sl-accent',
+              ]}
+              style={`width: ${storagePercent}%`}
+            />
+          </div>
+          <div class="mt-2 flex items-center justify-between text-[11px] text-sl-muted">
+            <span>{storagePercent}% of self-hosted soft meter ({formatBytes(entitlements.storageQuotaBytes)})</span>
+            <span>All Vault &amp; Media features unlocked</span>
+          </div>
+        </div>
+
+        <div class="sl-card p-5 flex flex-col justify-between">
+          <div>
+            <h2 class="text-base font-extrabold text-sl-primary">Parent Sign-In &amp; Integrations</h2>
+            <p class="text-xs text-sl-muted mt-1 leading-relaxed">
+              Email Magic Links are enabled by default for all families. Optional Twilio SMS and AES-256-GCM Document Vault encryption are controlled directly via your Wrangler environment secrets with no add-on fees.
+            </p>
+          </div>
+          <div class="mt-3 flex flex-wrap gap-2 text-[11px] font-bold">
+            <span class="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-200">
+              Unlimited Children &amp; Staff
+            </span>
+            <span class="px-2.5 py-1 rounded-full bg-sl-infant text-sl-primary border border-sl-accent/20">
+              Document Vault Unlocked
+            </span>
+            <span class="px-2.5 py-1 rounded-full bg-sl-infant text-sl-primary border border-sl-accent/20">
+              BYO Twilio / Resend / R2
+            </span>
+          </div>
+        </div>
+      </section>
+    </>
+  ) : (
+    <>
+  {checkoutParam === 'success' && (
+    <div
+      role="status"
+      aria-live="polite"
+      class="mb-5 p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-950 text-xs sm:text-sm flex flex-wrap items-center justify-between gap-3"
+    >
+      <div>
+        <strong class="font-extrabold">Checkout completed!</strong> We are syncing your updated plan with Stripe now. If it has not updated yet, click <em>Refresh Plan Status</em>.
+      </div>
+    </div>
+  )}
+
+  {checkoutParam === 'canceled' && (
+    <div
+      role="status"
+      aria-live="polite"
+      class="mb-5 p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 text-xs sm:text-sm"
+    >
+      Checkout was canceled — no charges were made and your current plan remains unchanged.
+    </div>
+  )}
+
+  <div id="plan-alert" role="alert" aria-live="assertive" class="hidden mb-5 p-4 rounded-2xl text-xs sm:text-sm font-bold"></div>
+
+  <!-- 1. Current Plan & Trial/Grace Status Card -->
+  <section class="sl-card p-5 sm:p-6 mb-6" aria-labelledby="current-plan-heading">
+    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-5 pb-5 border-b border-sl-line">
+      <div class="min-w-0 space-y-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class:list={['inline-flex items-center px-3 py-1 rounded-full text-xs font-extrabold', statusBadge.cls]}>
+            {statusBadge.label}
+          </span>
+          {entitlements.cancelAtPeriodEnd && (
+            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-100 text-amber-900 border border-amber-200">
+              Cancels at Period End
+            </span>
+          )}
+        </div>
+
+        <h2 id="current-plan-heading" class="text-xl sm:text-2xl font-extrabold text-sl-primary">
+          {entitlements.planName}
+        </h2>
+
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:text-sm text-sl-muted">
+          <span>
+            <strong class="text-sl-ink">Capacity:</strong>{' '}
+            {entitlements.maxActiveChildren ? `Up to ${entitlements.maxActiveChildren} active children` : 'Unlimited children & staff'}
+          </span>
+          {entitlements.isTrialing && entitlements.trialEndsAt && (
+            <span>
+              <strong class="text-sl-ink">Trial Ends:</strong> {formatDate(entitlements.trialEndsAt)} ({entitlements.trialDaysRemaining}d remaining)
+            </span>
+          )}
+          {!entitlements.isTrialing && entitlements.currentPeriodEnd && (
+            <span>
+              <strong class="text-sl-ink">Current Period Ends:</strong> {formatDate(entitlements.currentPeriodEnd)}
+            </span>
+          )}
+          {entitlements.isInGracePeriod && entitlements.gracePeriodEndsAt && (
+            <span class="text-red-800 font-semibold">
+              Grace Period Ends: {formatDate(entitlements.gracePeriodEndsAt)}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+        {entitlements.hasStripeCustomer ? (
+          <button
+            id="btn-manage-billing"
+            type="button"
+            class="sl-btn-primary text-xs sm:text-sm"
+          >
+            Manage Billing &amp; Invoices →
+          </button>
+        ) : (
+          <button
+            type="button"
+            data-checkout-plan="core_monthly"
+            class="sl-btn-sun text-xs sm:text-sm"
+          >
+            Activate Plan with Stripe →
+          </button>
+        )}
+        <button
+          type="button"
+          data-sync-trigger="true"
+          class="sl-btn-outline text-xs sm:text-sm"
+        >
+          Refresh Plan Status
+        </button>
+      </div>
+    </div>
+
+    <!-- Plan Selector Grid -->
+    <div class="pt-5">
+      <h3 class="text-xs font-extrabold uppercase tracking-wider text-sl-accent mb-3">
+        Choose or Switch Core Plan
+      </h3>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {planOptions.map((plan) => {
+          const isCurrent = entitlements.planKey === plan.key && entitlements.billingState === 'active';
+          return (
+            <div
+              class:list={[
+                'rounded-2xl border p-4 sm:p-5 flex flex-col justify-between gap-4 transition-colors',
+                isCurrent
+                  ? 'border-2 border-sl-primary bg-sl-infant/40'
+                  : 'border-sl-line bg-sl-canvas/40 hover:bg-white',
+              ]}
+            >
+              <div>
+                <div class="flex items-center justify-between gap-2 mb-1.5">
+                  <span class="font-extrabold text-sl-primary text-base">{plan.name}</span>
+                  {isCurrent ? (
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-sl-primary text-white">
+                      Current
+                    </span>
+                  ) : plan.badge ? (
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-sl-sun/80 text-sl-primary">
+                      {plan.badge}
+                    </span>
+                  ) : null}
+                </div>
+                <div class="flex items-baseline gap-1 mt-1">
+                  <span class="text-2xl font-extrabold text-sl-primary">{plan.price}</span>
+                  <span class="text-xs font-semibold text-sl-muted">{plan.cadence}</span>
+                </div>
+                <div class="text-xs font-bold text-sl-accent mt-1">{plan.capacity}</div>
+                <p class="text-xs text-sl-muted mt-2 leading-relaxed">{plan.summary}</p>
+              </div>
+
+              <button
+                type="button"
+                data-checkout-plan={plan.key}
+                disabled={isCurrent}
+                class:list={[
+                  'w-full text-xs sm:text-sm',
+                  isCurrent
+                    ? 'sl-btn-outline opacity-60 cursor-not-allowed'
+                    : plan.key === 'core_monthly'
+                      ? 'sl-btn-primary'
+                      : 'sl-btn-outline',
+                ]}
+              >
+                {isCurrent ? 'Active Plan' : `Select ${plan.name}`}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Storage & SMS Credit Usage Meters -->
+  <section class="grid grid-cols-1 md:grid-cols-2 gap-5 mb-6" aria-label="Usage meters">
+    <div class="sl-card p-5">
+      <div class="flex items-center justify-between gap-2 mb-2">
+        <div>
+          <h2 class="text-base font-extrabold text-sl-primary">Photo &amp; Document Vault Storage</h2>
+          <p class="text-xs text-sl-muted">Cloudflare R2 per-tenant encrypted media &amp; compliance scans</p>
+        </div>
+        <span class="text-xs font-extrabold text-sl-primary whitespace-nowrap">
+          {formatBytes(entitlements.storageUsedBytes)} / {formatBytes(entitlements.storageQuotaBytes)}
+        </span>
+      </div>
+      <div
+        role="progressbar"
+        aria-label="Storage used"
+        aria-valuenow={storagePercent}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        class="w-full h-3 rounded-full bg-sl-line/70 overflow-hidden mt-3"
+      >
+        <div
+          class:list={[
+            'h-full rounded-full transition-all',
+            storagePercent >= 85 ? 'bg-red-600' : storagePercent >= 70 ? 'bg-amber-500' : 'bg-sl-accent',
+          ]}
+          style={`width: ${storagePercent}%`}
+        />
+      </div>
+      <div class="mt-2 flex items-center justify-between text-[11px] text-sl-muted">
+        <span>{storagePercent}% of current quota used</span>
+        <span>{entitlements.addons.vault.enabled ? 'Encrypted Vault 10 GB Active' : 'Base Storage Included'}</span>
+      </div>
+    </div>
+
+    <div class="sl-card p-5">
+      <div class="flex items-center justify-between gap-2 mb-2">
+        <div>
+          <h2 class="text-base font-extrabold text-sl-primary">SMS Credit Balance</h2>
+          <p class="text-xs text-sl-muted">Email Magic Link parent login is always free &amp; unlimited</p>
+        </div>
+        <span class="text-xs font-extrabold text-sl-primary whitespace-nowrap">
+          {smsEnabled ? `${smsRemaining} / ${smsAllotment} credits` : 'Email Magic Link (Free)'}
+        </span>
+      </div>
+      <div
+        role="progressbar"
+        aria-label="SMS credits remaining"
+        aria-valuenow={smsEnabled ? smsPercent : 0}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        class="w-full h-3 rounded-full bg-sl-line/70 overflow-hidden mt-3"
+      >
+        <div
+          class:list={[
+            'h-full rounded-full transition-all',
+            !smsEnabled
+              ? 'bg-sl-line'
+              : entitlements.smsLowCreditWarning
+                ? 'bg-amber-500'
+                : 'bg-emerald-600',
+          ]}
+          style={`width: ${smsEnabled ? smsPercent : 0}%`}
+        />
+      </div>
+      <div class="mt-2 text-[11px] text-sl-muted">
+        {!smsEnabled ? (
+          <span>Dedicated SMS add-on is not enabled. Parents sign in cleanly via free Email Magic Links.</span>
+        ) : entitlements.smsLowCreditWarning ? (
+          <span class="text-amber-900 font-bold">
+            Low SMS credits ({smsRemaining} left). At 0 credits, parent login automatically falls back to Email Magic Links.
+          </span>
+        ) : (
+          <span>{smsRemaining} SMS credits remaining this billing cycle.</span>
+        )}
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. Add-On Store -->
+  <section class="mb-6" aria-labelledby="addon-store-heading">
+    <div class="flex flex-wrap items-end justify-between gap-2 mb-3">
+      <div>
+        <h2 id="addon-store-heading" class="text-xl font-extrabold text-sl-primary">Add-On Store</h2>
+        <p class="text-xs sm:text-sm text-sl-muted">
+          Add optional capabilities only when your center needs them. Cancel any add-on anytime.
+        </p>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+      {addonCards.map((addon) => {
+        const state = entitlements.addons[addon.key];
+        const isHighlighted = highlightedAddon === addon.key;
+        return (
+          <article
+            id={`addon-${addon.key}`}
+            class:list={[
+              'sl-card p-5 sm:p-6 flex flex-col justify-between gap-4 transition-all',
+              isHighlighted && 'ring-2 ring-sl-accent border-sl-accent bg-sl-infant/30',
+            ]}
+          >
+            <div>
+              <div class="flex items-center justify-between gap-2 mb-2">
+                <span
+                  class:list={[
+                    'inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-extrabold uppercase tracking-wider',
+                    state.enabled
+                      ? 'bg-emerald-100 text-emerald-900 border border-emerald-200'
+                      : 'bg-sl-infant text-sl-primary border border-sl-accent/20',
+                  ]}
+                >
+                  {state.enabled ? 'Active' : 'Add-On'}
+                </span>
+                <span class="text-sm font-extrabold text-sl-primary">{addon.price}</span>
+              </div>
+
+              <h3 class="text-lg font-extrabold text-sl-primary">{addon.title}</h3>
+              <p class="text-xs font-semibold text-sl-accent mt-0.5">{addon.subtitle}</p>
+              <p class="text-xs sm:text-sm text-sl-ink/90 mt-2.5 leading-relaxed">{addon.description}</p>
+
+              <ul class="mt-3 space-y-1.5 text-xs text-sl-muted">
+                {addon.bullets.map((b) => (
+                  <li class="flex items-start gap-2">
+                    <span class="text-sl-accent font-extrabold" aria-hidden="true">✓</span>
+                    <span>{b}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div class="pt-2">
+              {state.enabled ? (
+                <button
+                  type="button"
+                  data-manage-portal="true"
+                  class="sl-btn-outline w-full text-xs sm:text-sm"
+                >
+                  Manage in Billing Portal
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-checkout-addon={addon.key}
+                  class="sl-btn-primary w-full text-xs sm:text-sm"
+                >
+                  Enable {addon.title} →
+                </button>
+              )}
+            </div>
+          </article>
+        );
+      })}
+    </div>
+  </section>
+    </>
+  )}
+
+  <!-- 4. Explicit "Always Available for Child Safety" Card -->
+  <section
+    class="sl-card p-5 sm:p-6 border-2 border-emerald-200 bg-gradient-to-r from-emerald-50/70 via-white to-sl-infant/40"
+    aria-labelledby="safety-guarantee-heading"
+  >
+    <div class="flex flex-col md:flex-row md:items-start justify-between gap-4">
+      <div class="space-y-1.5 max-w-3xl">
+        <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-extrabold uppercase tracking-wider bg-emerald-100 text-emerald-900 border border-emerald-200">
+          Compliance-Safe Guarantee
+        </span>
+        <h2 id="safety-guarantee-heading" class="text-lg sm:text-xl font-extrabold text-sl-primary">
+          Always Available for Child Safety
+        </h2>
+        <p class="text-xs sm:text-sm text-sl-ink/90 leading-relaxed">
+          Child safety and Ohio DCY licensing readiness are never held hostage by an expired credit card or canceled subscription. Even during a billing grace period or read-only mode, these four critical tools stay <strong>100% unlocked</strong>:
+        </p>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-4">
+      <a
+        href="/kiosk/"
+        target="_blank"
+        class="flex flex-col justify-between p-3.5 rounded-xl bg-white border border-emerald-200/80 hover:border-sl-accent transition-colors min-h-[44px]"
+      >
+        <div class="font-extrabold text-sm text-sl-primary">Front Desk Kiosk</div>
+        <div class="text-xs text-sl-muted mt-1">Sign children in &amp; out anytime ↗</div>
+      </a>
+
+      <a
+        href="/attendance"
+        class="flex flex-col justify-between p-3.5 rounded-xl bg-white border border-emerald-200/80 hover:border-sl-accent transition-colors min-h-[44px]"
+      >
+        <div class="font-extrabold text-sm text-sl-primary">Live Classroom Ratios</div>
+        <div class="text-xs text-sl-muted mt-1">Real-time headcounts &amp; OAC ratios →</div>
+      </a>
+
+      <a
+        href="/emergency-binder"
+        class="flex flex-col justify-between p-3.5 rounded-xl bg-white border border-emerald-200/80 hover:border-sl-accent transition-colors min-h-[44px]"
+      >
+        <div class="font-extrabold text-sm text-sl-primary">Emergency Binder</div>
+        <div class="text-xs text-sl-muted mt-1">Evacuation rosters &amp; EMS cards →</div>
+      </a>
+
+      <a
+        href="/api/tenant/export-archive"
+        class="flex flex-col justify-between p-3.5 rounded-xl bg-white border border-emerald-200/80 hover:border-sl-accent transition-colors min-h-[44px]"
+      >
+        <div class="font-extrabold text-sm text-sl-primary">12-Month Export</div>
+        <div class="text-xs text-sl-muted mt-1">Download full JSON archive ↓</div>
+      </a>
+    </div>
+  </section>
+
+  {isCloud && (
+  <script>
+    const alertBox = document.getElementById('plan-alert');
+
+    function showAlert(message: string, kind: 'error' | 'success' | 'info') {
+      if (!alertBox) return;
+      alertBox.textContent = message;
+      alertBox.className =
+        kind === 'success'
+          ? 'mb-5 p-4 rounded-2xl text-xs sm:text-sm font-bold bg-emerald-50 border border-emerald-200 text-emerald-950'
+          : kind === 'info'
+            ? 'mb-5 p-4 rounded-2xl text-xs sm:text-sm font-bold bg-amber-50 border border-amber-200 text-amber-950'
+            : 'mb-5 p-4 rounded-2xl text-xs sm:text-sm font-bold bg-red-50 border border-red-200 text-red-950';
+      alertBox.classList.remove('hidden');
+      alertBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    async function setLoading(btn: HTMLButtonElement, loadingLabel: string, fn: () => Promise<void>) {
+      const original = btn.textContent || '';
+      btn.disabled = true;
+      btn.textContent = loadingLabel;
+      try {
+        await fn();
+      } finally {
+        btn.disabled = false;
+        btn.textContent = original;
+      }
+    }
+
+    async function startCheckout(payload: { planKey?: string; addonKey?: string }, btn: HTMLButtonElement) {
+      await setLoading(btn, 'Opening Stripe Checkout...', async () => {
+        const res = await fetch('/api/saas/checkout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...payload,
+            successPath: '/settings/plan?checkout=success',
+            cancelPath: '/settings/plan?checkout=canceled',
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          url?: string;
+          error?: string;
+          code?: string;
+        };
+        if (res.ok && data.url) {
+          window.location.href = data.url;
+          return;
+        }
+        if (res.status === 503 || data.code === 'STRIPE_NOT_CONFIGURED') {
+          showAlert(
+            'Stripe billing is not yet configured in this environment. Contact support or set STRIPE_SECRET_KEY to enable self-serve checkout.',
+            'info',
+          );
+          return;
+        }
+        showAlert(data.error || 'Unable to start checkout. Please try again.', 'error');
+      });
+    }
+
+    async function openPortal(btn: HTMLButtonElement) {
+      await setLoading(btn, 'Opening Billing Portal...', async () => {
+        const res = await fetch('/api/saas/portal', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ returnPath: '/settings/plan' }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          url?: string;
+          error?: string;
+          code?: string;
+        };
+        if (res.ok && data.url) {
+          window.location.href = data.url;
+          return;
+        }
+        if (res.status === 503 || data.code === 'STRIPE_NOT_CONFIGURED') {
+          showAlert(
+            'Stripe Billing Portal is not yet configured in this environment.',
+            'info',
+          );
+          return;
+        }
+        showAlert(data.error || 'Unable to open Stripe Billing Portal.', 'error');
+      });
+    }
+
+    async function syncSubscription(btn?: HTMLButtonElement) {
+      const run = async () => {
+        const res = await fetch('/api/saas/sync-subscription', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          synced?: boolean;
+          error?: string;
+        };
+        if (res.ok) {
+          showAlert('Plan status refreshed from billing records! Reloading...', 'success');
+          setTimeout(() => window.location.reload(), 650);
+          return;
+        }
+        showAlert(data.error || 'Could not refresh plan status right now.', 'error');
+      };
+
+      if (btn) {
+        await setLoading(btn, 'Refreshing...', run);
+      } else {
+        await run();
+      }
+    }
+
+    document.querySelectorAll<HTMLButtonElement>('[data-checkout-plan]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const planKey = btn.getAttribute('data-checkout-plan');
+        if (planKey) void startCheckout({ planKey }, btn);
+      });
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('[data-checkout-addon]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const addonKey = btn.getAttribute('data-checkout-addon');
+        if (addonKey) void startCheckout({ addonKey }, btn);
+      });
+    });
+
+    const portalBtn = document.getElementById('btn-manage-billing') as HTMLButtonElement | null;
+    portalBtn?.addEventListener('click', () => void openPortal(portalBtn));
+
+    document.querySelectorAll<HTMLButtonElement>('[data-manage-portal]').forEach((btn) => {
+      btn.addEventListener('click', () => void openPortal(btn));
+    });
+
+    const syncBtn = document.getElementById('btn-sync-plan') as HTMLButtonElement | null;
+    syncBtn?.addEventListener('click', () => void syncSubscription(syncBtn));
+
+    document.querySelectorAll<HTMLButtonElement>('[data-sync-trigger]').forEach((btn) => {
+      btn.addEventListener('click', () => void syncSubscription(btn));
+    });
+
+    // Scroll highlighted add-on into view when linked from EntitlementGate
+    const params = new URLSearchParams(window.location.search);
+    const hl = (params.get('highlight') || '').toLowerCase();
+    const mappedHl = hl === 'tuition_autopay' ? 'autopay' : hl;
+    if (mappedHl) {
+      const card = document.getElementById(`addon-${mappedHl}`);
+      card?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  </script>
+  )}
+</AppLayout>

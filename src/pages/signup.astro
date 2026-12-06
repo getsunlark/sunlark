@@ -1,0 +1,65 @@
+---
+import AppLayout from '@/layouts/AppLayout.astro';
+---
+
+<AppLayout title="Create Account" fullScreen={true} pwaMode="portal">
+  <div class="min-h-screen bg-gradient-to-br from-sl-canvas via-white to-sl-infant flex items-center justify-center p-4">
+    <div class="w-full max-w-md sl-card p-8 shadow-xl">
+      <div class="text-center mb-6">
+        <img src="/assets/sunlark-icon.svg" alt="Sunlark" class="h-14 w-14 mx-auto mb-3 rounded-2xl shadow-xs" />
+        <h1 class="text-2xl font-extrabold text-sl-primary">Create Your Sunlark Account</h1>
+        <p class="text-xs text-sl-muted mt-1">Sunlark · Set up your center in 5 minutes</p>
+      </div>
+
+      <div id="signup-err" class="hidden mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-900 text-xs font-bold"></div>
+
+      <form id="signup-form" class="space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-sl-muted mb-1">Your Full Name</label>
+          <input name="name" required class="sl-input" placeholder="e.g., Hannah Reed" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-sl-muted mb-1">Work Email Address</label>
+          <input name="email" type="email" required autocomplete="email" class="sl-input" placeholder="admin@yourcenter.com" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-sl-muted mb-1">Password (min 8 characters)</label>
+          <input name="password" type="password" required minlength="8" autocomplete="new-password" class="sl-input" placeholder="••••••••" />
+        </div>
+        <button type="submit" class="sl-btn-sun w-full py-3 text-sm">Create Account &amp; Configure Center →</button>
+      </form>
+
+      <div class="mt-6 pt-4 border-t border-sl-line text-center text-xs text-sl-muted">
+        Already have an account? <a href="/login" class="font-bold text-sl-accent hover:underline">Sign in</a>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const form = document.getElementById('signup-form') as HTMLFormElement | null;
+    const errEl = document.getElementById('signup-err');
+
+    form?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      errEl?.classList.add('hidden');
+      const fd = new FormData(form);
+
+      const res = await fetch('/api/auth/sign-up/email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: String(fd.get('name') || '').trim(),
+          email: String(fd.get('email') || '').trim().toLowerCase(),
+          password: String(fd.get('password') || ''),
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+      if (res.ok) {
+        location.href = '/onboarding';
+      } else if (errEl) {
+        errEl.textContent = data.message || data.error || 'Could not create account.';
+        errEl.classList.remove('hidden');
+      }
+    });
+  </script>
+</AppLayout>

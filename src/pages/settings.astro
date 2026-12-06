@@ -1,0 +1,521 @@
+---
+import { desc, eq } from 'drizzle-orm';
+import AppLayout from '@/layouts/AppLayout.astro';
+import { getDb } from '@/db';
+import { families, kioskDevices, member, user } from '@/db/schema';
+import { getOrgInitials, resolveTenantAccent } from '@/lib/brand';
+
+const org = Astro.locals.organization!;
+const settings = Astro.locals.tenantSettings!;
+const db = getDb(Astro.locals.runtime.env.DB);
+
+const [devices, orgMembers, orgFamilies] = await Promise.all([
+  db
+    .select()
+    .from(kioskDevices)
+    .where(eq(kioskDevices.organizationId, org.id))
+    .orderBy(desc(kioskDevices.createdAt)),
+  db
+    .select({ member, user })
+    .from(member)
+    .innerJoin(user, eq(member.userId, user.id))
+    .where(eq(member.organizationId, org.id)),
+  db.select().from(families).where(eq(families.organizationId, org.id)),
+]);
+
+const publicEnrollUrl = `${Astro.url.origin}/enroll/${org.slug}`;
+const publicApplyUrl = `${Astro.url.origin}/apply/${org.slug}`;
+const kioskUrl = `${Astro.url.origin}/kiosk/`;
+const currentLogoUrl = settings.logoUrl?.trim() || org.logo?.trim() || '';
+const orgInitials = getOrgInitials(org.name);
+const tenantAccent = resolveTenantAccent(settings.primaryColor);
+---
+
+<AppLayout title="Settings, Kiosk Tablets & Team" activeNav="settings">
+  <div class="flex flex-wrap items-end justify-between gap-4 mb-4">
+    <div>
+      <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">Multi-Tenant Configuration &amp; Zero-Trust Kiosk Control</p>
+      <h1 class="text-2xl sm:text-3xl font-extrabold text-sl-primary mt-0.5">Center Settings, Kiosk Tablets &amp; Portal Access</h1>
+    </div>
+    <a href="/onboarding" class="sl-btn-outline text-sm">+ Add Another Center Location</a>
+  </div>
+
+  <!-- Settings Sub-Navigation -->
+  <nav aria-label="Settings sections" class="flex flex-wrap items-center gap-2 border-b border-sl-line pb-3 mb-6">
+    <a
+      href="/settings"
+      aria-current="page"
+      class="inline-flex items-center min-h-[44px] px-4 py-2 rounded-xl text-sm font-extrabold bg-sl-primary text-white shadow-xs"
+    >
+      Center Profile
+    </a>
+    <a
+      href="/settings/plan"
+      class="inline-flex items-center min-h-[44px] px-4 py-2 rounded-xl text-sm font-bold text-sl-muted bg-white border border-sl-line hover:text-sl-primary hover:bg-sl-infant/50 transition-colors"
+    >
+      Plan &amp; Add-Ons
+    </a>
+  </nav>
+
+  <!-- Quick Shareable Links -->
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+    <div class="sl-card p-5 bg-sl-infant/40">
+      <div class="text-xs font-extrabold uppercase tracking-wider text-sl-accent">Public Online Enrollment Link</div>
+      <p class="text-xs text-sl-muted mt-1">Share with families. Submitted applications land in your Enrollment Review Queue.</p>
+      <div class="mt-2 flex items-center gap-2">
+        <input readonly value={publicEnrollUrl} class="sl-input text-xs font-mono bg-white" />
+        <a href={`/enroll/${org.slug}`} target="_blank" class="sl-btn-primary text-xs whitespace-nowrap">Open ↗</a>
+      </div>
+    </div>
+
+    <div class="sl-card p-5 bg-sl-preschool/50">
+      <div class="text-xs font-extrabold uppercase tracking-wider text-sl-primary">Public Employment Application</div>
+      <p class="text-xs text-sl-muted mt-1">Share with job candidates (excludes SSN/medical). Lands in Staff Hiring Pipeline.</p>
+      <div class="mt-2 flex items-center gap-2">
+        <input readonly value={publicApplyUrl} class="sl-input text-xs font-mono bg-white" />
+        <a href={`/apply/${org.slug}`} target="_blank" class="sl-btn-primary text-xs whitespace-nowrap">Open ↗</a>
+      </div>
+    </div>
+
+    <div class="sl-card p-5 bg-sl-toddler/40">
+      <div class="text-xs font-extrabold uppercase tracking-wider text-sl-primary">Dedicated Front Desk Kiosk PWA</div>
+      <p class="text-xs text-sl-muted mt-1">Open on front-desk iPad/Android tablet, tap <em>Add to Home Screen</em>, and pair below.</p>
+      <div class="mt-2 flex items-center gap-2">
+        <input readonly value={kioskUrl} class="sl-input text-xs font-mono bg-white" />
+        <a href="/kiosk/" target="_blank" class="sl-btn-sun text-xs whitespace-nowrap">Open Kiosk ↗</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Ohio DCY Physical Backup & Outage Readiness (OAC 5180:2-12-15 / -16 / -18) -->
+  <section class="sl-card p-5 mb-6 border-2 border-red-200 bg-gradient-to-r from-red-50/60 via-white to-sl-infant/40 flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <div class="min-w-0">
+      <p class="text-[11px] font-extrabold uppercase tracking-widest text-red-700">
+        Ohio OAC 5180:2-12-15 · 5180:2-12-16 · 5180:2-12-18 Physical Backup
+      </p>
+      <h2 class="text-base font-extrabold text-sl-primary mt-0.5">
+        Emergency Grab-and-Go Binder &amp; 12-Month Compliance Archive
+      </h2>
+      <p class="text-xs text-sl-muted mt-1 max-w-2xl">
+        Print your weekly classroom evacuation rosters (Name + DOB + Allergies + pen-and-paper outage sign-in boxes) and tear-out DCY 01234 EMS cards for each classroom’s Go-Bag, or download a local 12-month retention backup.
+      </p>
+    </div>
+    <div class="flex flex-wrap gap-2 shrink-0">
+      <a href="/emergency-binder" class="sl-btn-primary text-xs px-3.5">
+        🖨 Open Emergency Binder
+      </a>
+      <a href="/api/tenant/export-archive" class="sl-btn-outline text-xs px-3.5">
+        Download Compliance Archive (.JSON)
+      </a>
+    </div>
+  </section>
+
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+    <!-- Zero-Trust Kiosk Device Management -->
+    <section class="sl-card p-6">
+      <h2 class="text-lg font-extrabold text-sl-primary mb-1">Front Desk Kiosk Tablets</h2>
+      <p class="text-xs text-sl-muted mb-4">
+        Generate a one-time 8-character code (valid 15 minutes) to pair a tablet. Revoke any tablet immediately if lost or replaced.
+      </p>
+
+      <div id="pair-code-box" role="status" aria-live="polite" class="hidden mb-4 p-4 rounded-xl bg-sl-primary text-white text-center">
+        <div class="text-xs uppercase tracking-wider text-sl-sun font-bold">One-Time Tablet Pairing Code (Valid 15 min)</div>
+        <div id="pair-code-val" class="text-3xl font-extrabold tracking-widest mt-1"></div>
+        <div class="text-[11px] text-purple-200 mt-1">Type this code on the tablet at <code>/kiosk/</code></div>
+      </div>
+
+      <form id="create-kiosk-form" class="flex gap-2 mb-5">
+        <input name="deviceName" required class="sl-input flex-1" placeholder="e.g., Front Lobby iPad" />
+        <button type="submit" class="sl-btn-primary text-xs whitespace-nowrap">Generate Pairing Code</button>
+      </form>
+
+      <div class="space-y-2">
+        {devices.length === 0 ? (
+          <p class="text-xs text-sl-muted py-4 text-center">No kiosk tablets paired yet.</p>
+        ) : (
+          devices.map((dev) => (
+            <div class="flex items-center justify-between gap-2 p-3 rounded-xl bg-sl-canvas border border-sl-line text-xs">
+              <div>
+                <div class="font-extrabold text-sl-primary">{dev.deviceName}</div>
+                <div class="text-sl-muted">
+                  {dev.isRevoked
+                    ? 'Revoked'
+                    : dev.pairedAt
+                      ? `Paired · Last seen ${dev.lastSeenAt?.slice(0, 16).replace('T', ' ') ?? 'just now'}`
+                      : 'Awaiting pairing code entry'}
+                </div>
+              </div>
+              {!dev.isRevoked && (
+                <button
+                  data-revoke={dev.id}
+                  data-device-name={dev.deviceName}
+                  type="button"
+                  class="min-h-[44px] px-3 py-2 rounded-lg text-xs font-bold text-red-700 hover:bg-red-50 hover:underline cursor-pointer inline-flex items-center justify-center shrink-0"
+                >
+                  Revoke
+                </button>
+              )}
+            </div>
+          ))
+        )}
+      </div>
+    </section>
+
+    <!-- Provision Parent Portal & Staff Logins -->
+    <section class="sl-card p-6">
+      <h2 class="text-lg font-extrabold text-sl-primary mb-1">Portal Users (Admins, Staff &amp; Parents)</h2>
+      <p class="text-xs text-sl-muted mb-4">
+        Create a login for a parent (linked to their family so they can install the Parent Portal PWA) or another administrator/staff member.
+      </p>
+
+      <div id="member-msg" role="alert" aria-live="assertive" class="hidden mb-3 p-3 rounded-xl text-xs font-bold"></div>
+
+      <form id="member-form" class="space-y-3 mb-5">
+        <div class="grid grid-cols-2 gap-2">
+          <input name="name" required class="sl-input" placeholder="Full Name" />
+          <input name="email" type="email" required class="sl-input" placeholder="Email Address" />
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <input name="password" type="password" required minlength="8" class="sl-input" placeholder="Temp Password (8+ chars)" />
+          <select name="role" id="member-role" class="sl-input">
+            <option value="parent">Parent (Portal Only)</option>
+            <option value="staff">Staff</option>
+            <option value="admin">Administrator</option>
+          </select>
+        </div>
+        <div id="family-link-wrap">
+          <label class="block text-[11px] font-bold text-sl-muted mb-1">Link to Family Record (for Parent Portal)</label>
+          <select name="familyId" class="sl-input">
+            <option value="">— Select Family —</option>
+            {orgFamilies.map((f) => (
+              <option value={f.id}>{f.primaryGuardianName} ({f.primaryPhone})</option>
+            ))}
+          </select>
+        </div>
+        <button type="submit" class="sl-btn-primary w-full py-2.5 text-xs">Create &amp; Link Account</button>
+      </form>
+
+      <div class="space-y-1.5 border-t border-sl-line pt-3">
+        {orgMembers.map(({ member: m, user: u }) => (
+          <div class="flex items-center justify-between text-xs py-1">
+            <div>
+              <strong class="text-sl-primary">{u.name}</strong> <span class="text-sl-muted">({u.email})</span>
+            </div>
+            <span class="uppercase text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-sl-infant text-sl-primary">{m.role}</span>
+          </div>
+        ))}
+      </div>
+    </section>
+  </div>
+
+  <!-- Center Identity & Branding -->
+  <section class="sl-card p-6 mb-6">
+    <h2 class="text-lg font-extrabold text-sl-primary mb-1">Center Identity &amp; Branding</h2>
+    <p class="text-xs text-sl-muted mb-4">
+      Customize how your center appears across the director dashboard, parent portal, enrollment links, and front-desk kiosk.
+    </p>
+
+    <div class="rounded-xl border border-sl-line bg-sl-canvas/60 p-4 sm:p-5">
+      <div class="flex flex-col sm:flex-row sm:items-center gap-4">
+        <div class="shrink-0 flex items-center justify-center w-20 h-20 rounded-2xl border border-sl-line bg-white overflow-hidden">
+          <img
+            id="logo-preview-img"
+            src={currentLogoUrl || undefined}
+            alt={`${org.name} logo`}
+            class:list={['h-full w-full object-contain p-1.5', !currentLogoUrl && 'hidden']}
+          />
+          <div
+            id="logo-preview-monogram"
+            style={`background-color: ${tenantAccent}`}
+            class:list={[
+              'w-12 h-12 rounded-xl flex items-center justify-center text-sl-sun font-extrabold text-base',
+              currentLogoUrl && 'hidden',
+            ]}
+            aria-hidden="true"
+          >
+            {orgInitials}
+          </div>
+        </div>
+
+        <div class="flex-1 min-w-0">
+          <h3 class="text-sm font-extrabold text-sl-primary">Center Logo</h3>
+          <p class="text-xs text-sl-muted mt-0.5 mb-3">
+            Upload a PNG, JPEG, or WebP crest (max 512 KB). Remove it anytime to fall back to your {orgInitials} monogram badge.
+          </p>
+
+          <div id="logo-msg" role="alert" aria-live="polite" class="hidden mb-3 p-3 rounded-xl text-xs font-bold"></div>
+
+          <form id="logo-form" class="flex flex-col sm:flex-row sm:items-center gap-2">
+            <input
+              id="logo-file-input"
+              name="file"
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              class="sl-input text-xs flex-1 bg-white file:mr-3 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-sl-primary/10 file:text-sl-primary hover:file:bg-sl-primary/20 cursor-pointer"
+            />
+            <div class="flex items-center gap-2 shrink-0">
+              <button type="submit" id="upload-logo-btn" class="sl-btn-primary text-xs whitespace-nowrap">
+                Upload Logo
+              </button>
+              <button
+                type="button"
+                id="remove-logo-btn"
+                disabled={!currentLogoUrl}
+                class="sl-btn-outline text-xs text-red-700 border-red-200 hover:bg-red-50 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+              >
+                Remove Logo
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Center Profile & Tuition Rates -->
+  <section class="sl-card p-6">
+    <h2 class="text-lg font-extrabold text-sl-primary mb-4">Center Profile, Licensing &amp; Weekly Tuition Rates</h2>
+    <div id="settings-msg" role="alert" aria-live="assertive" class="hidden mb-4 p-3 rounded-xl text-xs font-bold"></div>
+
+    <form id="settings-form" class="space-y-4">
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div class="sm:col-span-2">
+          <label class="block text-xs font-bold text-sl-muted mb-1">Legal Name</label>
+          <input name="legalName" value={settings.legalName} required class="sl-input" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-sl-muted mb-1">State License #</label>
+          <input name="licenseNumber" value={settings.licenseNumber} class="sl-input" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-sl-muted mb-1">Licensed Capacity</label>
+          <input name="licensedCapacity" type="number" value={settings.licensedCapacity} required class="sl-input" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-sl-muted mb-1">Phone</label>
+          <input name="phone" value={settings.phone} class="sl-input" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-sl-muted mb-1">Administrator</label>
+          <input name="administratorName" value={settings.administratorName} class="sl-input" />
+        </div>
+        <div class="sm:col-span-2">
+          <label class="block text-xs font-bold text-sl-muted mb-1">Address</label>
+          <input name="address" value={settings.address} class="sl-input" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-sl-muted mb-1">KinderBridge Provider ID (Optional)</label>
+          <input name="kinderBridgeProviderId" value={settings.kinderBridgeProviderId ?? ''} class="sl-input" placeholder="From KinderSystems" />
+        </div>
+      </div>
+
+      <div class="pt-4 border-t border-sl-line grid grid-cols-2 sm:grid-cols-6 gap-3">
+        <div>
+          <label class="block text-xs font-bold text-sl-muted mb-1">Infant ($/wk)</label>
+          <input name="infantWeeklyDollars" type="number" value={(settings.infantWeeklyCents / 100).toFixed(0)} class="sl-input" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-sl-muted mb-1">Toddler ($/wk)</label>
+          <input name="toddlerWeeklyDollars" type="number" value={(settings.toddlerWeeklyCents / 100).toFixed(0)} class="sl-input" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-sl-muted mb-1">Preschool ($/wk)</label>
+          <input name="preschoolWeeklyDollars" type="number" value={(settings.preschoolWeeklyCents / 100).toFixed(0)} class="sl-input" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-sl-muted mb-1">School-Age ($/wk)</label>
+          <input name="schoolAgeWeeklyDollars" type="number" value={(settings.schoolAgeWeeklyCents / 100).toFixed(0)} class="sl-input" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-sl-muted mb-1">Late Fee ($)</label>
+          <input name="latePickupFeeDollars" type="number" value={(settings.latePickupFeeCents / 100).toFixed(0)} class="sl-input" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-sl-muted mb-1">Strike (mins)</label>
+          <input name="lateStrikeMinutes" type="number" value={settings.lateStrikeMinutes} class="sl-input" />
+        </div>
+      </div>
+
+      <div class="flex justify-end">
+        <button type="submit" class="sl-btn-primary text-sm">Save Center Settings</button>
+      </div>
+    </form>
+  </section>
+
+  <script>
+    document.getElementById('create-kiosk-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.target as HTMLFormElement;
+      const fd = new FormData(form);
+      const res = await fetch('/api/kiosk/devices', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deviceName: fd.get('deviceName') }),
+      });
+      const d = (await res.json()) as { pairingCode?: string; error?: string };
+      if (res.ok && d.pairingCode) {
+        const box = document.getElementById('pair-code-box');
+        const val = document.getElementById('pair-code-val');
+        if (val) val.textContent = d.pairingCode;
+        box?.classList.remove('hidden');
+        form.reset();
+      }
+    });
+
+    document.querySelectorAll('[data-revoke]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const deviceId = btn.getAttribute('data-revoke');
+        const deviceName = btn.getAttribute('data-device-name') || 'this kiosk tablet';
+        if (!window.confirm(`Revoke "${deviceName}"? It will immediately stop accepting check-ins until re-paired.`)) {
+          return;
+        }
+        const res = await fetch('/api/kiosk/devices', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ deviceId }),
+        });
+        if (res.ok) location.reload();
+      });
+    });
+
+    const roleSel = document.getElementById('member-role') as HTMLSelectElement | null;
+    const famWrap = document.getElementById('family-link-wrap');
+    roleSel?.addEventListener('change', () => {
+      if (!famWrap) return;
+      famWrap.classList.toggle('hidden', roleSel.value !== 'parent');
+    });
+
+    document.getElementById('member-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.target as HTMLFormElement;
+      const fd = new FormData(form);
+      const res = await fetch('/api/tenant/members', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(Object.fromEntries(fd.entries())),
+      });
+      const d = (await res.json()) as { error?: string };
+      const msg = document.getElementById('member-msg');
+      if (!msg) return;
+      if (res.ok) {
+        msg.textContent = 'Account created & linked! Reloading...';
+        msg.className = 'mb-3 p-3 rounded-xl text-xs font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+        msg.classList.remove('hidden');
+        setTimeout(() => location.reload(), 900);
+      } else {
+        msg.textContent = d.error || 'Error creating account.';
+        msg.className = 'mb-3 p-3 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900';
+        msg.classList.remove('hidden');
+      }
+    });
+
+    const showLogoMsg = (text: string, isError: boolean) => {
+      const msg = document.getElementById('logo-msg');
+      if (!msg) return;
+      msg.textContent = text;
+      msg.className = isError
+        ? 'mb-3 p-3 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900'
+        : 'mb-3 p-3 rounded-xl text-xs font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+      msg.classList.remove('hidden');
+    };
+
+    document.getElementById('logo-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.target as HTMLFormElement;
+      const input = document.getElementById('logo-file-input') as HTMLInputElement | null;
+      const uploadBtn = document.getElementById('upload-logo-btn') as HTMLButtonElement | null;
+      const removeBtn = document.getElementById('remove-logo-btn') as HTMLButtonElement | null;
+      const previewImg = document.getElementById('logo-preview-img') as HTMLImageElement | null;
+      const previewMonogram = document.getElementById('logo-preview-monogram');
+
+      const file = input?.files?.[0];
+      if (!file) {
+        showLogoMsg('Please choose a PNG, JPEG, or WebP image file first.', true);
+        return;
+      }
+      if (file.size > 512 * 1024) {
+        showLogoMsg('Logo exceeds the 512 KB maximum size limit.', true);
+        return;
+      }
+
+      const fd = new FormData();
+      fd.append('file', file);
+
+      if (uploadBtn) uploadBtn.disabled = true;
+      try {
+        const res = await fetch('/api/tenant/logo', {
+          method: 'POST',
+          body: fd,
+        });
+        const d = (await res.json()) as { ok?: boolean; logoUrl?: string; error?: string };
+        if (res.ok && d.logoUrl) {
+          if (previewImg) {
+            previewImg.src = d.logoUrl;
+            previewImg.classList.remove('hidden');
+          }
+          previewMonogram?.classList.add('hidden');
+          if (removeBtn) removeBtn.disabled = false;
+          form.reset();
+          showLogoMsg('Center logo updated! Refreshing header...', false);
+          setTimeout(() => location.reload(), 650);
+        } else {
+          showLogoMsg(d.error || 'Failed to upload center logo.', true);
+        }
+      } catch {
+        showLogoMsg('Network error while uploading center logo.', true);
+      } finally {
+        if (uploadBtn) uploadBtn.disabled = false;
+      }
+    });
+
+    document.getElementById('remove-logo-btn')?.addEventListener('click', async () => {
+      const removeBtn = document.getElementById('remove-logo-btn') as HTMLButtonElement | null;
+      const previewImg = document.getElementById('logo-preview-img') as HTMLImageElement | null;
+      const previewMonogram = document.getElementById('logo-preview-monogram');
+
+      if (removeBtn) removeBtn.disabled = true;
+      try {
+        const res = await fetch('/api/tenant/logo', { method: 'DELETE' });
+        const d = (await res.json()) as { ok?: boolean; error?: string };
+        if (res.ok) {
+          if (previewImg) {
+            previewImg.removeAttribute('src');
+            previewImg.classList.add('hidden');
+          }
+          previewMonogram?.classList.remove('hidden');
+          showLogoMsg('Center logo removed! Refreshing header...', false);
+          setTimeout(() => location.reload(), 650);
+        } else {
+          if (removeBtn) removeBtn.disabled = false;
+          showLogoMsg(d.error || 'Failed to remove center logo.', true);
+        }
+      } catch {
+        if (removeBtn) removeBtn.disabled = false;
+        showLogoMsg('Network error while removing center logo.', true);
+      }
+    });
+
+    document.getElementById('settings-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.target as HTMLFormElement;
+      const fd = new FormData(form);
+      const res = await fetch('/api/tenant/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(Object.fromEntries(fd.entries())),
+      });
+      const d = (await res.json()) as { error?: string };
+      const msg = document.getElementById('settings-msg');
+      if (!msg) return;
+      if (res.ok) {
+        msg.textContent = 'Center settings saved!';
+        msg.className = 'mb-4 p-3 rounded-xl text-xs font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+        msg.classList.remove('hidden');
+      } else {
+        msg.textContent = d.error || 'Error saving settings.';
+        msg.className = 'mb-4 p-3 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900';
+        msg.classList.remove('hidden');
+      }
+    });
+  </script>
+</AppLayout>

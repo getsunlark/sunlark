@@ -1,0 +1,42 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "sunlark",
+  "main": "./dist/_worker.js/index.js",
+  "compatibility_date": "2026-11-21",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS"
+  },
+  "observability": {
+    "enabled": true
+  },
+  "vars": {
+    "TIMEZONE": "America/New_York",
+    "APP_URL": "http://localhost:4321",
+    "EMAIL_FROM": "notices@example.com",
+    "EMAIL_FROM_NAME": "Sunlark",
+    "SUNLARK_EDITION": "self_hosted"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "sunlark-db",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "./migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "DOCS_BUCKET",
+      "bucket_name": "sunlark-docs"
+    }
+  ],
+  "send_email": [
+    {
+      "name": "EMAIL"
+    }
+  ]
+}

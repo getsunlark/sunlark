@@ -1,0 +1,1125 @@
+---
+import { desc, eq } from 'drizzle-orm';
+import AppLayout from '@/layouts/AppLayout.astro';
+import {
+  attendanceLogs,
+  authorizedPickups,
+  childIncidentLogs,
+  children,
+  dailyCareLogs,
+  familyMessages,
+  safetyDrills,
+} from '@/db/schema';
+import { createScopedDb, normalizeScopedRole } from '@/db/scoped';
+import { getKinderBridgeStatus } from '@/lib/kinderbridge';
+import { computeOhioReadiness } from '@/lib/ohio-readiness';
+import { formatTime12h, todayIsoDate } from '@/lib/rules';
+
+const org = Astro.locals.organization!;
+const isDirector = Astro.locals.memberRole === 'owner' || Astro.locals.memberRole === 'admin';
+const scoped = createScopedDb(Astro.locals.runtime.env.DB, {
+  organizationId: org.id,
+  role: normalizeScopedRole(Astro.locals.memberRole),
+  userId: Astro.locals.user?.id,
+});
+const kbStatus = getKinderBridgeStatus(Astro.locals.runtime.env as unknown as Record<string, string>);
+const today = todayIsoDate();
+
+const [logs, orgChildren, incidents, careLogs, allPickups, recentDrills, recentMessages] = await Promise.all([
+  scoped
+    .read('attendance_logs')
+    .select({ log: attendanceLogs, child: children })
+    .from(attendanceLogs)
+    .innerJoin(children, eq(attendanceLogs.childId, children.id))
+    .where(scoped.orgScope(attendanceLogs))
+    .orderBy(desc(attendanceLogs.serviceDate), desc(attendanceLogs.checkInAt))
+    .limit(100),
+  scoped
+    .read('children')
+    .select()
+    .from(children)
+    .where(scoped.orgScope(children)),
+  scoped
+    .read('child_incident_logs')
+    .select({ incident: childIncidentLogs, child: children })
+    .from(childIncidentLogs)
+    .innerJoin(children, eq(childIncidentLogs.childId, children.id))
+    .where(scoped.orgScope(childIncidentLogs))
+    .orderBy(desc(childIncidentLogs.incidentDate))
+    .limit(20),
+  scoped
+    .read('daily_care_logs')
+    .select({ care: dailyCareLogs, child: children })
+    .from(dailyCareLogs)
+    .innerJoin(children, eq(dailyCareLogs.childId, children.id))
+    .where(scoped.orgScope(dailyCareLogs))
+    .orderBy(desc(dailyCareLogs.loggedAt))
+    .limit(30),
+  scoped
+    .read('authorized_pickups')
+    .select()
+    .from(authorizedPickups)
+    .where(scoped.orgScope(authorizedPickups)),
+  scoped
+    .read('safety_drills')
+    .select()
+    .from(safetyDrills)
+    .where(scoped.orgScope(safetyDrills))
+    .orderBy(desc(safetyDrills.drillDate), desc(safetyDrills.createdAt))
+    .limit(20),
+  scoped
+    .read('family_messages')
+    .select()
+    .from(familyMessages)
+    .where(scoped.orgScope(familyMessages))
+    .orderBy(desc(familyMessages.createdAt))
+    .limit(30),
+]);
+
+const activeChildren = orgChildren.filter((c) => c.status === 'active');
+const pickupsByChild = new Map<string, typeof allPickups>();
+for (const p of allPickups) {
+  const list = pickupsByChild.get(p.childId) ?? [];
+  list.push(p);
+  pickupsByChild.set(p.childId, list);
+}
+
+const childById = new Map(orgChildren.map((c) => [c.id, c]));
+const childrenByFamily = new Map<string, typeof orgChildren>();
+for (const c of orgChildren) {
+  const list = childrenByFamily.get(c.familyId) ?? [];
+  list.push(c);
+  childrenByFamily.set(c.familyId, list);
+}
+function familyDisplayLabel(familyId: string): string {
+  const kids = childrenByFamily.get(familyId) ?? [];
+  if (kids.length === 0) return 'Enrolled Family';
+  return kids.map((k) => k.fullLegalName).join(' & ') + ' Family';
+}
+
+const drillReadiness = computeOhioReadiness({
+  todayIso: today,
+  activeChildren,
+  allEmployees: [],
+  activeShifts: [],
+  classroomRatiosInCompliance: true,
+  safetyDrills: recentDrills,
+});
+
+const drillTypeLabels: Record<string, string> = {
+  fire: '🔥 Fire Evacuation',
+  tornado: '🌪 Weather / Tornado',
+  lockdown: '🔒 Lockdown',
+};
+
+const careCategoryLabels: Record<string, string> = {
+  meal_bottle: 'Meal / Bottle',
+  diaper_potty: 'Diaper / Potty',
+  nap: 'Nap / Rest',
+  safe_sleep: '🛏 Safe Sleep Crib Check',
+  medication: 'Medication',
+  activity_note: 'Activity / Mood',
+};
+---
+
+<AppLayout title={isDirector ? 'Attendance, KinderConnect & Incidents' : 'Attendance & Incidents'} activeNav="attendance">
+  <div class="flex flex-col sm:flex-row sm:flex-wrap sm:items-end justify-between gap-3 sm:gap-4 mb-6">
+    <div class="min-w-0">
+      <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">
+        {isDirector ? 'Ohio CCTAP / PFCC · Minute-Level Logs · DCY 01299 Incidents' : 'Minute-Level Classroom Logs · DCY 01299 Incidents'}
+      </p>
+      <h1 class="text-2xl sm:text-3xl font-extrabold text-sl-primary mt-0.5">
+        {isDirector ? 'Attendance Register & KinderConnect Bridge' : 'Classroom Attendance & Incidents'}
+      </h1>
+    </div>
+    <div class="flex flex-wrap gap-2 w-full sm:w-auto">
+      <a href="/emergency-binder" class="sl-btn-outline text-xs sm:text-sm flex-1 sm:flex-initial">
+        🖨 Emergency Binder
+      </a>
+      {isDirector && (
+        <a
+          href="https://www.ohiocctap.com/KinderConnect/NonActivityPages/Login.aspx?wsid=0"
+          target="_blank"
+          rel="noopener"
+          class="sl-btn-outline text-xs sm:text-sm flex-1 sm:flex-initial"
+        >
+          Open Ohio KinderConnect ↗
+        </a>
+      )}
+    </div>
+  </div>
+
+  <!-- KinderConnect CSV Bridge (Director Only) -->
+  {isDirector && (
+  <section id="kinderconnect" class="sl-card p-4 sm:p-6 mb-6 scroll-mt-20 border-2 border-sl-accent/25 bg-gradient-to-br from-white to-sl-infant/40">
+    <div class="flex flex-wrap items-start justify-between gap-3 sm:gap-4 mb-4">
+      <div class="min-w-0">
+        <div class="flex flex-wrap items-center gap-2">
+          <h2 class="text-lg font-extrabold text-sl-primary">Ohio KinderConnect CSV Import</h2>
+          <span class="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-sl-sun/40 text-sl-primary">
+            {kbStatus.configured ? 'KinderBridge API Live' : 'CSV Bridge Active · KinderBridge Ready'}
+          </span>
+        </div>
+        <p class="text-xs text-sl-muted mt-1 max-w-3xl">
+          Export weekly PFCC attendance from KinderConnect and upload or paste it here. Records match scholars by KinderConnect ID or Full Name, check late pickups against signed agreements, and drive OAC 5180:6-1-09 copayment waivers.
+        </p>
+      </div>
+      <div class="text-xs text-left sm:text-right text-sl-muted">
+        <div class="font-bold text-sl-primary">KinderBridge API Support</div>
+        <div>{kbStatus.supportContact}</div>
+      </div>
+    </div>
+
+    <div id="kc-result" class="hidden mb-4 p-3 rounded-xl text-sm font-bold"></div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <div class="lg:col-span-2 min-w-0">
+        <textarea id="kc-csv" rows="4" class="sl-input font-mono text-xs" placeholder="Paste KinderConnect CSV export here..."></textarea>
+      </div>
+      <div class="flex flex-col justify-between gap-3 min-w-0">
+        <div>
+          <label class="block text-xs font-bold text-sl-muted mb-1">Upload KinderConnect .CSV File</label>
+          <input id="kc-file" type="file" accept=".csv,text/csv" class="sl-input text-xs" />
+        </div>
+        <button id="btn-import-kc" type="button" class="sl-btn-primary text-sm py-2.5 w-full">
+          Import &amp; Audit Attendance
+        </button>
+      </div>
+    </div>
+  </section>
+  )}
+
+  <!-- Attendance Register + DCY 01299 Incident Log -->
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <section class="sl-card p-4 sm:p-5 lg:col-span-2">
+      <h2 class="text-base font-extrabold text-sl-primary mb-4">Minute-Level Attendance Log</h2>
+      {logs.length === 0 ? (
+        <p class="text-xs text-sl-muted py-6 text-center">No attendance logged yet. Pair a front-desk tablet or import KinderConnect CSV.</p>
+      ) : (
+        <>
+          <!-- Mobile Attendance Cards -->
+          <div class="md:hidden space-y-2.5">
+            {logs.map(({ log, child }) => (
+              <div class="sl-mobile-card text-xs">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="font-extrabold text-sm text-sl-primary">{child.fullLegalName}</div>
+                    <div class="text-[11px] text-sl-muted">{log.serviceDate} · {child.classroom}</div>
+                  </div>
+                  <span class="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-sl-line text-sl-muted">
+                    {log.source === 'kinderconnect_csv' ? 'KinderConnect' : log.source}
+                  </span>
+                </div>
+                <div class="mt-2 pt-2 border-t border-sl-line/80 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    {log.absentType ? (
+                      <span class="text-amber-700 font-bold uppercase">{log.absentType}</span>
+                    ) : (
+                      <span>
+                        <strong>{formatTime12h(log.checkInAt)}</strong> →{' '}
+                        {log.checkOutAt ? <strong>{formatTime12h(log.checkOutAt)}</strong> : <span class="text-emerald-700 font-bold">In Building</span>}
+                      </span>
+                    )}
+                  </div>
+                  <div>
+                    {log.late60MinStrike ? (
+                      <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-red-100 text-red-900">60m+ STRIKE ({log.lateMinutes}m)</span>
+                    ) : log.lateFeeApplied ? (
+                      <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">Late ({log.lateMinutes}m)</span>
+                    ) : (
+                      <span class="text-[11px] font-bold text-emerald-700">On Schedule</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <!-- Desktop Attendance Table -->
+          <div class="hidden md:block sl-table-wrap">
+            <table class="w-full text-sm text-left">
+              <thead>
+                <tr class="border-b border-sl-line text-xs uppercase text-sl-muted">
+                  <th class="pb-2 font-bold">Date</th>
+                  <th class="pb-2 font-bold">Scholar</th>
+                  <th class="pb-2 font-bold">In</th>
+                  <th class="pb-2 font-bold">Out</th>
+                  <th class="pb-2 font-bold">Policy</th>
+                  <th class="pb-2 font-bold">Source</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-sl-line/60">
+                {logs.map(({ log, child }) => (
+                  <tr>
+                    <td class="py-3 font-semibold text-sl-ink whitespace-nowrap">{log.serviceDate}</td>
+                    <td class="py-3 font-bold text-sl-primary">
+                      {child.fullLegalName}
+                      <div class="text-[11px] font-normal text-sl-muted">{child.classroom}</div>
+                    </td>
+                    <td class="py-3">{log.absentType ? <span class="text-amber-700 font-bold uppercase text-xs">{log.absentType}</span> : formatTime12h(log.checkInAt)}</td>
+                    <td class="py-3">{log.checkOutAt ? formatTime12h(log.checkOutAt) : log.absentType ? '—' : <span class="text-emerald-700 font-bold text-xs">In Building</span>}</td>
+                    <td class="py-3">
+                      {log.late60MinStrike ? (
+                        <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-red-100 text-red-900">60m+ STRIKE ({log.lateMinutes}m)</span>
+                      ) : log.lateFeeApplied ? (
+                        <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">Late ({log.lateMinutes}m)</span>
+                      ) : (
+                        <span class="text-[11px] font-bold text-emerald-700">On Schedule</span>
+                      )}
+                    </td>
+                    <td class="py-3">
+                      <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sl-canvas border border-sl-line text-sl-muted">
+                        {log.source === 'kinderconnect_csv' ? 'KinderConnect' : log.source}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </section>
+
+    <!-- DCY 01299 Incident / Injury / Late Warning Log -->
+    <section id="incidents" class="sl-card p-4 sm:p-5 scroll-mt-20">
+      <h2 class="text-base font-extrabold text-sl-primary mb-3">DCY 01299 Incident &amp; Warning Log</h2>
+      <div id="inc-msg" class="hidden mb-3 p-2.5 rounded-xl text-xs font-bold"></div>
+
+      <form id="incident-form" class="space-y-2.5 mb-5">
+        <select name="childId" required class="sl-input text-xs">
+          <option value="">Select Scholar *</option>
+          {orgChildren.map((c) => <option value={c.id}>{c.fullLegalName}</option>)}
+        </select>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <input name="incidentDate" type="date" value={today} required class="sl-input text-xs" />
+          <select name="incidentType" class="sl-input text-xs">
+            <option value="injury">Injury / First Aid</option>
+            <option value="illness">Illness Separation</option>
+            <option value="late_pickup_warning">Late Pickup Written Warning</option>
+            <option value="disenrollment_notice">Disenrollment Notice</option>
+            <option value="behavioral">Behavioral Note</option>
+          </select>
+        </div>
+        <textarea name="description" rows="2" required class="sl-input text-xs" placeholder="What happened..."></textarea>
+        <input name="actionTaken" required class="sl-input text-xs" placeholder="Action taken / care provided..." />
+        <div class="flex flex-wrap gap-4 text-xs font-semibold py-1">
+          <label class="flex items-center gap-2"><input name="parentNotified" type="checkbox" checked class="h-4 w-4 accent-sl-primary" /> Parent Notified</label>
+          <label class="flex items-center gap-2"><input name="dcyReportRequired" type="checkbox" class="h-4 w-4 accent-sl-primary" /> Serious DCY Report</label>
+        </div>
+        {isDirector && (
+          <div class="p-3 rounded-xl bg-amber-50/70 border border-amber-300 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <label for="incident-evidence-input" class="block text-[11px] font-extrabold text-sl-primary">
+                📷 Confidential Incident Evidence Photo (Optional · Encrypted)
+              </label>
+              <button
+                id="incident-evidence-clear"
+                type="button"
+                class="hidden text-[11px] font-bold text-red-700 hover:underline"
+              >
+                Remove
+              </button>
+            </div>
+            <input
+              id="incident-evidence-input"
+              type="file"
+              accept="image/*"
+              capture="environment"
+              class="sl-input text-xs !py-1.5 bg-white"
+            />
+            <div id="incident-evidence-preview-wrap" class="hidden flex items-center gap-2.5">
+              <img
+                id="incident-evidence-preview"
+                alt="Incident evidence preview"
+                class="h-14 w-14 rounded-lg object-cover border border-amber-300 bg-white shrink-0"
+              />
+              <p id="incident-evidence-meta" class="text-[11px] text-sl-muted"></p>
+            </div>
+            <div class="p-2.5 rounded-xl bg-red-50 border border-red-300 text-red-950">
+              <p class="text-[10px] font-extrabold uppercase tracking-wider text-red-800 mb-1">
+                ⚠ Ohio Child-Protection Policy Guardrail
+              </p>
+              <label class="flex items-start gap-2 text-[11px] font-semibold leading-snug cursor-pointer">
+                <input
+                  id="incident-evidence-policy"
+                  name="evidencePolicyAcknowledged"
+                  type="checkbox"
+                  class="mt-0.5 h-4 w-4 shrink-0 accent-red-700"
+                />
+                <span>
+                  I confirm this photo shows NO sensitive/private body areas; suspected abuse/neglect must be reported immediately to County Children Services without taking photos.
+                </span>
+              </label>
+            </div>
+          </div>
+        )}
+        <button type="submit" class="sl-btn-primary w-full py-2.5 text-sm sm:text-xs">Log Incident Report</button>
+      </form>
+
+      <div class="space-y-2 border-t border-sl-line pt-3">
+        {incidents.map(({ incident, child }) => (
+          <div class="p-2.5 rounded-xl bg-sl-canvas border border-sl-line text-xs">
+            <div class="flex justify-between font-bold text-sl-primary">
+              <span>{child.fullLegalName}</span>
+              <span class="uppercase text-[10px] text-sl-accent">{incident.incidentType.replace(/_/g, ' ')}</span>
+            </div>
+            <p class="text-sl-ink mt-1">{incident.description}</p>
+            <div class="flex flex-wrap items-center justify-between gap-2 mt-1">
+              <p class="text-[11px] text-sl-muted">{incident.incidentDate} · By {incident.reportedBy}</p>
+              {isDirector && incident.evidenceR2Key && (
+                <a
+                  href={`/api/evidence/incident/${incident.id}`}
+                  target="_blank"
+                  rel="noopener"
+                  class="inline-flex items-center gap-1 text-[11px] font-extrabold px-2 py-0.5 rounded-lg bg-sl-primary/10 text-sl-primary border border-sl-primary/25 hover:bg-sl-primary/20 transition"
+                >
+                  🔒 View Encrypted Evidence ↗
+                </a>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  </div>
+
+  <!-- Daily Classroom Care Log + Classroom Safety & Authorized Pickups -->
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mt-6">
+    <!-- Daily Classroom Care Log (OAC 5180:2-12-23) -->
+    <section id="care-log" class="sl-card p-4 sm:p-5 scroll-mt-20">
+      <div class="mb-3">
+        <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">Ohio OAC 5180:2-12-23 Daily Sheet</p>
+        <h2 class="text-base font-extrabold text-sl-primary">Daily Classroom Care Log</h2>
+      </div>
+      <div id="care-msg" class="hidden mb-3 p-2.5 rounded-xl text-xs font-bold"></div>
+
+      <form id="care-log-form" class="space-y-2.5 mb-5">
+        <select id="care-child-select" name="childId" required class="sl-input text-xs">
+          <option value="">Select Scholar *</option>
+          {activeChildren.map((c) => (
+            <option value={c.id} data-photo-ok={c.photoConsentStatus === 'granted' ? 'true' : 'false'}>
+              {c.fullLegalName} ({c.classroom}) · {c.photoConsentStatus === 'granted' ? '📷 Photo OK' : '🚫 No Photo Waiver'}
+            </option>
+          ))}
+        </select>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <input name="serviceDate" type="date" value={today} required class="sl-input text-xs" />
+          <select id="care-category-select" name="category" class="sl-input text-xs">
+            <option value="meal_bottle">Meal / Bottle</option>
+            <option value="diaper_potty">Diaper / Potty</option>
+            <option value="nap">Nap / Rest</option>
+            <option value="safe_sleep">🛏 Safe Sleep Crib Check</option>
+            <option value="medication">Medication Given</option>
+            <option value="activity_note">Activity / Mood Note</option>
+          </select>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <button
+            id="btn-safe-sleep-fill"
+            type="button"
+            class="text-[11px] font-bold px-2.5 py-1 rounded-xl bg-indigo-50 text-indigo-900 border border-indigo-200 hover:bg-indigo-100 transition"
+          >
+            🛏 1-Tap Safe Sleep Check (OAC 5180:2-12-20)
+          </button>
+        </div>
+        <textarea id="care-summary-input" name="summary" rows="2" required class="sl-input text-xs" placeholder="e.g., Finished 6oz bottle, dry diaper change, napped 12:30–2:00 PM..."></textarea>
+        <div class="p-2.5 rounded-xl bg-sl-canvas/80 border border-sl-line">
+          <label class="block text-[11px] font-bold text-sl-primary mb-1">Classroom Photo (Optional · Requires Signed Media Waiver)</label>
+          <input id="care-photo-input" type="file" accept="image/jpeg,image/png,image/webp" class="sl-input text-xs !py-1.5" />
+          <p id="care-photo-note" class="text-[11px] text-sl-muted mt-1">
+            Private to the child’s Parent Portal only. Auto-compressed on your phone.
+          </p>
+        </div>
+        <button type="submit" class="sl-btn-primary w-full py-2.5 text-sm sm:text-xs">Save Care Update</button>
+      </form>
+
+      <div class="space-y-2 border-t border-sl-line pt-3">
+        {careLogs.length === 0 ? (
+          <p class="text-xs text-sl-muted py-3 text-center">No daily care updates logged yet.</p>
+        ) : (
+          careLogs.map(({ care, child }) => (
+            <div class="p-2.5 rounded-xl bg-sl-canvas border border-sl-line text-xs">
+              <div class="flex justify-between gap-2 font-bold text-sl-primary">
+                <span>{child.fullLegalName}</span>
+                <span class="uppercase text-[10px] text-sl-accent">{careCategoryLabels[care.category] ?? care.category}</span>
+              </div>
+              <p class="text-sl-ink mt-1">{care.summary}</p>
+              {care.photoMime && child.photoConsentStatus === 'granted' && (
+                <img
+                  src={`/api/care-photos/${care.id}`}
+                  alt={`Classroom photo for ${child.fullLegalName}`}
+                  loading="lazy"
+                  class="mt-2 rounded-xl border border-sl-line max-h-48 w-full object-cover"
+                />
+              )}
+              <p class="text-[11px] text-sl-muted mt-1">{care.serviceDate} · {formatTime12h(care.loggedAt)} · By {care.loggedBy}</p>
+            </div>
+          ))
+        )}
+      </div>
+    </section>
+
+    <!-- Classroom Safety, Allergies & Authorized Pickup Roster (Zero Financial Data) -->
+    <section id="safety-roster" class="sl-card p-4 sm:p-5 lg:col-span-2 scroll-mt-20">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <div>
+          <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">Door Release &amp; Medical Safety</p>
+          <h2 class="text-base font-extrabold text-sl-primary">Classroom Allergies &amp; Authorized Pickups</h2>
+        </div>
+        <span class="text-xs font-semibold text-sl-muted">{activeChildren.length} active scholar(s)</span>
+      </div>
+
+      {activeChildren.length === 0 ? (
+        <p class="text-xs text-sl-muted py-6 text-center">No active scholars enrolled yet.</p>
+      ) : (
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {activeChildren.map((child) => {
+            const pickups = pickupsByChild.get(child.id) ?? [];
+            const restricted = pickups.filter((p) => p.isRestricted);
+            const allowed = pickups.filter((p) => !p.isRestricted);
+            const hasAllergy = Boolean(child.allergies && child.allergies !== 'None known');
+            return (
+              <div class="p-3.5 rounded-2xl bg-sl-canvas/70 border border-sl-line text-xs space-y-2">
+                <div class="flex items-start justify-between gap-2">
+                  <div>
+                    <div class="font-extrabold text-sm text-sl-primary">{child.fullLegalName}</div>
+                    <div class="text-[11px] text-sl-muted">{child.classroom}</div>
+                  </div>
+                  {hasAllergy ? (
+                    <div class="flex flex-col items-end gap-1 shrink-0">
+                      <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
+                        ALLERGY: {child.allergies}
+                      </span>
+                      {child.hasHealthCarePlan01236 || child.hasHealthPlan ? (
+                        <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300">
+                          DCY 01236 Plan ✓
+                        </span>
+                      ) : (
+                        <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-red-100 text-red-900 border border-red-300">
+                          Needs DCY 01236
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <span class="shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white border border-sl-line text-sl-muted">
+                      No known allergies
+                    </span>
+                  )}
+                </div>
+
+                {restricted.length > 0 && (
+                  <div class="p-2 rounded-xl bg-red-50 border border-red-300 text-red-900">
+                    <div class="font-extrabold text-[10px] uppercase tracking-wider">⚠ Court Restricted — DO NOT RELEASE</div>
+                    {restricted.map((p) => (
+                      <div class="mt-0.5 font-bold">{p.fullName} ({p.relationship})</div>
+                    ))}
+                  </div>
+                )}
+
+                <div>
+                  <div class="font-bold text-sl-muted text-[11px] uppercase tracking-wider mb-1">Authorized Pickups</div>
+                  {allowed.length === 0 ? (
+                    <div class="text-sl-muted italic">Check with Director before releasing.</div>
+                  ) : (
+                    <ul class="space-y-1">
+                      {allowed.map((p) => (
+                        <li class="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-sl-line/80">
+                          <span class="font-bold text-sl-ink">
+                            {p.fullName} <span class="font-normal text-sl-muted">({p.relationship})</span>
+                            {p.isEmergencyContact && (
+                              <span class="ml-1 text-[10px] font-extrabold text-sl-accent">· ICE</span>
+                            )}
+                          </span>
+                          <span class="text-sl-muted shrink-0">{p.phone}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  </div>
+
+  <!-- Ohio Safety Drill Logger (#drills) + Classroom <-> Parent Messages (#messages) -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
+    <!-- Ohio Safety Drill Logger (OAC 5180:2-12-16) -->
+    <section id="drills" class="sl-card p-4 sm:p-5 scroll-mt-20">
+      <div class="flex flex-wrap items-start justify-between gap-2 mb-3">
+        <div>
+          <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">Ohio OAC 5180:2-12-16 Compliance</p>
+          <h2 class="text-base font-extrabold text-sl-primary">Ohio Safety Drill Logger</h2>
+        </div>
+        <a href="/emergency-binder#drill-log" class="text-xs font-bold text-sl-accent hover:underline">
+          Print in Binder →
+        </a>
+      </div>
+
+      <div class="flex flex-wrap gap-1.5 mb-4">
+        <span
+          class:list={[
+            'text-[11px] font-extrabold px-2.5 py-1 rounded-full border',
+            drillReadiness.fireDoneThisMonth
+              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+              : 'bg-amber-50 text-amber-900 border-amber-300',
+          ]}
+        >
+          Fire: Monthly {drillReadiness.fireDoneThisMonth ? '✓' : '· Due'}
+        </span>
+        <span
+          class:list={[
+            'text-[11px] font-extrabold px-2.5 py-1 rounded-full border',
+            !drillReadiness.tornadoRequiredNow
+              ? 'bg-sl-canvas text-sl-muted border-sl-line'
+              : drillReadiness.tornadoDoneThisMonth
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : 'bg-amber-50 text-amber-900 border-amber-300',
+          ]}
+        >
+          Tornado: Mar–Sep {!drillReadiness.tornadoRequiredNow ? '· Off-Season' : drillReadiness.tornadoDoneThisMonth ? '✓' : '· Due'}
+        </span>
+        <span
+          class:list={[
+            'text-[11px] font-extrabold px-2.5 py-1 rounded-full border',
+            drillReadiness.lockdownDoneThisQuarter
+              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+              : 'bg-amber-50 text-amber-900 border-amber-300',
+          ]}
+        >
+          Lockdown: Quarterly {drillReadiness.lockdownDoneThisQuarter ? '✓' : '· Due'}
+        </span>
+      </div>
+
+      <div id="drill-msg" class="hidden mb-3 p-2.5 rounded-xl text-xs font-bold"></div>
+
+      <form id="safety-drill-form" class="space-y-2.5 mb-5">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <select name="drillType" required class="sl-input text-xs">
+            <option value="fire">🔥 Fire Evacuation Drill (Monthly)</option>
+            <option value="tornado">🌪 Tornado / Weather Drill (Mar–Sep)</option>
+            <option value="lockdown">🔒 Lockdown / Threat Drill (Quarterly)</option>
+          </select>
+          <input name="drillDate" type="date" value={today} required class="sl-input text-xs" />
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <input name="drillTime" type="time" class="sl-input text-xs" placeholder="Time (auto)" />
+          <input name="durationSeconds" type="number" min="1" max="3600" class="sl-input text-xs" placeholder="Duration (sec, e.g. 95)" />
+        </div>
+        <input name="notes" class="sl-input text-xs" placeholder="Notes (e.g., All classrooms exited via north door calmly)..." />
+        <div class="p-2.5 rounded-xl bg-sl-canvas/80 border border-sl-line space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <label for="drill-evidence-input" class="block text-[11px] font-bold text-sl-primary">
+              📷 Attach Drill / Facility Proof Photo (Optional)
+            </label>
+            <button
+              id="drill-evidence-clear"
+              type="button"
+              class="hidden text-[11px] font-bold text-red-700 hover:underline"
+            >
+              Remove
+            </button>
+          </div>
+          <input
+            id="drill-evidence-input"
+            type="file"
+            accept="image/*"
+            capture="environment"
+            class="sl-input text-xs !py-1.5 bg-white"
+          />
+          <div id="drill-evidence-preview-wrap" class="hidden flex items-center gap-2.5">
+            <img
+              id="drill-evidence-preview"
+              alt="Drill proof preview"
+              class="h-12 w-12 rounded-lg object-cover border border-sl-line bg-white shrink-0"
+            />
+            <p id="drill-evidence-meta" class="text-[11px] text-sl-muted"></p>
+          </div>
+          <p class="text-[10px] text-sl-muted">
+            Auto-compressed &amp; EXIF GPS stripped on device. Stored encrypted for Director inspection review.
+          </p>
+        </div>
+        <p class="text-[11px] text-sl-muted">
+          Present scholar &amp; clocked-in staff headcounts are auto-filled from live kiosk logs.
+        </p>
+        <button type="submit" class="sl-btn-primary w-full py-2.5 text-sm sm:text-xs">
+          Log Ohio Safety Drill
+        </button>
+      </form>
+
+      <div class="space-y-2 border-t border-sl-line pt-3">
+        {recentDrills.length === 0 ? (
+          <p class="text-xs text-sl-muted py-3 text-center">No safety drills logged yet. Log this month’s Fire drill above.</p>
+        ) : (
+          recentDrills.map((d) => (
+            <div class="p-2.5 rounded-xl bg-sl-canvas border border-sl-line text-xs">
+              <div class="flex flex-wrap items-center justify-between gap-2 font-bold text-sl-primary">
+                <span>{drillTypeLabels[d.drillType] ?? d.drillType}</span>
+                <span class="tabular-nums text-[11px] text-sl-muted">
+                  {d.drillDate}{d.drillTime ? ` · ${d.drillTime}` : ''}
+                </span>
+              </div>
+              <div class="text-[11px] text-sl-ink mt-1">
+                <strong>{d.childrenCount}</strong> scholars · <strong>{d.staffCount}</strong> staff
+                {d.durationSeconds ? ` · ${d.durationSeconds}s` : ''} · Conducted by {d.conductedBy}
+              </div>
+              {d.notes && <p class="text-[11px] text-sl-muted mt-0.5">{d.notes}</p>}
+              {isDirector && d.evidenceR2Key && (
+                <div class="mt-1.5">
+                  <a
+                    href={`/api/evidence/drill/${d.id}`}
+                    target="_blank"
+                    rel="noopener"
+                    class="inline-flex items-center gap-1 text-[11px] font-extrabold px-2 py-0.5 rounded-lg bg-sl-primary/10 text-sl-primary border border-sl-primary/25 hover:bg-sl-primary/20 transition"
+                  >
+                    🔒 View Encrypted Proof ↗
+                  </a>
+                </div>
+              )}
+            </div>
+          ))
+        )}
+      </div>
+    </section>
+
+    <!-- Classroom <-> Parent Messages (#messages) -->
+    <section id="messages" class="sl-card p-4 sm:p-5 scroll-mt-20">
+      <div class="mb-3">
+        <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">Zero Personal Cell Numbers · Auditable Thread</p>
+        <h2 class="text-base font-extrabold text-sl-primary">Classroom ↔ Parent Messages</h2>
+      </div>
+      <div id="family-msg-status" class="hidden mb-3 p-2.5 rounded-xl text-xs font-bold"></div>
+
+      <form id="family-message-form" class="space-y-2.5 mb-5">
+        <select id="msg-child-select" name="childId" required class="sl-input text-xs">
+          <option value="">Select Scholar / Family *</option>
+          {activeChildren.map((c) => (
+            <option value={c.id} data-family-id={c.familyId}>
+              {c.fullLegalName} ({c.classroom})
+            </option>
+          ))}
+        </select>
+        <textarea
+          id="msg-body-input"
+          name="body"
+          rows="2"
+          required
+          class="sl-input text-xs"
+          placeholder="Send a quick update or reply to parents (e.g., Needs extra diapers tomorrow, or happy to report a great morning!)..."
+        ></textarea>
+        <button type="submit" class="sl-btn-primary w-full py-2.5 text-sm sm:text-xs">
+          Send Classroom Message
+        </button>
+      </form>
+
+      <div class="space-y-2 border-t border-sl-line pt-3 max-h-96 overflow-y-auto pr-0.5">
+        {recentMessages.length === 0 ? (
+          <p class="text-xs text-sl-muted py-3 text-center">No family messages yet. Parents can message you directly from their Parent Portal.</p>
+        ) : (
+          recentMessages.map((m) => {
+            const linkedChild = m.childId ? childById.get(m.childId) : (childrenByFamily.get(m.familyId)?.[0]);
+            const isFromParent = m.senderRole === 'parent';
+            return (
+              <div
+                class:list={[
+                  'p-2.5 rounded-xl border text-xs',
+                  isFromParent ? 'bg-indigo-50/70 border-indigo-200' : 'bg-sl-canvas border-sl-line',
+                ]}
+              >
+                <div class="flex flex-wrap items-center justify-between gap-1.5">
+                  <div class="flex items-center gap-1.5 font-bold text-sl-primary">
+                    <span>{m.senderName}</span>
+                    <span
+                      class:list={[
+                        'text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded-full',
+                        isFromParent
+                          ? 'bg-indigo-100 text-indigo-900'
+                          : m.senderRole === 'director'
+                            ? 'bg-sl-sun/40 text-sl-primary'
+                            : 'bg-emerald-100 text-emerald-900',
+                      ]}
+                    >
+                      {m.senderRole}
+                    </span>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <span class="text-[10px] text-sl-muted">{formatTime12h(m.createdAt)}</span>
+                    {linkedChild && (
+                      <button
+                        type="button"
+                        data-reply-child={linkedChild.id}
+                        class="text-[10px] font-extrabold text-sl-accent hover:underline"
+                      >
+                        Reply
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div class="text-[10px] font-semibold text-sl-muted mt-0.5">
+                  {linkedChild ? `${linkedChild.fullLegalName} (${linkedChild.classroom})` : familyDisplayLabel(m.familyId)}
+                </div>
+                <p class="text-sl-ink mt-1 whitespace-pre-wrap">{m.body}</p>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </section>
+  </div>
+
+  <script>
+    import { compressCameraImage } from '@/lib/camera-compress';
+
+    const csvBox = document.getElementById('kc-csv') as HTMLTextAreaElement | null;
+    const fileInput = document.getElementById('kc-file') as HTMLInputElement | null;
+    const resultEl = document.getElementById('kc-result') as HTMLDivElement | null;
+
+    fileInput?.addEventListener('change', async (e) => {
+      const target = e.target as HTMLInputElement;
+      const file = target.files?.[0];
+      if (!file || !csvBox) return;
+      csvBox.value = await file.text();
+    });
+
+    document.getElementById('btn-import-kc')?.addEventListener('click', async () => {
+      if (!csvBox || !resultEl) return;
+      const csvText = csvBox.value.trim();
+      if (!csvText) return;
+
+      const res = await fetch('/api/attendance/import-kinderconnect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ csvText }),
+      });
+      const d = (await res.json()) as {
+        imported?: number;
+        skipped?: number;
+        lateFlags?: number;
+        unmatched?: number;
+        unmatchedNames?: string[];
+        error?: string;
+      };
+      if (res.ok) {
+        resultEl.textContent = `Imported ${d.imported ?? 0} record(s), skipped ${d.skipped ?? 0} duplicate(s), ${d.lateFlags ?? 0} late flag(s).`;
+        resultEl.className = 'mb-4 p-3 rounded-xl text-sm font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+        resultEl.classList.remove('hidden');
+        setTimeout(() => location.reload(), 1200);
+      } else {
+        resultEl.textContent = d.error || 'Import failed.';
+        resultEl.className = 'mb-4 p-3 rounded-xl text-sm font-bold bg-red-50 border border-red-200 text-red-900';
+        resultEl.classList.remove('hidden');
+      }
+    });
+
+    const incidentEvidenceInput = document.getElementById('incident-evidence-input') as HTMLInputElement | null;
+    const incidentEvidenceClear = document.getElementById('incident-evidence-clear') as HTMLButtonElement | null;
+    const incidentEvidencePreviewWrap = document.getElementById('incident-evidence-preview-wrap') as HTMLDivElement | null;
+    const incidentEvidencePreview = document.getElementById('incident-evidence-preview') as HTMLImageElement | null;
+    const incidentEvidenceMeta = document.getElementById('incident-evidence-meta') as HTMLParagraphElement | null;
+    const incidentPolicyCheckbox = document.getElementById('incident-evidence-policy') as HTMLInputElement | null;
+    let compressedIncidentDataUrl: string | undefined;
+
+    function resetIncidentEvidence() {
+      compressedIncidentDataUrl = undefined;
+      if (incidentEvidenceInput) incidentEvidenceInput.value = '';
+      incidentEvidenceClear?.classList.add('hidden');
+      incidentEvidencePreviewWrap?.classList.add('hidden');
+      if (incidentEvidencePreview) incidentEvidencePreview.removeAttribute('src');
+      if (incidentEvidenceMeta) incidentEvidenceMeta.textContent = '';
+    }
+
+    incidentEvidenceClear?.addEventListener('click', resetIncidentEvidence);
+
+    incidentEvidenceInput?.addEventListener('change', async () => {
+      const file = incidentEvidenceInput.files?.[0];
+      const incMsg = document.getElementById('inc-msg');
+      if (!file) {
+        resetIncidentEvidence();
+        return;
+      }
+      try {
+        const compressed = await compressCameraImage(file, { maxDim: 1400, quality: 0.8 });
+        compressedIncidentDataUrl = compressed.dataUrl;
+        if (incidentEvidencePreview) incidentEvidencePreview.src = compressed.dataUrl;
+        if (incidentEvidenceMeta) {
+          const kb = Math.max(1, Math.round(compressed.sizeBytes / 1024));
+          incidentEvidenceMeta.textContent = `Ready (${kb} KB · EXIF stripped · AES-256-GCM encrypted on upload)`;
+        }
+        incidentEvidencePreviewWrap?.classList.remove('hidden');
+        incidentEvidenceClear?.classList.remove('hidden');
+        incMsg?.classList.add('hidden');
+      } catch {
+        resetIncidentEvidence();
+        if (incMsg) {
+          incMsg.textContent = 'Could not process evidence photo. Please use a JPEG, PNG, or WebP image.';
+          incMsg.className = 'mb-3 p-2.5 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900';
+          incMsg.classList.remove('hidden');
+        }
+      }
+    });
+
+    document.getElementById('incident-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.target as HTMLFormElement;
+      const fd = new FormData(form);
+      const incMsg = document.getElementById('inc-msg');
+
+      const hasEvidence = Boolean(compressedIncidentDataUrl);
+      const policyAcknowledged = Boolean(incidentPolicyCheckbox?.checked);
+      if (hasEvidence && !policyAcknowledged) {
+        if (incMsg) {
+          incMsg.textContent = 'Please check the Ohio Child-Protection Policy Guardrail box before attaching an incident photo.';
+          incMsg.className = 'mb-3 p-2.5 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900';
+          incMsg.classList.remove('hidden');
+        }
+        incidentPolicyCheckbox?.focus();
+        return;
+      }
+
+      const payload: Record<string, unknown> = {
+        childId: fd.get('childId'),
+        incidentDate: fd.get('incidentDate'),
+        incidentType: fd.get('incidentType'),
+        description: fd.get('description'),
+        actionTaken: fd.get('actionTaken'),
+        parentNotified: fd.get('parentNotified') === 'on',
+        dcyReportRequired: fd.get('dcyReportRequired') === 'on',
+      };
+      if (hasEvidence) {
+        payload.evidenceDataUrl = compressedIncidentDataUrl;
+        payload.evidencePolicyAcknowledged = policyAcknowledged;
+      }
+
+      const res = await fetch('/api/attendance/incident', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        location.reload();
+      } else if (incMsg) {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        incMsg.textContent = d.error || 'Could not log incident report.';
+        incMsg.className = 'mb-3 p-2.5 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900';
+        incMsg.classList.remove('hidden');
+      }
+    });
+
+    const careChildSel = document.getElementById('care-child-select') as HTMLSelectElement | null;
+    const carePhotoInput = document.getElementById('care-photo-input') as HTMLInputElement | null;
+    const carePhotoNote = document.getElementById('care-photo-note') as HTMLParagraphElement | null;
+
+    function syncCarePhotoEligibility() {
+      if (!careChildSel || !carePhotoInput || !carePhotoNote) return;
+      const opt = careChildSel.selectedOptions[0];
+      const ok = opt?.getAttribute('data-photo-ok') === 'true';
+      if (!careChildSel.value) {
+        carePhotoInput.disabled = false;
+        carePhotoNote.textContent = 'Private to the child’s Parent Portal only. Auto-compressed on your phone.';
+        carePhotoNote.className = 'text-[11px] text-sl-muted mt-1';
+      } else if (ok) {
+        carePhotoInput.disabled = false;
+        carePhotoNote.textContent = '✓ Media Waiver signed — classroom photo allowed for this scholar.';
+        carePhotoNote.className = 'text-[11px] text-emerald-700 font-semibold mt-1';
+      } else {
+        carePhotoInput.value = '';
+        carePhotoInput.disabled = true;
+        carePhotoNote.textContent = '🚫 Photo disabled — parent has not signed the Media & Photo Waiver in their Parent Portal yet.';
+        carePhotoNote.className = 'text-[11px] text-amber-800 font-semibold mt-1';
+      }
+    }
+    careChildSel?.addEventListener('change', syncCarePhotoEligibility);
+
+    async function compressImageToDataUrl(file: File): Promise<string> {
+      const bitmap = await createImageBitmap(file);
+      const maxDim = 960;
+      const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas unavailable');
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL('image/jpeg', 0.78);
+    }
+
+    document.getElementById('btn-safe-sleep-fill')?.addEventListener('click', () => {
+      const catSel = document.getElementById('care-category-select') as HTMLSelectElement | null;
+      const summaryBox = document.getElementById('care-summary-input') as HTMLTextAreaElement | null;
+      if (catSel) catSel.value = 'safe_sleep';
+      if (summaryBox) {
+        summaryBox.value = 'Placed flat on back, bare crib — OAC 5180:2-12-20';
+        summaryBox.focus();
+      }
+    });
+
+    const drillEvidenceInput = document.getElementById('drill-evidence-input') as HTMLInputElement | null;
+    const drillEvidenceClear = document.getElementById('drill-evidence-clear') as HTMLButtonElement | null;
+    const drillEvidencePreviewWrap = document.getElementById('drill-evidence-preview-wrap') as HTMLDivElement | null;
+    const drillEvidencePreview = document.getElementById('drill-evidence-preview') as HTMLImageElement | null;
+    const drillEvidenceMeta = document.getElementById('drill-evidence-meta') as HTMLParagraphElement | null;
+    let compressedDrillDataUrl: string | undefined;
+
+    function resetDrillEvidence() {
+      compressedDrillDataUrl = undefined;
+      if (drillEvidenceInput) drillEvidenceInput.value = '';
+      drillEvidenceClear?.classList.add('hidden');
+      drillEvidencePreviewWrap?.classList.add('hidden');
+      if (drillEvidencePreview) drillEvidencePreview.removeAttribute('src');
+      if (drillEvidenceMeta) drillEvidenceMeta.textContent = '';
+    }
+
+    drillEvidenceClear?.addEventListener('click', resetDrillEvidence);
+
+    drillEvidenceInput?.addEventListener('change', async () => {
+      const file = drillEvidenceInput.files?.[0];
+      const drillMsg = document.getElementById('drill-msg');
+      if (!file) {
+        resetDrillEvidence();
+        return;
+      }
+      try {
+        const compressed = await compressCameraImage(file, { maxDim: 1400, quality: 0.8 });
+        compressedDrillDataUrl = compressed.dataUrl;
+        if (drillEvidencePreview) drillEvidencePreview.src = compressed.dataUrl;
+        if (drillEvidenceMeta) {
+          const kb = Math.max(1, Math.round(compressed.sizeBytes / 1024));
+          drillEvidenceMeta.textContent = `Ready (${kb} KB · EXIF stripped · encrypted on upload)`;
+        }
+        drillEvidencePreviewWrap?.classList.remove('hidden');
+        drillEvidenceClear?.classList.remove('hidden');
+        drillMsg?.classList.add('hidden');
+      } catch {
+        resetDrillEvidence();
+        if (drillMsg) {
+          drillMsg.textContent = 'Could not process drill proof photo. Please use a JPEG, PNG, or WebP image.';
+          drillMsg.className = 'mb-3 p-2.5 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900';
+          drillMsg.classList.remove('hidden');
+        }
+      }
+    });
+
+    document.getElementById('safety-drill-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.target as HTMLFormElement;
+      const fd = new FormData(form);
+      const drillMsg = document.getElementById('drill-msg');
+      const durationRaw = String(fd.get('durationSeconds') || '').trim();
+      const payload: Record<string, unknown> = {
+        drillType: fd.get('drillType'),
+        drillDate: fd.get('drillDate'),
+      };
+      const drillTime = String(fd.get('drillTime') || '').trim();
+      if (drillTime) payload.drillTime = drillTime;
+      if (durationRaw) payload.durationSeconds = Number(durationRaw);
+      const notes = String(fd.get('notes') || '').trim();
+      if (notes) payload.notes = notes;
+      if (compressedDrillDataUrl) payload.evidenceDataUrl = compressedDrillDataUrl;
+
+      const res = await fetch('/api/attendance/drills', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const d = (await res.json()) as { ok?: boolean; error?: string };
+      if (res.ok) {
+        if (drillMsg) {
+          drillMsg.textContent = '✓ Ohio Safety Drill logged and added to the Emergency Binder.';
+          drillMsg.className = 'mb-3 p-2.5 rounded-xl text-xs font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+          drillMsg.classList.remove('hidden');
+        }
+        setTimeout(() => location.reload(), 600);
+      } else if (drillMsg) {
+        drillMsg.textContent = d.error || 'Could not log safety drill.';
+        drillMsg.className = 'mb-3 p-2.5 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900';
+        drillMsg.classList.remove('hidden');
+      }
+    });
+
+    const msgChildSelect = document.getElementById('msg-child-select') as HTMLSelectElement | null;
+    const msgBodyInput = document.getElementById('msg-body-input') as HTMLTextAreaElement | null;
+    document.querySelectorAll<HTMLButtonElement>('[data-reply-child]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const childId = btn.getAttribute('data-reply-child');
+        if (childId && msgChildSelect) {
+          msgChildSelect.value = childId;
+        }
+        msgBodyInput?.focus();
+      });
+    });
+
+    document.getElementById('family-message-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.target as HTMLFormElement;
+      const fd = new FormData(form);
+      const statusEl = document.getElementById('family-msg-status');
+      const selectedOpt = msgChildSelect?.selectedOptions[0];
+      const familyId = selectedOpt?.getAttribute('data-family-id') || undefined;
+      const childId = String(fd.get('childId') || '').trim() || undefined;
+      const body = String(fd.get('body') || '').trim();
+      if (!familyId || !body) return;
+
+      const res = await fetch('/api/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ familyId, childId, body }),
+      });
+      const d = (await res.json()) as { ok?: boolean; error?: string };
+      if (res.ok) {
+        if (statusEl) {
+          statusEl.textContent = '✓ Message sent to family portal.';
+          statusEl.className = 'mb-3 p-2.5 rounded-xl text-xs font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+          statusEl.classList.remove('hidden');
+        }
+        setTimeout(() => location.reload(), 500);
+      } else if (statusEl) {
+        statusEl.textContent = d.error || 'Could not send message.';
+        statusEl.className = 'mb-3 p-2.5 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900';
+        statusEl.classList.remove('hidden');
+      }
+    });
+
+    document.getElementById('care-log-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.target as HTMLFormElement;
+      const fd = new FormData(form);
+      const msgEl = document.getElementById('care-msg');
+      let photoDataUrl: string | undefined;
+      const file = carePhotoInput?.files?.[0];
+      if (file) {
+        try {
+          photoDataUrl = await compressImageToDataUrl(file);
+        } catch {
+          if (msgEl) {
+            msgEl.textContent = 'Could not process image file. Try a standard JPEG or PNG photo.';
+            msgEl.className = 'mb-3 p-2.5 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900';
+            msgEl.classList.remove('hidden');
+          }
+          return;
+        }
+      }
+      const res = await fetch('/api/attendance/care-log', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          childId: fd.get('childId'),
+          serviceDate: fd.get('serviceDate'),
+          category: fd.get('category'),
+          summary: fd.get('summary'),
+          photoDataUrl,
+        }),
+      });
+      if (res.ok) {
+        location.reload();
+      } else if (msgEl) {
+        const d = (await res.json()) as { error?: string };
+        msgEl.textContent = d.error || 'Could not save care update.';
+        msgEl.className = 'mb-3 p-2.5 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900';
+        msgEl.classList.remove('hidden');
+      }
+    });
+  </script>
+</AppLayout>

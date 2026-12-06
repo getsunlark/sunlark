@@ -1,0 +1,616 @@
+---
+import AppLayout from '@/layouts/AppLayout.astro';
+import { getSunlarkEdition } from '@/lib/entitlements';
+
+if (!Astro.locals.user) {
+  return Astro.redirect('/login?next=/onboarding');
+}
+
+const isCloud = getSunlarkEdition(Astro.locals.runtime.env) === 'cloud';
+const user = Astro.locals.user;
+const origin = Astro.url.origin;
+const timezones = [
+  { value: 'America/New_York', label: 'Eastern Time (Ohio / America/New_York)' },
+  { value: 'America/Chicago', label: 'Central Time (America/Chicago)' },
+  { value: 'America/Denver', label: 'Mountain Time (America/Denver)' },
+  { value: 'America/Phoenix', label: 'Arizona Time (America/Phoenix)' },
+  { value: 'America/Los_Angeles', label: 'Pacific Time (America/Los_Angeles)' },
+  { value: 'America/Anchorage', label: 'Alaska Time (America/Anchorage)' },
+  { value: 'Pacific/Honolulu', label: 'Hawaii Time (Pacific/Honolulu)' },
+];
+---
+
+<AppLayout title="Set Up Your Childcare Center" fullScreen={true} pwaMode="none">
+  <div class="min-h-[100dvh] bg-gradient-to-br from-sl-canvas via-white to-sl-infant flex flex-col items-center justify-center p-4 py-8">
+    <div class="w-full max-w-2xl sl-card p-6 sm:p-8 shadow-xl">
+      <!-- Header -->
+      <div class="flex items-start justify-between gap-4 pb-5 mb-5 border-b border-sl-line">
+        <div class="flex items-center gap-3 min-w-0">
+          <img
+            src="/assets/sunlark-icon.svg"
+            alt="Sunlark"
+            width="44"
+            height="44"
+            class="w-11 h-11 rounded-2xl shrink-0 shadow-sm"
+          />
+          <div class="min-w-0">
+            <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">Sunlark · 3-Step Center Setup</p>
+            <h1 class="text-xl sm:text-2xl font-extrabold text-sl-primary truncate">Configure Your Childcare Center</h1>
+            <p class="text-xs text-sl-muted mt-0.5 truncate">
+              Signed in as <strong>{user.email}</strong>
+            </p>
+          </div>
+        </div>
+        <span class="shrink-0 text-[11px] font-extrabold px-2.5 py-1 rounded-full bg-sl-sun text-sl-ink">
+          {isCloud ? '14-Day Free Trial' : 'Self-Hosted Instance'}
+        </span>
+      </div>
+
+      <!-- Step Indicator -->
+      <ol class="grid grid-cols-3 gap-2 mb-6" aria-label="Onboarding progress">
+        <li
+          id="step-pill-1"
+          aria-current="step"
+          class="rounded-xl border border-sl-primary bg-sl-primary text-white px-3 py-2 text-xs font-extrabold flex items-center gap-2"
+        >
+          <span class="w-5 h-5 rounded-full bg-sl-sun text-sl-ink flex items-center justify-center shrink-0 text-[11px]">1</span>
+          <span class="truncate">Center Basics</span>
+        </li>
+        <li
+          id="step-pill-2"
+          class="rounded-xl border border-sl-line bg-sl-canvas/60 text-sl-muted px-3 py-2 text-xs font-bold flex items-center gap-2"
+        >
+          <span class="w-5 h-5 rounded-full bg-white border border-sl-line text-sl-muted flex items-center justify-center shrink-0 text-[11px]">2</span>
+          <span class="truncate">License &amp; Capacity</span>
+        </li>
+        <li
+          id="step-pill-3"
+          class="rounded-xl border border-sl-line bg-sl-canvas/60 text-sl-muted px-3 py-2 text-xs font-bold flex items-center gap-2"
+        >
+          <span class="w-5 h-5 rounded-full bg-white border border-sl-line text-sl-muted flex items-center justify-center shrink-0 text-[11px]">3</span>
+          <span class="truncate">{isCloud ? 'Start Free Trial' : 'Launch Center'}</span>
+        </li>
+      </ol>
+
+      <!-- Accessible Alert Banner -->
+      <div
+        id="ob-err"
+        role="alert"
+        aria-live="assertive"
+        class="hidden mb-5 p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-900 text-xs sm:text-sm font-bold"
+      ></div>
+
+      <form id="ob-form" class="space-y-5" novalidate>
+        <!-- STEP 1: Center Basics -->
+        <fieldset id="ob-step-1" class="space-y-4">
+          <legend class="sr-only">Step 1: Center Basics</legend>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div class="sm:col-span-2">
+              <label for="org-name" class="block text-xs font-bold text-sl-primary mb-1">
+                Center Display Name *
+              </label>
+              <input
+                name="name"
+                id="org-name"
+                type="text"
+                required
+                minlength="2"
+                autocomplete="organization"
+                class="sl-input"
+                placeholder="e.g., Bright Horizon Early Learning"
+              />
+            </div>
+
+            <div class="sm:col-span-2">
+              <label for="org-slug" class="block text-xs font-bold text-sl-primary mb-1">
+                Public Enrollment URL Slug *
+              </label>
+              <input
+                name="slug"
+                id="org-slug"
+                type="text"
+                required
+                minlength="2"
+                maxlength="48"
+                pattern="[a-z0-9-]+"
+                class="sl-input font-mono text-sm"
+                placeholder="e.g., bright-horizon"
+              />
+              <p class="text-xs text-sl-muted mt-1.5 flex flex-wrap items-center gap-1">
+                <span>Parent enrollment link preview:</span>
+                <code id="slug-preview" class="px-2 py-0.5 rounded bg-sl-infant text-sl-primary font-bold break-all">
+                  {origin}/enroll/your-center
+                </code>
+              </p>
+            </div>
+
+            <div class="sm:col-span-2">
+              <label for="org-legal-name" class="block text-xs font-bold text-sl-primary mb-1">
+                Full Legal Business Name (for Tax Receipts &amp; Agreements) *
+              </label>
+              <input
+                name="legalName"
+                id="org-legal-name"
+                type="text"
+                required
+                minlength="2"
+                class="sl-input"
+                placeholder="e.g., Bright Horizon Early Learning, LLC"
+              />
+            </div>
+
+            <div>
+              <label for="org-timezone" class="block text-xs font-bold text-sl-primary mb-1">
+                Center Timezone
+              </label>
+              <select name="timezone" id="org-timezone" class="sl-input">
+                {timezones.map((tz) => (
+                  <option value={tz.value}>{tz.label}</option>
+                ))}
+              </select>
+              <p id="tz-detected-note" class="text-[11px] text-sl-muted mt-1">
+                Auto-detected from your browser for accurate late-pickup timestamps.
+              </p>
+            </div>
+
+            <div>
+              <label for="org-admin-name" class="block text-xs font-bold text-sl-primary mb-1">
+                Administrator / Director Name
+              </label>
+              <input
+                name="administratorName"
+                id="org-admin-name"
+                type="text"
+                value={user.name ?? ''}
+                autocomplete="name"
+                class="sl-input"
+                placeholder="e.g., Jordan Taylor"
+              />
+            </div>
+          </div>
+
+          <div class="pt-2 flex justify-end">
+            <button id="btn-next-1" type="button" class="sl-btn-primary w-full sm:w-auto px-6 py-3 text-sm">
+              Continue to License &amp; Capacity →
+            </button>
+          </div>
+        </fieldset>
+
+        <!-- STEP 2: License & Capacity -->
+        <fieldset id="ob-step-2" class="hidden space-y-4">
+          <legend class="sr-only">Step 2: License and Capacity</legend>
+
+          <div class="p-3.5 rounded-xl bg-sl-canvas border border-sl-line flex flex-wrap items-center justify-between gap-3">
+            <div class="text-xs text-sl-ink">
+              <strong class="text-sl-primary">Pending License?</strong> You can skip the license number for now and add it anytime in Settings.
+            </div>
+            <label for="pending-license-toggle" class="inline-flex items-center gap-2 text-xs font-extrabold text-sl-primary cursor-pointer min-h-[36px]">
+              <input id="pending-license-toggle" type="checkbox" class="w-4 h-4 accent-sl-primary rounded" />
+              <span>Pending License — Skip for now</span>
+            </label>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label for="org-license" class="block text-xs font-bold text-sl-primary mb-1">
+                State License Number (Optional)
+              </label>
+              <input
+                name="licenseNumber"
+                id="org-license"
+                type="text"
+                class="sl-input"
+                placeholder="e.g., OH-2026-4410"
+              />
+            </div>
+
+            <div>
+              <label for="org-capacity" class="block text-xs font-bold text-sl-primary mb-1">
+                Licensed Capacity *
+              </label>
+              <input
+                name="licensedCapacity"
+                id="org-capacity"
+                type="number"
+                min="1"
+                max="500"
+                value="49"
+                required
+                class="sl-input"
+              />
+              <div class="flex flex-wrap gap-1.5 mt-1.5">
+                <button type="button" data-cap="12" class="cap-chip px-2 py-1 rounded-lg bg-sl-canvas border border-sl-line text-[11px] font-bold text-sl-primary hover:bg-sl-infant cursor-pointer">
+                  Home (12)
+                </button>
+                <button type="button" data-cap="35" class="cap-chip px-2 py-1 rounded-lg bg-sl-canvas border border-sl-line text-[11px] font-bold text-sl-primary hover:bg-sl-infant cursor-pointer">
+                  Small (35)
+                </button>
+                <button type="button" data-cap="49" class="cap-chip px-2 py-1 rounded-lg bg-sl-canvas border border-sl-line text-[11px] font-bold text-sl-primary hover:bg-sl-infant cursor-pointer">
+                  Standard (49)
+                </button>
+                <button type="button" data-cap="100" class="cap-chip px-2 py-1 rounded-lg bg-sl-canvas border border-sl-line text-[11px] font-bold text-sl-primary hover:bg-sl-infant cursor-pointer">
+                  Large (100)
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label for="org-phone" class="block text-xs font-bold text-sl-primary mb-1">
+                Center Phone
+              </label>
+              <input
+                name="phone"
+                id="org-phone"
+                type="tel"
+                autocomplete="tel"
+                class="sl-input"
+                placeholder="(216) 555-0100"
+              />
+            </div>
+
+            <div>
+              <label for="org-hours" class="block text-xs font-bold text-sl-primary mb-1">
+                Operating Hours
+              </label>
+              <input
+                name="operatingHours"
+                id="org-hours"
+                type="text"
+                value="Monday–Friday, 6:30 a.m.–6:00 p.m."
+                class="sl-input"
+              />
+            </div>
+
+            <div class="sm:col-span-2">
+              <label for="org-address" class="block text-xs font-bold text-sl-primary mb-1">
+                Street Address
+              </label>
+              <input
+                name="address"
+                id="org-address"
+                type="text"
+                autocomplete="street-address"
+                class="sl-input"
+                placeholder="123 Main Street, Cleveland, OH 44115"
+              />
+            </div>
+          </div>
+
+          <div class="pt-2 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-2">
+            <button id="btn-back-2" type="button" class="sl-btn-outline px-5 py-2.5 text-sm">
+              ← Back
+            </button>
+            <button id="btn-next-2" type="button" class="sl-btn-primary px-6 py-3 text-sm">
+              {isCloud ? 'Review & Confirm Free Trial →' : 'Review & Launch Center →'}
+            </button>
+          </div>
+        </fieldset>
+
+        <!-- STEP 3: Confirmation -->
+        <fieldset id="ob-step-3" class="hidden space-y-4">
+          <legend class="sr-only">
+            {isCloud ? 'Step 3: 14-Day Free Trial Confirmation' : 'Step 3: Self-Hosted Instance Confirmation'}
+          </legend>
+
+          <div class="rounded-2xl border border-sl-line bg-sl-canvas/70 p-4 sm:p-5 space-y-2.5 text-xs sm:text-sm">
+            <div class="text-xs font-extrabold uppercase tracking-wider text-sl-accent">Workspace Summary</div>
+            <dl class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2">
+              <div>
+                <dt class="text-sl-muted text-xs">Center Name</dt>
+                <dd id="sum-name" class="font-extrabold text-sl-primary">—</dd>
+              </div>
+              <div>
+                <dt class="text-sl-muted text-xs">Legal Name</dt>
+                <dd id="sum-legal" class="font-bold text-sl-ink">—</dd>
+              </div>
+              <div>
+                <dt class="text-sl-muted text-xs">Parent Enrollment Link</dt>
+                <dd id="sum-slug" class="font-mono text-xs font-bold text-sl-accent break-all">—</dd>
+              </div>
+              <div>
+                <dt class="text-sl-muted text-xs">Timezone</dt>
+                <dd id="sum-tz" class="font-bold text-sl-ink">—</dd>
+              </div>
+              <div>
+                <dt class="text-sl-muted text-xs">License Number</dt>
+                <dd id="sum-license" class="font-bold text-sl-ink">Pending License</dd>
+              </div>
+              <div>
+                <dt class="text-sl-muted text-xs">Licensed Capacity</dt>
+                <dd id="sum-capacity" class="font-bold text-sl-ink">49</dd>
+              </div>
+            </dl>
+          </div>
+
+          {isCloud ? (
+            <div class="rounded-2xl border border-sl-accent/30 bg-sl-infant/60 p-4 sm:p-5">
+              <div class="flex items-center justify-between gap-2">
+                <h2 class="text-sm sm:text-base font-extrabold text-sl-primary">Your 14-Day Free Trial Starts Today</h2>
+                <span class="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-[#E4F4EC] text-[#115E3C]">$0 Due Today</span>
+              </div>
+              <ul class="mt-2.5 space-y-1.5 text-xs text-sl-ink">
+                <li>✓ Creates an isolated database workspace, Ohio OAC 5180:2-12-18 ratios, and standard Chart of Accounts.</li>
+                <li>✓ Choose Home Starter ($29/mo ≤12 children) or Licensed Center Core ($79/mo) anytime in Plan &amp; Add-Ons.</li>
+                <li>✓ <strong>Safety Guarantee:</strong> Emergency Binder, Front-Desk Kiosk, Live Ratios &amp; 12-Month Export are never locked.</li>
+              </ul>
+            </div>
+          ) : (
+            <div class="rounded-2xl border border-sl-accent/30 bg-sl-infant/60 p-4 sm:p-5">
+              <div class="flex items-center justify-between gap-2">
+                <h2 class="text-sm sm:text-base font-extrabold text-sl-primary">Self-Hosted Instance · No License Keys Required</h2>
+                <span class="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-[#E4F4EC] text-[#115E3C]">AGPL-3.0</span>
+              </div>
+              <ul class="mt-2.5 space-y-1.5 text-xs text-sl-ink">
+                <li>✓ Creates an isolated database workspace, Ohio OAC 5180:2-12-18 ratios, and standard Chart of Accounts.</li>
+                <li>✓ Unlimited enrolled children, classrooms, staff, and family accounts with zero per-seat fees.</li>
+                <li>✓ <strong>Safety Guarantee:</strong> Emergency Binder, Front-Desk Kiosk, Live Ratios &amp; 12-Month Export stay unlocked.</li>
+              </ul>
+            </div>
+          )}
+
+          <div class="pt-2 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-2">
+            <button id="btn-back-3" type="button" class="sl-btn-outline px-5 py-2.5 text-sm">
+              ← Back
+            </button>
+            <button id="btn-submit-ob" type="submit" class="sl-btn-sun px-6 py-3 text-sm disabled:opacity-60 disabled:cursor-not-allowed">
+              <svg
+                id="ob-spinner"
+                class="hidden animate-spin w-4 h-4 text-sl-ink"
+                viewBox="0 0 24 24"
+                fill="none"
+                aria-hidden="true"
+              >
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
+              </svg>
+              <span id="ob-submit-label">
+                {isCloud ? 'Launch My Center & Start 14-Day Trial →' : 'Launch My Self-Hosted Center →'}
+              </span>
+            </button>
+          </div>
+        </fieldset>
+      </form>
+    </div>
+
+    <p class="mt-4 text-xs text-sl-muted text-center">
+      By creating a Sunlark center workspace, you agree to our
+      <a href="/terms" class="underline font-semibold hover:text-sl-primary">Terms of Service</a>
+      and
+      <a href="/privacy" class="underline font-semibold hover:text-sl-primary">Privacy Policy</a>.
+    </p>
+  </div>
+
+  <script define:vars={{ origin, isCloud }}>
+    const form = document.getElementById('ob-form');
+    const errEl = document.getElementById('ob-err');
+    const nameInput = document.getElementById('org-name');
+    const slugInput = document.getElementById('org-slug');
+    const legalInput = document.getElementById('org-legal-name');
+    const slugPreview = document.getElementById('slug-preview');
+    const tzSelect = document.getElementById('org-timezone');
+    const tzNote = document.getElementById('tz-detected-note');
+    const licenseInput = document.getElementById('org-license');
+    const pendingToggle = document.getElementById('pending-license-toggle');
+    const capInput = document.getElementById('org-capacity');
+    const submitBtn = document.getElementById('btn-submit-ob');
+    const spinner = document.getElementById('ob-spinner');
+    const submitLabel = document.getElementById('ob-submit-label');
+
+    const stepPanels = [
+      document.getElementById('ob-step-1'),
+      document.getElementById('ob-step-2'),
+      document.getElementById('ob-step-3'),
+    ];
+    const stepPills = [
+      document.getElementById('step-pill-1'),
+      document.getElementById('step-pill-2'),
+      document.getElementById('step-pill-3'),
+    ];
+
+    function showError(msg) {
+      if (!errEl) return;
+      errEl.textContent = msg;
+      errEl.classList.remove('hidden');
+      errEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    function clearError() {
+      errEl?.classList.add('hidden');
+    }
+
+    function updateSlugPreview() {
+      const val = (slugInput?.value || '').trim() || 'your-center';
+      if (slugPreview) slugPreview.textContent = `${origin}/enroll/${val}`;
+    }
+
+    // Auto-detect browser timezone
+    try {
+      const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (detected && tzSelect) {
+        const hasOption = Array.from(tzSelect.options).some((opt) => opt.value === detected);
+        if (!hasOption) {
+          const opt = document.createElement('option');
+          opt.value = detected;
+          opt.textContent = `${detected} (Auto-detected)`;
+          tzSelect.prepend(opt);
+        }
+        tzSelect.value = detected;
+        if (tzNote) tzNote.textContent = `Auto-detected: ${detected}`;
+      }
+    } catch {
+      // Keep default America/New_York
+    }
+
+    // Auto-generate slug & legal name from Display Name until user edits them
+    nameInput?.addEventListener('input', () => {
+      if (slugInput && slugInput.dataset.touched !== 'true') {
+        slugInput.value = nameInput.value
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '')
+          .slice(0, 40);
+        updateSlugPreview();
+      }
+      if (legalInput && legalInput.dataset.touched !== 'true') {
+        legalInput.value = nameInput.value;
+      }
+    });
+
+    slugInput?.addEventListener('input', () => {
+      if (!slugInput) return;
+      slugInput.dataset.touched = 'true';
+      slugInput.value = slugInput.value.toLowerCase().replace(/[^a-z0-9-]/g, '');
+      updateSlugPreview();
+    });
+
+    legalInput?.addEventListener('input', () => {
+      if (legalInput) legalInput.dataset.touched = 'true';
+    });
+
+    // Pending license toggle
+    pendingToggle?.addEventListener('change', () => {
+      if (!licenseInput) return;
+      if (pendingToggle.checked) {
+        licenseInput.value = '';
+        licenseInput.disabled = true;
+        licenseInput.placeholder = 'Pending License (add later in Settings)';
+      } else {
+        licenseInput.disabled = false;
+        licenseInput.placeholder = 'e.g., OH-2026-4410';
+      }
+    });
+
+    // Quick capacity chips
+    document.querySelectorAll('.cap-chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const val = chip.getAttribute('data-cap');
+        if (capInput && val) capInput.value = val;
+      });
+    });
+
+    function goToStep(stepNum) {
+      clearError();
+      stepPanels.forEach((panel, idx) => {
+        if (!panel) return;
+        panel.classList.toggle('hidden', idx !== stepNum - 1);
+      });
+      stepPills.forEach((pill, idx) => {
+        if (!pill) return;
+        const active = idx === stepNum - 1;
+        const completed = idx < stepNum - 1;
+        if (active) {
+          pill.setAttribute('aria-current', 'step');
+          pill.className = 'rounded-xl border border-sl-primary bg-sl-primary text-white px-3 py-2 text-xs font-extrabold flex items-center gap-2';
+        } else if (completed) {
+          pill.removeAttribute('aria-current');
+          pill.className = 'rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-900 px-3 py-2 text-xs font-bold flex items-center gap-2';
+        } else {
+          pill.removeAttribute('aria-current');
+          pill.className = 'rounded-xl border border-sl-line bg-sl-canvas/60 text-sl-muted px-3 py-2 text-xs font-bold flex items-center gap-2';
+        }
+      });
+
+      if (stepNum === 3) {
+        const sumName = document.getElementById('sum-name');
+        const sumLegal = document.getElementById('sum-legal');
+        const sumSlug = document.getElementById('sum-slug');
+        const sumTz = document.getElementById('sum-tz');
+        const sumLicense = document.getElementById('sum-license');
+        const sumCap = document.getElementById('sum-capacity');
+
+        if (sumName) sumName.textContent = nameInput?.value.trim() || '—';
+        if (sumLegal) sumLegal.textContent = legalInput?.value.trim() || '—';
+        if (sumSlug) sumSlug.textContent = `${origin}/enroll/${slugInput?.value.trim() || ''}`;
+        if (sumTz) sumTz.textContent = tzSelect?.value || 'America/New_York';
+        if (sumLicense) {
+          const lic = pendingToggle?.checked ? '' : (licenseInput?.value.trim() || '');
+          sumLicense.textContent = lic || 'Pending License (can add later)';
+        }
+        if (sumCap) sumCap.textContent = `${capInput?.value || '49'} children`;
+      }
+    }
+
+    document.getElementById('btn-next-1')?.addEventListener('click', () => {
+      const nameVal = nameInput?.value.trim() || '';
+      const slugVal = slugInput?.value.trim() || '';
+      const legalVal = legalInput?.value.trim() || '';
+      if (nameVal.length < 2) {
+        showError('Please enter your center display name (at least 2 characters).');
+        nameInput?.focus();
+        return;
+      }
+      if (!/^[a-z0-9-]{2,48}$/.test(slugVal)) {
+        showError('URL slug must be 2–48 lowercase letters, numbers, or hyphens.');
+        slugInput?.focus();
+        return;
+      }
+      if (legalVal.length < 2) {
+        showError('Please enter your full legal business name for receipts and agreements.');
+        legalInput?.focus();
+        return;
+      }
+      goToStep(2);
+    });
+
+    document.getElementById('btn-back-2')?.addEventListener('click', () => goToStep(1));
+
+    document.getElementById('btn-next-2')?.addEventListener('click', () => {
+      const cap = Number(capInput?.value || 0);
+      if (!Number.isInteger(cap) || cap < 1 || cap > 500) {
+        showError('Licensed capacity must be a whole number between 1 and 500.');
+        capInput?.focus();
+        return;
+      }
+      goToStep(3);
+    });
+
+    document.getElementById('btn-back-3')?.addEventListener('click', () => goToStep(2));
+
+    function setSubmitting(loading) {
+      if (submitBtn) submitBtn.disabled = loading;
+      if (spinner) spinner.classList.toggle('hidden', !loading);
+      if (submitLabel) {
+        submitLabel.textContent = loading
+          ? 'Creating Your Center Workspace...'
+          : isCloud
+            ? 'Launch My Center & Start 14-Day Trial →'
+            : 'Launch My Self-Hosted Center →';
+      }
+    }
+
+    form?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      clearError();
+      setSubmitting(true);
+
+      try {
+        const fd = new FormData(form);
+        const payload = Object.fromEntries(fd.entries());
+        if (pendingToggle?.checked) {
+          payload.licenseNumber = '';
+        }
+
+        const res = await fetch('/api/tenant/setup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (res.ok) {
+          location.href = '/dashboard';
+          return;
+        }
+        showError(d.error || 'Could not create center workspace. Please review your details and try again.');
+        if (res.status === 409) {
+          goToStep(1);
+          slugInput?.focus();
+        }
+      } catch {
+        showError('Network error while setting up your center. Please try again.');
+      } finally {
+        setSubmitting(false);
+      }
+    });
+  </script>
+</AppLayout>

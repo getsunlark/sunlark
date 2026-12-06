@@ -1,0 +1,559 @@
+---
+import type { DocumentCategory, DocumentEntityType } from '@/db/vault-schema';
+import { DOCUMENT_CATEGORY_LABELS } from '@/lib/vault';
+
+export interface Props {
+  entityType: DocumentEntityType;
+  entityId: string;
+  title?: string;
+  allowedCategories?: DocumentCategory[];
+  canDelete?: boolean;
+  canUpload?: boolean;
+}
+
+const DEFAULT_CATEGORIES: Record<DocumentEntityType, DocumentCategory[]> = {
+  child: ['shot_record', 'health_plan_01236', 'custody_order', 'attendance_agreement', 'other'],
+  employee: ['cpr_card', 'bci_fbi', 'tb_immunization', 'other'],
+  family: ['attendance_agreement', 'custody_order', 'other'],
+};
+
+const {
+  entityType,
+  entityId,
+  title = 'Private Document Vault',
+  allowedCategories = DEFAULT_CATEGORIES[entityType],
+  canDelete = false,
+  canUpload = true,
+} = Astro.props;
+
+const categoryOptions = allowedCategories.map((cat) => ({
+  value: cat,
+  label: DOCUMENT_CATEGORY_LABELS[cat] ?? cat,
+}));
+---
+
+<section
+  class="sl-card p-4 sm:p-5 space-y-4"
+  data-vault-card
+  data-entity-type={entityType}
+  data-entity-id={entityId}
+  data-can-delete={canDelete ? 'true' : 'false'}
+  data-category-labels={JSON.stringify(DOCUMENT_CATEGORY_LABELS)}
+>
+  <div class="flex flex-wrap items-center justify-between gap-2 border-b border-sl-line pb-3">
+    <div>
+      <h3 class="text-base sm:text-lg font-extrabold text-sl-primary flex items-center gap-2">
+        <span aria-hidden="true">🔒</span>
+        <span>{title}</span>
+      </h3>
+      <p class="text-xs text-sl-muted mt-0.5">
+        PDF, JPG, PNG, or WebP · Max 10 MiB · Private access with audit logging
+      </p>
+    </div>
+    <span
+      data-vault-count
+      class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-sl-infant text-sl-primary"
+    >
+      Loading…
+    </span>
+  </div>
+
+  <!-- Storage-not-configured banner (shown gracefully when DOCS_BUCKET is unbound) -->
+  <div
+    data-vault-unconfigured
+    class="hidden rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900"
+    role="status"
+  >
+    <strong>Vault Storage Pending:</strong> Private R2 storage (<code>DOCS_BUCKET</code>) is not bound in this environment yet. Uploads will become active once storage is configured.
+  </div>
+
+  <!-- Inline status / error alert -->
+  <div
+    data-vault-status
+    class="hidden rounded-xl px-3.5 py-2.5 text-xs font-semibold"
+    role="status"
+    aria-live="polite"
+  ></div>
+
+  <!-- Document List -->
+  <div data-vault-list class="space-y-2.5">
+    <p class="text-xs text-sl-muted py-2">Loading documents…</p>
+  </div>
+
+  <!-- Inline Upload Form -->
+  {canUpload && (
+    <form
+      data-vault-form
+      class="pt-3 border-t border-sl-line space-y-3"
+      enctype="multipart/form-data"
+    >
+      <p class="text-xs font-extrabold uppercase tracking-wider text-sl-accent">
+        Upload New Document Scan
+      </p>
+
+      <div class="space-y-3">
+        <!-- Prominent Mobile Camera Scanner CTA -->
+        <div class="rounded-xl border border-dashed border-sl-accent/40 bg-sl-infant/40 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div class="space-y-0.5">
+            <p class="text-xs font-extrabold text-sl-primary">
+              Quick Mobile Document Scan
+            </p>
+            <p class="text-[11px] text-sl-muted leading-snug">
+              Snap DCY 01305 medicals, shot records, DCY 01236/01217 plans, CPR cards, or custody orders. Auto-compressed with EXIF GPS/device metadata stripped.
+            </p>
+          </div>
+          <div class="shrink-0">
+            <input
+              type="file"
+              accept="image/*"
+              capture="environment"
+              data-vault-camera-input
+              class="sr-only"
+              tabindex="-1"
+            />
+            <button
+              type="button"
+              data-vault-camera-btn
+              class="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl bg-sl-primary text-white px-3.5 py-2 text-xs font-extrabold shadow-sm hover:opacity-95 active:scale-[0.99] transition cursor-pointer"
+            >
+              <span aria-hidden="true">📷</span>
+              <span>Scan with Phone Camera</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Live Compressed Scan / Image Preview -->
+        <div
+          data-vault-preview
+          class="hidden rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 flex items-center gap-3"
+        >
+          <img
+            data-vault-preview-img
+            src=""
+            alt="Document scan preview"
+            class="h-16 w-16 rounded-lg object-cover border border-emerald-200 bg-white shrink-0"
+          />
+          <div class="min-w-0 flex-1 space-y-0.5">
+            <p data-vault-preview-name class="text-xs font-bold text-sl-ink truncate"></p>
+            <p data-vault-preview-meta class="text-[11px] text-emerald-800 font-semibold"></p>
+          </div>
+          <button
+            type="button"
+            data-vault-preview-clear
+            class="shrink-0 rounded-lg border border-sl-line bg-white px-2.5 py-1 text-[11px] font-bold text-sl-ink hover:bg-red-50 hover:text-red-700 hover:border-red-200 cursor-pointer transition-colors"
+          >
+            Clear
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label class="block">
+            <span class="block text-xs font-bold text-sl-ink mb-1">Document Type</span>
+            <select name="category" class="sl-input text-sm" required>
+              {categoryOptions.map((opt) => (
+                <option value={opt.value}>{opt.label}</option>
+              ))}
+            </select>
+          </label>
+
+          <label class="block">
+            <span class="block text-xs font-bold text-sl-ink mb-1">Or Choose File (PDF, JPG, PNG, WebP)</span>
+            <input
+              type="file"
+              name="file"
+              data-vault-file-input
+              accept="application/pdf,image/jpeg,image/png,image/webp"
+              class="sl-input text-xs file:mr-2 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-xs file:font-bold file:bg-sl-infant file:text-sl-primary"
+            />
+          </label>
+        </div>
+      </div>
+
+      <div class="flex flex-col sm:flex-row items-stretch sm:items-end gap-2.5">
+        <label class="block flex-1">
+          <span class="block text-xs font-bold text-sl-ink mb-1">Notes (optional)</span>
+          <input
+            type="text"
+            name="notes"
+            maxlength="500"
+            placeholder="e.g., Updated 2026 immunization card or CPR exp. 08/2028"
+            class="sl-input text-sm"
+          />
+        </label>
+
+        <button
+          type="submit"
+          data-vault-submit
+          class="sl-btn-primary text-xs py-2.5 px-4 whitespace-nowrap"
+        >
+          Upload Document
+        </button>
+      </div>
+    </form>
+  )}
+</section>
+
+<script>
+  import { compressCameraImage } from '@/lib/camera-compress';
+
+  interface VaultDoc {
+    id: string;
+    category: string;
+    fileName: string;
+    mimeType: string;
+    sizeBytes: number;
+    isEncrypted: boolean;
+    uploadedByName: string;
+    notes: string | null;
+    createdAt: string;
+  }
+
+  function formatBytes(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  function formatDate(iso: string): string {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  }
+
+  function initVaultCard(card: HTMLElement) {
+    if (card.dataset.initialized === 'true') return;
+    card.dataset.initialized = 'true';
+
+    const entityType = card.dataset.entityType || '';
+    const entityId = card.dataset.entityId || '';
+    const canDelete = card.dataset.canDelete === 'true';
+    const labels: Record<string, string> = (() => {
+      try {
+        return JSON.parse(card.dataset.categoryLabels || '{}');
+      } catch {
+        return {};
+      }
+    })();
+
+    const listEl = card.querySelector<HTMLElement>('[data-vault-list]');
+    const countEl = card.querySelector<HTMLElement>('[data-vault-count]');
+    const statusEl = card.querySelector<HTMLElement>('[data-vault-status]');
+    const unconfEl = card.querySelector<HTMLElement>('[data-vault-unconfigured]');
+    const formEl = card.querySelector<HTMLFormElement>('[data-vault-form]');
+    const submitBtn = card.querySelector<HTMLButtonElement>('[data-vault-submit]');
+    const cameraBtn = card.querySelector<HTMLButtonElement>('[data-vault-camera-btn]');
+    const cameraInput = card.querySelector<HTMLInputElement>('[data-vault-camera-input]');
+    const fileInput = card.querySelector<HTMLInputElement>('[data-vault-file-input]');
+    const previewWrap = card.querySelector<HTMLElement>('[data-vault-preview]');
+    const previewImg = card.querySelector<HTMLImageElement>('[data-vault-preview-img]');
+    const previewName = card.querySelector<HTMLElement>('[data-vault-preview-name]');
+    const previewMeta = card.querySelector<HTMLElement>('[data-vault-preview-meta]');
+    const previewClearBtn = card.querySelector<HTMLButtonElement>('[data-vault-preview-clear]');
+
+    let pendingCompressed: { blob: Blob; fileName: string; sizeBytes: number } | null = null;
+
+    function clearPreview() {
+      pendingCompressed = null;
+      if (previewWrap) previewWrap.classList.add('hidden');
+      if (previewImg) previewImg.src = '';
+      if (previewName) previewName.textContent = '';
+      if (previewMeta) previewMeta.textContent = '';
+      if (cameraInput) cameraInput.value = '';
+    }
+
+    async function handleImageSelection(file: File, source: 'camera' | 'picker') {
+      clearStatus();
+      if (cameraBtn) {
+        cameraBtn.disabled = true;
+      }
+      try {
+        const compressed = await compressCameraImage(file, { maxDim: 1600, quality: 0.82 });
+        const baseName = (file.name || 'scan').replace(/\.[^.]+$/, '') || 'document-scan';
+        const ext = compressed.mime === 'image/webp' ? 'webp' : 'jpg';
+        const stamp = new Date().toISOString().slice(0, 10);
+        const fileName = source === 'camera' ? `scan-${stamp}-${baseName}.${ext}` : `${baseName}.${ext}`;
+
+        pendingCompressed = {
+          blob: compressed.blob,
+          fileName,
+          sizeBytes: compressed.sizeBytes,
+        };
+
+        if (source === 'camera' && fileInput) {
+          fileInput.value = '';
+        }
+
+        if (previewWrap && previewImg && previewName && previewMeta) {
+          previewImg.src = compressed.dataUrl;
+          previewName.textContent = fileName;
+          previewMeta.textContent = `${formatBytes(compressed.sizeBytes)} · ${compressed.width}×${compressed.height} · EXIF GPS/metadata stripped ✓`;
+          previewWrap.classList.remove('hidden');
+        }
+      } catch {
+        clearPreview();
+        showStatus('Could not process the selected photo. Please retake or choose a JPG, PNG, WebP, or PDF.', 'error');
+      } finally {
+        if (cameraBtn) {
+          cameraBtn.disabled = false;
+        }
+      }
+    }
+
+    function showStatus(message: string, kind: 'success' | 'error') {
+      if (!statusEl) return;
+      statusEl.textContent = message;
+      statusEl.className =
+        kind === 'success'
+          ? 'rounded-xl px-3.5 py-2.5 text-xs font-semibold bg-emerald-50 border border-emerald-200 text-emerald-800'
+          : 'rounded-xl px-3.5 py-2.5 text-xs font-semibold bg-red-50 border border-red-200 text-red-800';
+    }
+
+    function clearStatus() {
+      if (!statusEl) return;
+      statusEl.className = 'hidden rounded-xl px-3.5 py-2.5 text-xs font-semibold';
+      statusEl.textContent = '';
+    }
+
+    function renderDocuments(docs: VaultDoc[]) {
+      if (!listEl) return;
+      listEl.replaceChildren();
+
+      if (countEl) {
+        countEl.textContent = `${docs.length} ${docs.length === 1 ? 'file' : 'files'}`;
+      }
+
+      if (docs.length === 0) {
+        const empty = document.createElement('p');
+        empty.className = 'text-xs text-sl-muted py-2 italic';
+        empty.textContent = 'No documents uploaded yet.';
+        listEl.appendChild(empty);
+        return;
+      }
+
+      for (const doc of docs) {
+        const row = document.createElement('div');
+        row.className =
+          'rounded-xl border border-sl-line bg-sl-canvas/40 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5';
+
+        const info = document.createElement('div');
+        info.className = 'min-w-0 flex-1 space-y-1';
+
+        const topLine = document.createElement('div');
+        topLine.className = 'flex flex-wrap items-center gap-1.5';
+
+        const catBadge = document.createElement('span');
+        catBadge.className =
+          'inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-sl-infant text-sl-primary';
+        catBadge.textContent = labels[doc.category] || doc.category;
+        topLine.appendChild(catBadge);
+
+        if (doc.isEncrypted) {
+          const encBadge = document.createElement('span');
+          encBadge.className =
+            'inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200';
+          encBadge.textContent = 'AES-256';
+          topLine.appendChild(encBadge);
+        }
+
+        const nameEl = document.createElement('p');
+        nameEl.className = 'text-sm font-bold text-sl-ink truncate';
+        nameEl.title = doc.fileName;
+        nameEl.textContent = doc.fileName;
+
+        const metaEl = document.createElement('p');
+        metaEl.className = 'text-[11px] text-sl-muted';
+        metaEl.textContent = `${formatBytes(doc.sizeBytes)} · Uploaded ${formatDate(doc.createdAt)} by ${doc.uploadedByName}`;
+
+        info.appendChild(topLine);
+        info.appendChild(nameEl);
+        info.appendChild(metaEl);
+
+        if (doc.notes) {
+          const notesEl = document.createElement('p');
+          notesEl.className = 'text-xs text-sl-ink/80 italic';
+          notesEl.textContent = doc.notes;
+          info.appendChild(notesEl);
+        }
+
+        const actions = document.createElement('div');
+        actions.className = 'flex flex-wrap items-center gap-2 shrink-0';
+
+        const viewLink = document.createElement('a');
+        viewLink.href = `/api/documents/${encodeURIComponent(doc.id)}`;
+        viewLink.target = '_blank';
+        viewLink.rel = 'noopener noreferrer';
+        viewLink.className = 'sl-btn-outline text-xs py-1.5 px-3';
+        viewLink.textContent = 'View';
+        actions.appendChild(viewLink);
+
+        const dlLink = document.createElement('a');
+        dlLink.href = `/api/documents/${encodeURIComponent(doc.id)}?download=1`;
+        dlLink.className =
+          'inline-flex items-center justify-center rounded-lg border border-sl-line bg-white px-3 py-1.5 text-xs font-bold text-sl-ink hover:bg-sl-infant transition-colors';
+        dlLink.textContent = 'Download';
+        actions.appendChild(dlLink);
+
+        if (canDelete) {
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className =
+            'inline-flex items-center justify-center rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100 cursor-pointer transition-colors';
+          delBtn.textContent = 'Delete';
+          delBtn.addEventListener('click', async () => {
+            if (!window.confirm(`Permanently delete "${doc.fileName}" from the vault?`)) return;
+            clearStatus();
+            delBtn.disabled = true;
+            try {
+              const res = await fetch(`/api/documents/${encodeURIComponent(doc.id)}`, {
+                method: 'DELETE',
+              });
+              const data = (await res.json().catch(() => ({}))) as { error?: string };
+              if (!res.ok) {
+                showStatus(data.error || 'Could not delete document.', 'error');
+                delBtn.disabled = false;
+                return;
+              }
+              showStatus(`Deleted "${doc.fileName}".`, 'success');
+              await loadDocuments();
+            } catch {
+              showStatus('Network error while deleting document.', 'error');
+              delBtn.disabled = false;
+            }
+          });
+          actions.appendChild(delBtn);
+        }
+
+        row.appendChild(info);
+        row.appendChild(actions);
+        listEl.appendChild(row);
+      }
+    }
+
+    async function loadDocuments() {
+      if (!entityType || !entityId) return;
+      try {
+        const res = await fetch(
+          `/api/documents?entityType=${encodeURIComponent(entityType)}&entityId=${encodeURIComponent(entityId)}`
+        );
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          error?: string;
+          storageConfigured?: boolean;
+          documents?: VaultDoc[];
+        };
+
+        if (!res.ok) {
+          if (countEl) countEl.textContent = 'Error';
+          showStatus(data.error || 'Unable to load documents.', 'error');
+          return;
+        }
+
+        if (unconfEl) {
+          unconfEl.classList.toggle('hidden', data.storageConfigured !== false);
+        }
+        if (submitBtn && data.storageConfigured === false) {
+          submitBtn.disabled = true;
+          submitBtn.classList.add('opacity-50', 'cursor-not-allowed');
+        }
+
+        renderDocuments(data.documents || []);
+      } catch {
+        if (countEl) countEl.textContent = 'Error';
+        showStatus('Network error loading documents.', 'error');
+      }
+    }
+
+    if (cameraBtn && cameraInput) {
+      cameraBtn.addEventListener('click', () => {
+        cameraInput.click();
+      });
+      cameraInput.addEventListener('change', () => {
+        const file = cameraInput.files?.[0];
+        if (!file) return;
+        void handleImageSelection(file, 'camera');
+      });
+    }
+
+    if (fileInput) {
+      fileInput.addEventListener('change', () => {
+        const file = fileInput.files?.[0];
+        if (!file) {
+          clearPreview();
+          return;
+        }
+        if (file.type.startsWith('image/')) {
+          void handleImageSelection(file, 'picker');
+        } else {
+          // PDF or non-image file: upload raw without canvas re-encoding
+          clearPreview();
+        }
+      });
+    }
+
+    if (previewClearBtn) {
+      previewClearBtn.addEventListener('click', () => {
+        clearPreview();
+        if (fileInput) fileInput.value = '';
+      });
+    }
+
+    if (formEl) {
+      formEl.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        clearStatus();
+
+        const rawFile = fileInput?.files?.[0];
+        if (!pendingCompressed && !rawFile) {
+          showStatus('Please scan a document with your camera or choose a PDF, JPG, PNG, or WebP file.', 'error');
+          return;
+        }
+
+        const uploadSize = pendingCompressed ? pendingCompressed.sizeBytes : (rawFile?.size ?? 0);
+        if (uploadSize > 10 * 1024 * 1024) {
+          showStatus('File exceeds the 10 MiB maximum size limit.', 'error');
+          return;
+        }
+
+        const fd = new FormData(formEl);
+        if (pendingCompressed) {
+          fd.set('file', pendingCompressed.blob, pendingCompressed.fileName);
+        }
+        fd.set('entityType', entityType);
+        fd.set('entityId', entityId);
+
+        if (submitBtn) {
+          submitBtn.disabled = true;
+          submitBtn.textContent = 'Uploading…';
+        }
+
+        try {
+          const res = await fetch('/api/documents', {
+            method: 'POST',
+            body: fd,
+          });
+          const data = (await res.json().catch(() => ({}))) as { error?: string };
+          if (!res.ok) {
+            showStatus(data.error || 'Upload failed.', 'error');
+            return;
+          }
+
+          formEl.reset();
+          clearPreview();
+          showStatus('Document securely uploaded to vault.', 'success');
+          await loadDocuments();
+        } catch {
+          showStatus('Network error while uploading document.', 'error');
+        } finally {
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'Upload Document';
+          }
+        }
+      });
+    }
+
+    void loadDocuments();
+  }
+
+  document.querySelectorAll<HTMLElement>('[data-vault-card]').forEach(initVaultCard);
+</script>

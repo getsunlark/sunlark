@@ -1,0 +1,25 @@
+{
+  "name": "Sunlark Front Desk Kiosk",
+  "short_name": "Sunlark Kiosk",
+  "description": "Dedicated front-desk tablet kiosk for scholar sign-in/out and staff timeclock.",
+  "start_url": "/kiosk/",
+  "scope": "/kiosk/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0F4C5C",
+  "theme_color": "#0F4C5C",
+  "icons": [
+    {
+      "src": "/assets/sunlark-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/sunlark-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
