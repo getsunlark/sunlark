@@ -28,7 +28,7 @@
     "test:ui": "node tests/ui/browser.spec.mjs"
   },
   "dependencies": {
-    "@astrojs/cloudflare": "^12.6.0",
+    "@astrojs/cloudflare": "^14.4.10",
     "@tailwindcss/vite": "^4.1.0",
     "astro": "^5.7.0",
     "better-auth": "^1.7.29",
