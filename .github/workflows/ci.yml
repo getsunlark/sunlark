@@ -27,13 +27,16 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: "1.4.2"
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
       - name: Static API auth guardrail
         run: bun run check:api-auth
+
+      - name: Governance & skills guardrail
+        run: bun run check:governance
 
       - name: Typecheck
         run: bun run typecheck

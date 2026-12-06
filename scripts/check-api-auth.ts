@@ -61,6 +61,9 @@ for (const file of files) {
 if (failures.length > 0) {
   console.error('❌ API route(s) missing recognized auth guard or PUBLIC_API_ALLOWLIST entry:');
   for (const f of failures) console.error(`  - src/pages/api/${f}`);
+  console.error(
+    '\nFix: add a recognized auth guard (locals.user, locals.organization, createScopedDb, verifyKioskRequest, requireDirector, or requireSession) or register intentionally public routes in PUBLIC_API_ALLOWLIST in scripts/check-api-auth.ts (see AGENTS.md).',
+  );
   process.exit(1);
 }
 

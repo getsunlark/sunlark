@@ -1,25 +1,20 @@
-## What changed
+## Problem / Why
 
-<!-- One concise bullet per behavioral or architectural change. -->
+<!-- Concise summary of what changed and why. Link the related issue if applicable. -->
 
--
+## Verification
 
-## Why
+- [ ] `bun run check` passes locally
+- [ ] `bunx --bun wrangler deploy --dry-run` passes (if applicable)
 
-<!-- What problem does this solve? What was broken or missing? -->
+## AI & Statutory Provenance
 
-## How to verify
-
-- [ ] `bun run check` passes locally (`check:api-auth`, `typecheck`, `test:unit`, `build`, `check:client-bundle`)
-- [ ] `bunx wrangler deploy --dry-run` succeeds cleanly
-
-## Risks
-
-<!-- What could go wrong? Migration impact? State compliance edge cases? -->
+- **AI assistance:** [ ] None | [ ] Assisted (`<tool>`) — I read, tested, and can explain every line of this diff
+- **Compliance packs (if applicable):** primary `.gov` `sourceUrls` cited, `status: 'experimental'` until director/counsel review, and `tests/unit/compliance.test.ts` passes
 
 ## Checklist
 
-- [ ] One clear concern per PR (unrelated changes split out)
-- [ ] Additive D1 SQL migrations only (`0003+`, `IF NOT EXISTS`), verified by `tests/unit/migrations.test.ts`
-- [ ] Tenant isolation (`ScopedDb` / `organizationId`) and role boundaries verified
+- [ ] One clear concern per PR
+- [ ] Additive D1 SQL migrations only (`0003+`, `IF NOT EXISTS`) verified by `tests/unit/migrations.test.ts` (if applicable)
+- [ ] Tenant isolation (`ScopedDb` / `organizationId`) and role boundaries verified (if applicable)
 - [ ] Zero real center, child, family PII, or secrets committed
