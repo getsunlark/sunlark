@@ -9,17 +9,19 @@
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-0F4C5C?style=flat-square" alt="License: AGPL-3.0" /></a>
   <a href="https://getsunlark.com"><img src="https://img.shields.io/badge/Managed%20Cloud-getsunlark.com-B84118?style=flat-square" alt="Managed Cloud" /></a>
   <img src="https://img.shields.io/badge/Runtime-Cloudflare%20Workers%20%2B%20D1%20%2B%20R2-F4B942?style=flat-square&logo=cloudflare&logoColor=0F4C5C" alt="Cloudflare Workers + D1 + R2" />
-  <img src="https://img.shields.io/badge/Framework-Astro%205-0F4C5C?style=flat-square" alt="Astro 5" />
+  <img src="https://img.shields.io/badge/Framework-Astro%205.18-0F4C5C?style=flat-square" alt="Astro 5.18" />
 </p>
 
 # Sunlark
 
 **Open-source childcare operations, compliance, billing, and family engagement platform (AGPL-3.0).**
 
-Built on **Astro 5**, **Cloudflare Workers**, **Cloudflare D1 (SQLite)**, **Cloudflare R2**, **Drizzle ORM**, **Better Auth**, and **Tailwind CSS v4** — designed for independent licensed childcare centers, family childcare providers, and Montessori/faith-based/nonprofit schools.
+Built on **Astro 5.18**, **Cloudflare Workers**, **Cloudflare D1 (SQLite)**, **Cloudflare R2**, **Drizzle ORM 0.45**, **Better Auth 1.7**, **Zod 3.25**, and **Tailwind CSS 4.3** — designed for independent licensed childcare centers, family childcare providers, and Montessori/faith-based/nonprofit schools.
 
 - **Self-Hosted Open Source:** Deploy free on your own Cloudflare account (`Workers + D1 + R2`) with zero license keys or paywalls (`SUNLARK_EDITION="self_hosted"`).
 - **Managed Cloud:** Prefer zero-ops hosting with managed email, SMS, encrypted backups, and automatic state-rule updates? Visit **[https://getsunlark.com](https://getsunlark.com)**.
+
+> **Tech Stack Versions:** Astro `5.18` (`@astrojs/cloudflare` `12.6`) · Wrangler `4.171` · Drizzle ORM `0.45` · Better Auth `1.7.29` · Zod `3.25` · Tailwind CSS `4.3` · TypeScript `5.9` · Vitest `5.1` · Playwright `1.65`
 
 ---
 
@@ -39,7 +41,7 @@ Built on **Astro 5**, **Cloudflare Workers**, **Cloudflare D1 (SQLite)**, **Clou
 ## Self-Hosted Quickstart (< 10 Minutes on Cloudflare)
 
 ### Prerequisites
-- **Node.js 20+** and `npm`
+- **Node.js 20+** (Node.js 22 LTS recommended, matching CI) and `npm`
 - A free or paid **[Cloudflare](https://dash.cloudflare.com/)** account (`npx wrangler login`)
 
 ### 1. Clone & Install
