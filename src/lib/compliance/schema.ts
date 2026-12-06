@@ -70,6 +70,27 @@ export const DrillRuleSchema = z.object({
 });
 export type DrillRule = z.infer<typeof DrillRuleSchema>;
 
+export const ComplianceProvenanceStatusSchema = z.enum([
+  'experimental',
+  'operator_reviewed',
+  'maintainer_verified',
+]);
+export type ComplianceProvenanceStatus = z.infer<typeof ComplianceProvenanceStatusSchema>;
+
+export const ComplianceProvenanceSchema = z.object({
+  status: ComplianceProvenanceStatusSchema,
+  sourceUrls: z.array(
+    z.url().refine((u) => u.startsWith('https://'), 'sourceUrls must use https://')
+  ),
+  lastReviewedAt: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'lastReviewedAt must be YYYY-MM-DD')
+    .nullable(),
+  reviewedBy: z.string().min(1).optional(),
+  notes: z.string().min(1).optional(),
+});
+export type ComplianceProvenance = z.infer<typeof ComplianceProvenanceSchema>;
+
 export const CompliancePackSchema = z
   .object({
     id: CompliancePresetIdSchema,
@@ -130,6 +151,7 @@ export const CompliancePackSchema = z
       portalUrl: z.string().nullable(),
       kinderConnectEnabled: z.boolean(),
     }),
+    provenance: ComplianceProvenanceSchema,
   })
   .superRefine((pack, ctx) => {
     for (let i = 1; i < pack.ratioBands.length; i++) {
@@ -160,6 +182,20 @@ export const CompliancePackSchema = z
         });
       }
       seenIds.add(id);
+    }
+    if (pack.id !== 'generic_us' && pack.provenance.sourceUrls.length < 1) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['provenance', 'sourceUrls'],
+        message: 'Non-generic compliance packs must cite at least one https:// sourceUrl',
+      });
+    }
+    if (pack.provenance.status !== 'experimental' && pack.provenance.lastReviewedAt === null) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['provenance', 'lastReviewedAt'],
+        message: 'Reviewed or verified compliance packs must set lastReviewedAt',
+      });
     }
   });
 
