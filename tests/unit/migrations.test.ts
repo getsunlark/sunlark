@@ -13,6 +13,7 @@ const EXPECTED_TABLES = [
   'tenant_settings',
   'families',
   'children',
+  'enrollment_applications',
   'attendance_logs',
   'employees',
   'employee_time_logs',

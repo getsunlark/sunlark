@@ -1,0 +1,1326 @@
+---
+import { and, desc, eq } from 'drizzle-orm';
+import AppLayout from '@/layouts/AppLayout.astro';
+import { getDb } from '@/db';
+import { getWorkerEnv } from '@/lib/cf-env';
+import {
+  combineStreetAndCity,
+  enrollmentApplications,
+  parseAnnualReviewLog,
+  parseEnrollmentPacket,
+  parseFileCheckState,
+  withEnrollmentApplicationsTable,
+} from '@/db/enrollment-application-schema';
+import { attendanceAgreements, authorizedPickups, children, families } from '@/db/schema';
+import { getRatioForAgeMonths, resolveTenantCompliance } from '@/lib/compliance';
+import {
+  formatAgeFromMonths,
+  hasReportedAllergies,
+  parseScheduleJson,
+  summarizeSchedule,
+} from '@/lib/enrollment-review';
+import { ageMonthsFromDob, formatMoney, formatTime12h, todayIsoDate } from '@/lib/rules';
+
+const { id } = Astro.params;
+const org = Astro.locals.organization;
+const user = Astro.locals.user;
+if (!org || !id) {
+  return new Response('Enrollment application not found.', { status: 404 });
+}
+
+const settings = Astro.locals.tenantSettings;
+const compliance = resolveTenantCompliance(settings);
+const pack = compliance.pack;
+const classrooms = compliance.classrooms;
+const isOhio = pack.id === 'ohio_dcy';
+const today = todayIsoDate(compliance.timezone);
+const d1 = getWorkerEnv(Astro.locals).DB;
+const db = getDb(d1);
+
+const [child] = await db
+  .select()
+  .from(children)
+  .where(and(eq(children.id, id), eq(children.organizationId, org.id)))
+  .limit(1);
+
+if (!child) {
+  return new Response('Enrollment application not found.', { status: 404 });
+}
+
+const [[fam], pickups, agreements, appRow] = await Promise.all([
+  db
+    .select()
+    .from(families)
+    .where(and(eq(families.id, child.familyId), eq(families.organizationId, org.id)))
+    .limit(1),
+  db
+    .select()
+    .from(authorizedPickups)
+    .where(and(eq(authorizedPickups.childId, child.id), eq(authorizedPickups.organizationId, org.id))),
+  db
+    .select()
+    .from(attendanceAgreements)
+    .where(and(eq(attendanceAgreements.childId, child.id), eq(attendanceAgreements.organizationId, org.id)))
+    .orderBy(desc(attendanceAgreements.createdAt)),
+  withEnrollmentApplicationsTable(d1, async () => {
+    const [row] = await db
+      .select()
+      .from(enrollmentApplications)
+      .where(and(eq(enrollmentApplications.organizationId, org.id), eq(enrollmentApplications.childId, child.id)))
+      .limit(1);
+    return row ?? null;
+  }),
+]);
+
+const packet = parseEnrollmentPacket(appRow?.packetJson);
+const fileCheck = parseFileCheckState(appRow?.fileCheckJson);
+const annualLog = parseAnnualReviewLog(appRow?.annualReviewLogJson);
+
+const agr = agreements.find((a) => a.isActive) ?? agreements[0] ?? null;
+const sched = packet?.weeklySchedule ?? parseScheduleJson(agr?.scheduleJson);
+const scheduleSummary = summarizeSchedule(sched);
+
+const ageMonths = ageMonthsFromDob(child.dob);
+const ageLabel = formatAgeFromMonths(ageMonths);
+const ratioBand = getRatioForAgeMonths(ageMonths, pack);
+
+const emergencyContacts = pickups.filter((p) => p.isEmergencyContact);
+const otherPickups = pickups.filter((p) => !p.isEmergencyContact);
+const allergyAlert = hasReportedAllergies(child.allergies) || Boolean(packet?.hasChronicCondition);
+const transportDenied = !child.emergencyTransportAuthorized;
+
+const hasMatchingClassroom = classrooms.some((c) => c.id === child.classroom);
+
+const statusMeta = (() => {
+  switch (child.status) {
+    case 'pending_review':
+      return {
+        label: 'Pending Review',
+        badgeClass: 'bg-amber-100 text-amber-900 border border-amber-300',
+      };
+    case 'waitlist':
+      return {
+        label: 'Waitlisted',
+        badgeClass: 'bg-sl-schoolage text-sl-primary border border-blue-200',
+      };
+    case 'active':
+      return {
+        label: 'Approved & Active',
+        badgeClass: 'bg-emerald-100 text-emerald-900 border border-emerald-300',
+      };
+    default:
+      return {
+        label: 'Declined',
+        badgeClass: 'bg-gray-100 text-gray-700 border border-gray-300',
+      };
+  }
+})();
+
+const immunizationLabel =
+  child.immunizationStatus === 'complete'
+    ? 'Complete & On File'
+    : child.immunizationStatus === 'exempt'
+      ? 'Lawful Exemption On File'
+      : `Pending (${pack.childHealth.immunizationGraceDays}-day window)`;
+
+const backHref = child.status === 'pending_review' ? '/enrollment#pending' : '/enrollment';
+const copayDollars = fam ? (fam.pfccWeeklyCopayCents / 100).toFixed(2) : '0.00';
+const subsidyLabel = isOhio ? 'Ohio PFCC' : pack.subsidy.programName;
+
+const childHomeAddress =
+  combineStreetAndCity(packet?.childStreetAddress, packet?.childCityStateZip) || fam?.address || '';
+const g1Address = packet
+  ? packet.primaryAddressSameAsChild
+    ? childHomeAddress || 'Same as child'
+    : combineStreetAndCity(packet.primaryStreetAddress, packet.primaryCityStateZip) || 'Different address not entered'
+  : fam?.address || 'Not provided';
+const g2Address = packet
+  ? packet.secondaryAddressSameAsChild
+    ? childHomeAddress || 'Same as child'
+    : combineStreetAndCity(packet.secondaryStreetAddress, packet.secondaryCityStateZip) || 'Different address not entered'
+  : '';
+
+const custodyLabel =
+  packet?.custodyCourtOrdersStatus === 'copies_attached'
+    ? 'Copies attached / will email'
+    : packet?.custodyCourtOrdersStatus === 'will_provide'
+      ? 'Will provide before care'
+      : 'None known';
+
+const medicationLabel =
+  packet?.medicationExpected === 'yes'
+    ? 'Yes — written medication instructions required'
+    : packet?.medicationExpected === 'unsure'
+      ? 'Unsure — discuss with family'
+      : 'No';
+
+const anticipatedPaymentLabel =
+  packet?.anticipatedPaymentSource === 'undecided'
+    ? 'Undecided'
+    : fam?.paymentSource === 'pfcc' || packet?.anticipatedPaymentSource === 'pfcc'
+      ? subsidyLabel
+      : 'Private Pay';
+
+const defaultReviewerName = appRow?.adminReviewerName || agr?.adminSignedName || user?.name || '';
+const defaultReviewedAt = appRow?.adminReviewedAt || agr?.adminSignedAt || today;
+const operatingHours = settings?.operatingHours || 'Monday–Saturday, 6:00 a.m.–12:00 midnight';
+---
+
+<AppLayout title={`Application Review — ${child.fullLegalName}`} activeNav="enrollment">
+  <div class="mb-6">
+    <a
+      href={backHref}
+      class="no-print inline-flex items-center gap-1.5 text-xs font-extrabold text-sl-primary hover:text-sl-accent min-h-[44px] py-2"
+    >
+      ← Back to Enrollment
+    </a>
+
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mt-1">
+      <div class="min-w-0">
+        <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">
+          Online Child Enrollment Application ({pack.forms.enrollment})
+        </p>
+        <div class="flex flex-wrap items-center gap-2.5 mt-1">
+          <h1 class="text-2xl sm:text-3xl font-extrabold text-sl-primary break-words">{child.fullLegalName}</h1>
+          <span class:list={['text-xs font-extrabold px-2.5 py-1 rounded-full', statusMeta.badgeClass]}>
+            {statusMeta.label}
+          </span>
+        </div>
+        <p class="text-xs text-sl-muted mt-1">
+          Submitted {child.createdAt.slice(0, 10)} · Requested Classroom: <strong class="text-sl-ink">{child.classroom}</strong>
+          {packet ? ' · Full 11-Section Packet' : ' · Standard Record'}
+        </p>
+      </div>
+
+      <div class="no-print flex flex-wrap gap-2 shrink-0">
+        <button type="button" onclick="window.print()" class="sl-btn-outline text-xs px-4">
+          Print Application
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Safety Alert Banners -->
+  <div class="space-y-3 mb-6">
+    {transportDenied && (
+      <div class="p-4 rounded-2xl bg-red-50 border-2 border-red-400 flex flex-col sm:flex-row sm:items-start gap-3">
+        <span class="text-xs font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-lg bg-red-700 text-white shrink-0">
+          No Emergency Transport Permission
+        </span>
+        <div class="text-sm text-red-950">
+          <strong class="block font-extrabold">Parent did NOT authorize emergency transportation.</strong>
+          <span class="text-xs sm:text-sm">
+            Requested staff action: {packet?.emergencyTransportAltAction || 'Confirm written emergency instructions before care begins.'}
+          </span>
+        </div>
+      </div>
+    )}
+
+    {allergyAlert && (
+      <div class="p-4 rounded-2xl bg-amber-50 border-2 border-amber-300 flex flex-col sm:flex-row sm:items-start gap-3">
+        <span class="text-xs font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-lg bg-sl-accent text-white shrink-0">
+          {packet?.hasChronicCondition ? 'Health Plan & Allergy Alert' : 'Allergy / Medical Alert'}
+        </span>
+        <div class="text-sm text-sl-ink font-semibold">
+          {child.allergies}
+          {packet?.hasChronicCondition && (
+            <span class="block text-xs text-sl-accent font-bold mt-0.5">
+              {isOhio
+                ? 'Chronic condition reported — DCY 01236 health-care plan required before care starts.'
+                : 'Chronic condition reported — written health-care plan required before care starts.'}
+            </span>
+          )}
+        </div>
+      </div>
+    )}
+
+    {packet && packet.custodyCourtOrdersStatus !== 'none_known' && (
+      <div class="p-4 rounded-2xl bg-sl-schoolage border border-blue-300 flex flex-col sm:flex-row sm:items-center gap-3">
+        <span class="text-xs font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-lg bg-sl-primary text-white shrink-0">
+          Custody / Court Orders
+        </span>
+        <div class="text-sm text-sl-ink font-semibold">
+          Parent indicated: <strong>{custodyLabel}</strong>. Verify copies are placed in the child's Document Vault before care begins.
+        </div>
+      </div>
+    )}
+  </div>
+
+  <!-- Sections 1–11 Review Grid -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-6">
+    <!-- 1. Child Information -->
+    <section class="sl-card p-5">
+      <h2 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent pb-3 mb-3 border-b border-sl-line">
+        1. Child Information
+      </h2>
+      <dl class="space-y-2.5 text-sm">
+        <div class="flex justify-between gap-4">
+          <dt class="text-sl-muted font-semibold">Full Legal Name</dt>
+          <dd class="font-bold text-sl-primary text-right">{child.fullLegalName}</dd>
+        </div>
+        {(packet?.preferredName || child.preferredName) && (
+          <div class="flex justify-between gap-4">
+            <dt class="text-sl-muted font-semibold">Preferred Name</dt>
+            <dd class="font-semibold text-sl-ink text-right">{packet?.preferredName || child.preferredName}</dd>
+          </div>
+        )}
+        <div class="flex justify-between gap-4">
+          <dt class="text-sl-muted font-semibold">Date of Birth &amp; Age</dt>
+          <dd class="font-semibold text-sl-ink text-right sl-tabular">
+            {child.dob} ({ageLabel})
+          </dd>
+        </div>
+        <div class="flex justify-between gap-4">
+          <dt class="text-sl-muted font-semibold">State Ratio Band</dt>
+          <dd class="font-semibold text-sl-ink text-right">
+            1:{ratioBand.maxChildrenPerStaff}, max group {ratioBand.maxGroupSize} ({ratioBand.band})
+          </dd>
+        </div>
+        <div class="flex justify-between gap-4">
+          <dt class="text-sl-muted font-semibold">Program / Classroom</dt>
+          <dd class="font-bold text-sl-primary text-right">
+            {child.classroom} <span class="text-xs font-normal text-sl-muted">({child.ageGroup.replace('_', '-')})</span>
+          </dd>
+        </div>
+        <div class="flex justify-between gap-4">
+          <dt class="text-sl-muted font-semibold">First Day at Center</dt>
+          <dd class="font-semibold text-sl-ink text-right sl-tabular">{child.startDate}</dd>
+        </div>
+        <div class="flex justify-between gap-4">
+          <dt class="text-sl-muted font-semibold">Child's Home Address</dt>
+          <dd class="font-semibold text-sl-ink text-right">
+            {childHomeAddress || <span class="text-sl-muted font-normal">Not provided</span>}
+          </dd>
+        </div>
+        {(packet?.schoolName || packet?.schoolGrade) && (
+          <div class="flex justify-between gap-4">
+            <dt class="text-sl-muted font-semibold">School &amp; Grade</dt>
+            <dd class="font-semibold text-sl-ink text-right">
+              {[packet?.schoolName, packet?.schoolGrade].filter(Boolean).join(' · ')}
+            </dd>
+          </div>
+        )}
+        <div class="flex justify-between gap-4">
+          <dt class="text-sl-muted font-semibold">Immunization Status</dt>
+          <dd class="font-semibold text-sl-ink text-right">
+            {immunizationLabel}
+            {child.immunizationStatus === 'pending_30d' && child.immunizationDueDate && (
+              <span class="block text-xs text-sl-muted">Due by {child.immunizationDueDate}</span>
+            )}
+          </dd>
+        </div>
+      </dl>
+    </section>
+
+    <!-- 2. Parent / Guardian #1 -->
+    <section class="sl-card p-5">
+      <h2 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent pb-3 mb-3 border-b border-sl-line">
+        2. Parent / Guardian #1
+      </h2>
+      {fam ? (
+        <dl class="space-y-2.5 text-sm">
+          <div class="flex justify-between gap-4">
+            <dt class="text-sl-muted font-semibold">Full Name &amp; Relationship</dt>
+            <dd class="font-bold text-sl-primary text-right">
+              {fam.primaryGuardianName} <span class="text-xs font-normal text-sl-muted">({packet?.primaryRelationship || fam.primaryRelationship})</span>
+            </dd>
+          </div>
+          <div class="flex justify-between gap-4">
+            <dt class="text-sl-muted font-semibold">Primary Phone</dt>
+            <dd class="font-semibold text-sl-ink text-right">
+              <a href={`tel:${fam.primaryPhone}`} class="underline decoration-sl-line hover:text-sl-primary">
+                {fam.primaryPhone}
+              </a>
+            </dd>
+          </div>
+          {(packet?.primaryCellPhone || fam.cellPhone) && (
+            <div class="flex justify-between gap-4">
+              <dt class="text-sl-muted font-semibold">Cell Phone</dt>
+              <dd class="font-semibold text-sl-ink text-right">
+                <a href={`tel:${packet?.primaryCellPhone || fam.cellPhone}`} class="underline decoration-sl-line hover:text-sl-primary">
+                  {packet?.primaryCellPhone || fam.cellPhone}
+                </a>
+              </dd>
+            </div>
+          )}
+          <div class="flex justify-between gap-4">
+            <dt class="text-sl-muted font-semibold">Email Address</dt>
+            <dd class="font-semibold text-sl-ink text-right break-all">
+              {fam.primaryEmail ? (
+                <a href={`mailto:${fam.primaryEmail}`} class="underline decoration-sl-line hover:text-sl-primary">
+                  {fam.primaryEmail}
+                </a>
+              ) : (
+                <span class="text-sl-muted font-normal">Not provided</span>
+              )}
+            </dd>
+          </div>
+          <div class="flex justify-between gap-4">
+            <dt class="text-sl-muted font-semibold">Home Address</dt>
+            <dd class="font-semibold text-sl-ink text-right">{g1Address}</dd>
+          </div>
+          {(packet?.primaryWorkSchoolName || packet?.primaryWorkSchoolPhone) && (
+            <div class="flex justify-between gap-4">
+              <dt class="text-sl-muted font-semibold">Work / School</dt>
+              <dd class="font-semibold text-sl-ink text-right">
+                {[packet.primaryWorkSchoolName, packet.primaryWorkSchoolPhone].filter(Boolean).join(' · ')}
+              </dd>
+            </div>
+          )}
+        </dl>
+      ) : (
+        <p class="text-sm text-sl-muted">Family record unavailable.</p>
+      )}
+    </section>
+
+    <!-- 3. Parent / Guardian #2 -->
+    <section class="sl-card p-5">
+      <h2 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent pb-3 mb-3 border-b border-sl-line">
+        3. Parent / Guardian #2
+      </h2>
+      {packet && !packet.secondaryNotApplicable && packet.secondaryGuardianName ? (
+        <dl class="space-y-2.5 text-sm">
+          <div class="flex justify-between gap-4">
+            <dt class="text-sl-muted font-semibold">Full Name &amp; Relationship</dt>
+            <dd class="font-bold text-sl-primary text-right">
+              {packet.secondaryGuardianName}
+              {packet.secondaryRelationship && (
+                <span class="text-xs font-normal text-sl-muted"> ({packet.secondaryRelationship})</span>
+              )}
+            </dd>
+          </div>
+          <div class="flex justify-between gap-4">
+            <dt class="text-sl-muted font-semibold">Primary Phone</dt>
+            <dd class="font-semibold text-sl-ink text-right">
+              <a href={`tel:${packet.secondaryPhone}`} class="underline decoration-sl-line hover:text-sl-primary">
+                {packet.secondaryPhone}
+              </a>
+            </dd>
+          </div>
+          {packet.secondaryCellPhone && (
+            <div class="flex justify-between gap-4">
+              <dt class="text-sl-muted font-semibold">Cell Phone</dt>
+              <dd class="font-semibold text-sl-ink text-right">{packet.secondaryCellPhone}</dd>
+            </div>
+          )}
+          {packet.secondaryEmail && (
+            <div class="flex justify-between gap-4">
+              <dt class="text-sl-muted font-semibold">Email Address</dt>
+              <dd class="font-semibold text-sl-ink text-right break-all">{packet.secondaryEmail}</dd>
+            </div>
+          )}
+          <div class="flex justify-between gap-4">
+            <dt class="text-sl-muted font-semibold">Home Address</dt>
+            <dd class="font-semibold text-sl-ink text-right">{g2Address}</dd>
+          </div>
+          {(packet.secondaryWorkSchoolName || packet.secondaryWorkSchoolPhone) && (
+            <div class="flex justify-between gap-4">
+              <dt class="text-sl-muted font-semibold">Work / School</dt>
+              <dd class="font-semibold text-sl-ink text-right">
+                {[packet.secondaryWorkSchoolName, packet.secondaryWorkSchoolPhone].filter(Boolean).join(' · ')}
+              </dd>
+            </div>
+          )}
+        </dl>
+      ) : fam?.secondaryGuardianName ? (
+        <dl class="space-y-2.5 text-sm">
+          <div class="flex justify-between gap-4">
+            <dt class="text-sl-muted font-semibold">Name</dt>
+            <dd class="font-bold text-sl-primary text-right">{fam.secondaryGuardianName}</dd>
+          </div>
+          {fam.secondaryPhone && (
+            <div class="flex justify-between gap-4">
+              <dt class="text-sl-muted font-semibold">Phone</dt>
+              <dd class="font-semibold text-sl-ink text-right">{fam.secondaryPhone}</dd>
+            </div>
+          )}
+        </dl>
+      ) : (
+        <p class="text-sm text-sl-muted">Marked Not applicable.</p>
+      )}
+    </section>
+
+    <!-- 4. Emergency Contacts & 5. Other Authorized Pickups -->
+    <section class="sl-card p-5 space-y-5">
+      <div>
+        <h2 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent pb-3 mb-3 border-b border-sl-line">
+          4. Emergency Contacts (Not Parents/Guardians)
+        </h2>
+        {emergencyContacts.length === 0 ? (
+          <p class="text-xs text-sl-muted">No nonparent emergency contact listed.</p>
+        ) : (
+          <div class="space-y-2.5">
+            {emergencyContacts.map((ec, idx) => {
+              const canRelease =
+                idx === 0
+                  ? packet?.emergencyContactCanRelease ?? true
+                  : packet?.secondEmergencyCanRelease ?? true;
+              const altContact =
+                idx === 0 ? packet?.emergencyContactAltContact : packet?.secondEmergencyAltContact;
+              return (
+                <div class="p-3 rounded-xl bg-sl-toddler/50 border border-amber-300 text-xs sm:text-sm">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="font-extrabold text-sl-primary">{ec.fullName}</span>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <span class="text-xs font-bold px-2 py-0.5 rounded-full bg-white border border-amber-300 text-sl-ink">
+                        {ec.relationship}
+                      </span>
+                      <span
+                        class:list={[
+                          'text-[11px] font-extrabold px-2 py-0.5 rounded-full',
+                          canRelease ? 'bg-emerald-100 text-emerald-900' : 'bg-red-100 text-red-900',
+                        ]}
+                      >
+                        {canRelease ? 'May Release Child: Yes' : 'May Release Child: No'}
+                      </span>
+                    </div>
+                  </div>
+                  <div class="text-xs text-sl-ink mt-1.5">
+                    Phone:{' '}
+                    <a href={`tel:${ec.phone}`} class="font-bold underline decoration-sl-line hover:text-sl-primary">
+                      {ec.phone}
+                    </a>
+                    {altContact && <span class="text-sl-muted"> · Other: {altContact}</span>}
+                  </div>
+                  {!altContact && ec.notes && <div class="text-xs text-sl-muted mt-0.5">{ec.notes}</div>}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      <div class="pt-3 border-t border-sl-line">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+          <h3 class="text-xs font-extrabold uppercase tracking-wider text-sl-accent">
+            5. Other People Authorized for Pickup
+          </h3>
+          <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sl-canvas border border-sl-line text-sl-ink">
+            Custody Orders: {custodyLabel}
+          </span>
+        </div>
+
+        {otherPickups.length === 0 ? (
+          <p class="text-xs text-sl-muted">None listed beyond parents/guardians and emergency contacts.</p>
+        ) : (
+          <div class="space-y-2">
+            {otherPickups.map((p) => (
+              <div
+                class:list={[
+                  'p-2.5 rounded-xl border text-xs',
+                  p.isRestricted ? 'bg-red-50 border-red-300' : 'bg-sl-canvas border-sl-line',
+                ]}
+              >
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span class="font-bold text-sl-primary">{p.fullName}</span>
+                  <div class="flex items-center gap-1.5">
+                    <span class="text-sl-muted">{p.relationship}</span>
+                    {p.isRestricted && (
+                      <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-red-700 text-white">
+                        RESTRICTED
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div class="text-sl-ink mt-1">
+                  <a href={`tel:${p.phone}`} class="underline decoration-sl-line hover:text-sl-primary">
+                    {p.phone}
+                  </a>
+                  {p.notes && <span class="text-sl-muted"> · {p.notes}</span>}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
+
+    <!-- 6. Health and Individualized Care -->
+    <section class="sl-card p-5">
+      <h2 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent pb-3 mb-3 border-b border-sl-line">
+        6. Health &amp; Individualized Care
+      </h2>
+      <dl class="space-y-3 text-sm">
+        <div class="flex justify-between gap-4">
+          <dt class="text-sl-muted font-semibold">Chronic Condition / Staff Action</dt>
+          <dd class:list={['font-bold text-right', packet?.hasChronicCondition || child.hasHealthCarePlan01236 ? 'text-sl-accent' : 'text-sl-ink']}>
+            {packet?.hasChronicCondition || child.hasHealthCarePlan01236
+              ? `Yes (${isOhio ? 'DCY 01236 health plan required' : 'Health plan required'})`
+              : 'No'}
+          </dd>
+        </div>
+        <div>
+          <dt class="text-sl-muted font-semibold text-xs mb-1">
+            Allergies, Foods / Activities to Avoid, Medicines, Warning Signs, or Immediate Safety Needs
+          </dt>
+          <dd class:list={[
+            'p-3 rounded-xl border text-xs sm:text-sm',
+            allergyAlert ? 'bg-red-50/70 border-red-200 font-bold text-red-950' : 'bg-sl-canvas border-sl-line text-sl-ink',
+          ]}>
+            {packet?.allergiesAndSafetyNeeds || child.allergies || 'None known'}
+          </dd>
+        </div>
+        <div class="flex justify-between gap-4">
+          <dt class="text-sl-muted font-semibold">Medication / Medical Food Expected</dt>
+          <dd class="font-semibold text-sl-ink text-right">{medicationLabel}</dd>
+        </div>
+      </dl>
+    </section>
+
+    <!-- 7. What Helps Your Child Feel Safe, Supported & Ready to Learn -->
+    <section class="sl-card p-5">
+      <h2 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent pb-3 mb-3 border-b border-sl-line">
+        7. What Helps Your Child Feel Safe, Supported &amp; Ready to Learn
+      </h2>
+      <dl class="space-y-3 text-sm">
+        <div>
+          <dt class="text-xs font-semibold text-sl-muted mb-1">
+            Routines, Communication, Development, Behaviors, Interests &amp; Comfort Needs
+          </dt>
+          <dd class="p-3 rounded-xl bg-sl-canvas border border-sl-line text-xs sm:text-sm text-sl-ink">
+            {packet?.childRoutinesAndComfort || <span class="text-sl-muted">Not provided</span>}
+          </dd>
+        </div>
+        <div>
+          <dt class="text-xs font-semibold text-sl-muted mb-1">Accommodations to Help Child Participate Fully</dt>
+          <dd class="p-3 rounded-xl bg-sl-canvas border border-sl-line text-xs sm:text-sm text-sl-ink">
+            {packet?.accommodationsNeeded || <span class="text-sl-muted">Not provided</span>}
+          </dd>
+        </div>
+        <div class="flex justify-between gap-4">
+          <dt class="text-sl-muted font-semibold">Individualized Services at Center</dt>
+          <dd class="font-semibold text-sl-ink text-right">
+            {packet?.receivesIndividualizedServices ? 'Yes' : 'No'}
+          </dd>
+        </div>
+        {packet?.receivesIndividualizedServices && packet.individualizedServicesDetails && (
+          <div class="p-3 rounded-xl bg-sl-preschool/60 border border-emerald-200 text-xs sm:text-sm text-sl-ink">
+            <strong class="text-sl-primary">Provider / Type / Frequency:</strong> {packet.individualizedServicesDetails}
+          </div>
+        )}
+      </dl>
+    </section>
+
+    <!-- 8. Requested Care Days and Hours -->
+    <section class="sl-card p-5">
+      <h2 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent pb-3 mb-3 border-b border-sl-line">
+        8. Requested Care Days &amp; Hours (Planning Only)
+      </h2>
+
+      {agr || sched ? (
+        <div class="space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span class="font-bold text-sl-primary capitalize">
+              {agr?.agreementType || 'initial'} Schedule · Eff. {agr?.effectiveDate || child.startDate}
+            </span>
+            <span class="font-semibold text-sl-muted sl-tabular">{agr?.weeklyScheduledHours ?? 40} hrs/wk</span>
+          </div>
+
+          <p class="text-xs font-semibold text-sl-ink bg-sl-canvas border border-sl-line rounded-lg px-3 py-2">
+            {scheduleSummary}
+          </p>
+
+          {sched && (
+            <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5 text-[11px] text-center">
+              {(['mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const).map((day) => (
+                <div
+                  class:list={[
+                    'rounded-lg p-2 border',
+                    sched[day]?.attending ? 'bg-sl-canvas border-sl-line text-sl-ink' : 'bg-gray-50 border-gray-200 text-gray-400',
+                  ]}
+                >
+                  <div class="font-extrabold uppercase">{day}</div>
+                  {sched[day]?.attending ? (
+                    <div class="leading-tight mt-1">
+                      {formatTime12h(sched[day].earliest).replace(' ', '')}
+                      <br />
+                      {formatTime12h(sched[day].latest).replace(' ', '')}
+                    </div>
+                  ) : (
+                    <div class="mt-1">Off</div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <p class="text-[11px] text-sl-muted">
+            Center operating hours: {operatingHours}. Attendance is only approved via a signed Child Attendance Days &amp; Hours Agreement.
+          </p>
+        </div>
+      ) : (
+        <p class="text-sm text-sl-muted">No attendance schedule submitted yet.</p>
+      )}
+    </section>
+
+    <!-- 9. Tuition & Payment + 10. Emergency Transport + 11. Parent Signature -->
+    <section class="sl-card p-5 space-y-5">
+      <div>
+        <h2 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent pb-3 mb-3 border-b border-sl-line">
+          9. Tuition &amp; Payment Planning
+        </h2>
+        <dl class="space-y-2 text-sm">
+          <div class="flex justify-between gap-4">
+            <dt class="text-sl-muted font-semibold">Anticipated Payment Source</dt>
+            <dd class="font-bold text-sl-primary text-right">{anticipatedPaymentLabel}</dd>
+          </div>
+          {fam?.pfccCaseNumber && (
+            <div class="flex justify-between gap-4">
+              <dt class="text-sl-muted font-semibold">{subsidyLabel} Case #</dt>
+              <dd class="font-bold text-sl-ink text-right sl-mono">{fam.pfccCaseNumber}</dd>
+            </div>
+          )}
+          {fam?.paymentSource === 'pfcc' && (
+            <div class="flex justify-between gap-4">
+              <dt class="text-sl-muted font-semibold">Weekly Copay</dt>
+              <dd class="font-semibold text-sl-ink text-right sl-tabular">{formatMoney(fam.pfccWeeklyCopayCents)}/wk</dd>
+            </div>
+          )}
+          <div class="flex justify-between gap-4">
+            <dt class="text-sl-muted font-semibold">Evening Care Needed (after 7 p.m.)</dt>
+            <dd class="font-semibold text-sl-ink text-right">{child.eveningCareNeeded ? 'Yes' : 'No'}</dd>
+          </div>
+          <div class="flex justify-between gap-4">
+            <dt class="text-sl-muted font-semibold">Assigned Kiosk PIN</dt>
+            <dd class="text-right">
+              <code class="sl-mono bg-sl-canvas border border-sl-line px-2 py-0.5 rounded font-bold text-sl-primary">
+                {fam?.kioskPin ?? '—'}
+              </code>
+            </dd>
+          </div>
+        </dl>
+      </div>
+
+      <div class="pt-3 border-t border-sl-line">
+        <h3 class="text-xs font-extrabold uppercase tracking-wider text-sl-accent mb-2">
+          10. Emergency Transportation Authorization
+        </h3>
+        <div
+          class:list={[
+            'p-3 rounded-xl border text-xs sm:text-sm font-bold',
+            child.emergencyTransportAuthorized
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+              : 'bg-red-50 border-red-300 text-red-950',
+          ]}
+        >
+          {child.emergencyTransportAuthorized
+            ? '✓ Permission GIVEN to secure emergency transportation.'
+            : '✗ Permission NOT GIVEN to secure emergency transportation.'}
+          {!child.emergencyTransportAuthorized && packet?.emergencyTransportAltAction && (
+            <p class="font-normal text-xs mt-1">
+              Requested staff action: {packet.emergencyTransportAltAction}
+            </p>
+          )}
+        </div>
+      </div>
+
+      <div class="pt-3 border-t border-sl-line">
+        <h3 class="text-xs font-extrabold uppercase tracking-wider text-sl-accent mb-2">
+          11. Parent / Guardian Accuracy &amp; Handbook Acknowledgment
+        </h3>
+        <dl class="space-y-1.5 text-xs">
+          <div class="flex justify-between gap-4">
+            <dt class="text-sl-muted font-semibold">Handbook &amp; Accuracy Confirmed</dt>
+            <dd class="font-bold text-emerald-800 text-right">
+              {packet ? (packet.parentAcknowledged ? 'Yes — Confirmed' : 'Not confirmed') : 'Confirmed at submission'}
+            </dd>
+          </div>
+          <div class="flex justify-between gap-4">
+            <dt class="text-sl-muted font-semibold">Parent / Guardian Signature</dt>
+            <dd class="font-bold text-sl-primary text-right">
+              {packet?.parentSignedName || agr?.parentSignedName || fam?.primaryGuardianName || '—'}
+              {(packet?.parentSignedDate || agr?.parentSignedAt) && (
+                <span class="text-sl-muted font-normal"> on {packet?.parentSignedDate || agr?.parentSignedAt}</span>
+              )}
+            </dd>
+          </div>
+          <div class="flex justify-between gap-4">
+            <dt class="text-sl-muted font-semibold">Administrator Counter-Signature</dt>
+            <dd class="font-bold text-right">
+              {appRow?.adminReviewerName || agr?.adminSignedName ? (
+                <span class="text-emerald-800">
+                  {appRow?.adminReviewerName || agr?.adminSignedName}
+                  {(appRow?.adminReviewedAt || agr?.adminSignedAt) && (
+                    <span class="font-normal text-sl-muted">
+                      {' '}
+                      on {appRow?.adminReviewedAt || agr?.adminSignedAt}
+                    </span>
+                  )}
+                </span>
+              ) : (
+                <span class="text-amber-800">Awaiting administrator review</span>
+              )}
+            </dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+  </div>
+
+  <!-- 12. Administrator / Designee Review & File Check -->
+  <section class="sl-card p-5 sm:p-6 mb-6">
+    <h2 class="text-base sm:text-lg font-extrabold text-sl-primary mb-1">
+      12. Center Administrator / Designee Review &amp; Decision
+    </h2>
+    <p class="text-xs text-sl-muted mb-4">
+      By signing, the administrator confirms this completed enrollment form was reviewed for accuracy, signed by the parent/guardian, and any follow-up items for safe care were identified.
+    </p>
+
+    <div id="review-msg" role="status" aria-live="polite" class="hidden mb-4 p-3 rounded-xl text-sm font-bold"></div>
+
+    <!-- Print-friendly Section 12 Summary -->
+    <div class="hidden print:block mb-4 p-4 rounded-xl border border-sl-line text-xs space-y-2">
+      <div>
+        <strong>Administrator / Designee:</strong> {defaultReviewerName || '____________________'} ·{' '}
+        <strong>Date Reviewed:</strong> {defaultReviewedAt}
+      </div>
+      <div class="flex flex-wrap gap-3">
+        <span>{fileCheck.attendanceAgreement ? '☑' : '☐'} Attendance agreement</span>
+        <span>{fileCheck.handbookNotice ? '☑' : '☐'} Handbook / notice</span>
+        <span>{fileCheck.healthPlan ? '☑' : '☐'} Health plan if needed</span>
+        <span>{fileCheck.approvedPickups ? '☑' : '☐'} Approved pickups verified</span>
+        <span>{fileCheck.feeAgreement ? '☑' : '☐'} Fee agreement</span>
+        <span>
+          {fileCheck.other ? '☑' : '☐'} Other{fileCheck.otherText ? `: ${fileCheck.otherText}` : ''}
+        </span>
+      </div>
+    </div>
+
+    <div class="no-print space-y-5">
+      <!-- File Check & Reviewer Checklist -->
+      <div class="rounded-xl bg-sl-canvas border border-sl-line p-4 space-y-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="rev-admin-name" class="block text-xs font-bold text-sl-muted mb-1">
+              Administrator / Designee Signature *
+            </label>
+            <input
+              id="rev-admin-name"
+              type="text"
+              value={defaultReviewerName}
+              class="sl-input"
+              placeholder="Reviewer full name"
+            />
+          </div>
+          <div>
+            <label for="rev-admin-date" class="block text-xs font-bold text-sl-muted mb-1">
+              Date Reviewed *
+            </label>
+            <input
+              id="rev-admin-date"
+              type="date"
+              value={defaultReviewedAt}
+              class="sl-input"
+            />
+          </div>
+        </div>
+
+        <div>
+          <p class="text-xs font-extrabold uppercase tracking-wider text-sl-primary mb-2">File Check</p>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs font-semibold text-sl-ink">
+            <label class="inline-flex items-center gap-2 min-h-[36px] cursor-pointer">
+              <input id="fc-attendance" type="checkbox" checked={fileCheck.attendanceAgreement} class="h-4 w-4 accent-sl-primary" />
+              <span>Attendance agreement</span>
+            </label>
+            <label class="inline-flex items-center gap-2 min-h-[36px] cursor-pointer">
+              <input id="fc-handbook" type="checkbox" checked={fileCheck.handbookNotice} class="h-4 w-4 accent-sl-primary" />
+              <span>Handbook / notice</span>
+            </label>
+            <label class="inline-flex items-center gap-2 min-h-[36px] cursor-pointer">
+              <input id="fc-health" type="checkbox" checked={fileCheck.healthPlan} class="h-4 w-4 accent-sl-primary" />
+              <span>Health plan if needed</span>
+            </label>
+            <label class="inline-flex items-center gap-2 min-h-[36px] cursor-pointer">
+              <input id="fc-pickups" type="checkbox" checked={fileCheck.approvedPickups} class="h-4 w-4 accent-sl-primary" />
+              <span>Approved pickups verified</span>
+            </label>
+            <label class="inline-flex items-center gap-2 min-h-[36px] cursor-pointer">
+              <input id="fc-fee" type="checkbox" checked={fileCheck.feeAgreement} class="h-4 w-4 accent-sl-primary" />
+              <span>Fee agreement</span>
+            </label>
+            <div class="flex items-center gap-2 min-h-[36px]">
+              <input id="fc-other" type="checkbox" checked={fileCheck.other} class="h-4 w-4 accent-sl-primary shrink-0" />
+              <input
+                id="fc-other-text"
+                type="text"
+                value={fileCheck.otherText}
+                class="sl-input !min-h-[36px] text-xs py-1"
+                placeholder="Other file check item"
+                aria-label="Other file check item"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div class="flex justify-end">
+          <button
+            type="button"
+            id="btn-save-checklist"
+            data-child-id={child.id}
+            class="sl-btn-outline text-xs px-4"
+          >
+            Save Review Checklist
+          </button>
+        </div>
+      </div>
+
+      {(child.status === 'pending_review' || child.status === 'waitlist') && (
+        <form id="approve-review-form" data-child-id={child.id} class="space-y-5">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label for="rev-classroom" class="block text-xs font-bold text-sl-muted mb-1">Program / Classroom *</label>
+              <select id="rev-classroom" name="classroom" class="sl-input">
+                {!hasMatchingClassroom && (
+                  <option value={child.classroom} data-age-group={child.ageGroup} selected>
+                    {child.classroom}
+                  </option>
+                )}
+                {classrooms.map((c) => (
+                  <option value={c.id} data-age-group={c.ageGroup} selected={c.id === child.classroom}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label for="rev-start-date" class="block text-xs font-bold text-sl-muted mb-1">Start Date *</label>
+              <input id="rev-start-date" name="startDate" type="date" value={child.startDate} required class="sl-input" />
+            </div>
+            <div>
+              <label for="rev-kiosk-pin" class="block text-xs font-bold text-sl-muted mb-1">Family Kiosk PIN (4–6 digits) *</label>
+              <input
+                id="rev-kiosk-pin"
+                name="kioskPin"
+                type="text"
+                inputmode="numeric"
+                pattern="\d{4,6}"
+                maxlength="6"
+                value={fam?.kioskPin ?? ''}
+                required
+                class="sl-input sl-mono font-bold"
+              />
+            </div>
+            <div>
+              <label for="rev-payment-source" class="block text-xs font-bold text-sl-muted mb-1">Payment Source *</label>
+              <select id="rev-payment-source" name="paymentSource" class="sl-input">
+                <option value="private_pay" selected={fam?.paymentSource !== 'pfcc'}>Private Pay (Weekly)</option>
+                <option value="pfcc" selected={fam?.paymentSource === 'pfcc'}>
+                  {isOhio ? 'Ohio PFCC / Voucher' : `${pack.subsidy.programName} / Voucher`}
+                </option>
+              </select>
+            </div>
+            <div data-pfcc-field>
+              <label for="rev-pfcc-case" class="block text-xs font-bold text-sl-muted mb-1">{subsidyLabel} Case #</label>
+              <input id="rev-pfcc-case" name="pfccCaseNumber" value={fam?.pfccCaseNumber ?? ''} class="sl-input" placeholder="Case #" />
+            </div>
+            <div data-pfcc-field>
+              <label for="rev-pfcc-copay" class="block text-xs font-bold text-sl-muted mb-1">Weekly Copay ($)</label>
+              <input
+                id="rev-pfcc-copay"
+                name="pfccWeeklyCopayDollars"
+                type="number"
+                step="0.01"
+                min="0"
+                value={copayDollars}
+                class="sl-input"
+              />
+            </div>
+            <div data-pfcc-field>
+              <label for="rev-kc-id" class="block text-xs font-bold text-sl-muted mb-1">
+                {pack.subsidy.kinderConnectEnabled ? 'KinderConnect ID' : 'Subsidy Portal ID'}
+              </label>
+              <input
+                id="rev-kc-id"
+                name="kinderConnectId"
+                value={child.kinderConnectId ?? ''}
+                class="sl-input"
+                placeholder={pack.subsidy.kinderConnectEnabled ? 'KC ID' : 'Portal ID'}
+              />
+            </div>
+            <div>
+              <label for="rev-immunization" class="block text-xs font-bold text-sl-muted mb-1">Immunization Status</label>
+              <select id="rev-immunization" name="immunizationStatus" class="sl-input">
+                <option value="pending_30d" selected={child.immunizationStatus === 'pending_30d'}>
+                  Pending ({pack.childHealth.immunizationGraceDays}-day {isOhio ? 'DCY' : 'state'} window)
+                </option>
+                <option value="complete" selected={child.immunizationStatus === 'complete'}>Complete &amp; On File</option>
+                <option value="exempt" selected={child.immunizationStatus === 'exempt'}>Lawful Exemption On File</option>
+              </select>
+            </div>
+            <div class="sm:col-span-2">
+              <label for="rev-allergies" class="block text-xs font-bold text-sl-muted mb-1">Allergies / Medical Notes</label>
+              <input
+                id="rev-allergies"
+                name="allergies"
+                value={child.allergies ?? 'None known'}
+                class="sl-input"
+                placeholder="None known, or list allergies"
+              />
+            </div>
+          </div>
+
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-sl-line">
+            <div class="flex flex-wrap gap-2">
+              {child.status === 'pending_review' && (
+                <button
+                  type="button"
+                  data-waitlist-btn={child.id}
+                  class="sl-btn-outline text-xs px-4"
+                >
+                  Move to Waitlist
+                </button>
+              )}
+              <button
+                type="button"
+                data-decline-btn={child.id}
+                data-child-name={child.fullLegalName}
+                class="inline-flex items-center justify-center min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold text-red-700 border border-red-300 bg-white hover:bg-red-50 cursor-pointer"
+              >
+                Decline Application
+              </button>
+            </div>
+
+            <button type="submit" id="btn-approve-submit" class="sl-btn-primary text-sm px-6">
+              Approve &amp; Activate Enrollment
+            </button>
+          </div>
+        </form>
+      )}
+
+      {child.status === 'active' && (
+        <div class="p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="text-sm text-emerald-950">
+            <strong class="block font-extrabold">Enrollment Approved &amp; Active</strong>
+            <span class="text-xs text-emerald-900">
+              {agr?.adminSignedName
+                ? `Counter-signed by ${agr.adminSignedName}${agr.adminSignedAt ? ` on ${agr.adminSignedAt}` : ''}. `
+                : ''}
+              Family Kiosk PIN: <code class="sl-mono font-bold bg-white px-1.5 py-0.5 rounded border border-emerald-200">{fam?.kioskPin ?? '—'}</code>
+            </span>
+          </div>
+          <a href="/enrollment" class="sl-btn-primary text-xs px-4 shrink-0">
+            Back to Active Scholars →
+          </a>
+        </div>
+      )}
+
+      {child.status === 'disenrolled' && (
+        <div class="p-4 rounded-xl bg-sl-canvas border border-sl-line flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="text-sm text-sl-ink">
+            <strong class="block font-extrabold text-sl-primary">Application Declined / Archived</strong>
+            <span class="text-xs text-sl-muted">Reopen this application to restore it to the Pending Review queue.</span>
+          </div>
+          <button type="button" data-reopen-btn={child.id} class="sl-btn-outline text-xs px-4 shrink-0">
+            Reopen for Review
+          </button>
+        </div>
+      )}
+    </div>
+  </section>
+
+  <!-- 13. Annual Review / Update Log -->
+  <section class="sl-card p-5 sm:p-6">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+      <div>
+        <h2 class="text-base font-extrabold text-sl-primary">13. Annual Review / Update Log</h2>
+        <p class="text-xs text-sl-muted">
+          Review at least once every 12 months and whenever important information changes. Both parties initial and date.
+          {child.annualReviewDate && ` Next scheduled annual review: ${child.annualReviewDate}.`}
+        </p>
+      </div>
+    </div>
+
+    <div class="sl-table-wrap rounded-xl border border-sl-line bg-white mb-4">
+      <table class="w-full text-xs sm:text-sm text-left">
+        <thead class="bg-sl-canvas border-b border-sl-line text-[11px] uppercase tracking-wider text-sl-muted">
+          <tr>
+            <th class="px-3 py-2 font-extrabold">Parent / Guardian Initials</th>
+            <th class="px-3 py-2 font-extrabold">Date</th>
+            <th class="px-3 py-2 font-extrabold">Administrator Initials</th>
+            <th class="px-3 py-2 font-extrabold">Date</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-sl-line/70">
+          {annualLog.length === 0 ? (
+            <tr>
+              <td colspan="4" class="px-3 py-4 text-center text-xs text-sl-muted">
+                No annual review updates logged yet.
+              </td>
+            </tr>
+          ) : (
+            annualLog.map((entry) => (
+              <tr>
+                <td class="px-3 py-2 font-bold text-sl-primary">{entry.parentInitials}</td>
+                <td class="px-3 py-2 sl-tabular">{entry.parentDate}</td>
+                <td class="px-3 py-2 font-bold text-sl-primary">{entry.adminInitials}</td>
+                <td class="px-3 py-2 sl-tabular">{entry.adminDate}</td>
+              </tr>
+            ))
+          )}
+          <tr class="hidden print:table-row">
+            <td class="px-3 py-4">________</td>
+            <td class="px-3 py-4">________</td>
+            <td class="px-3 py-4">________</td>
+            <td class="px-3 py-4">________</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <form id="annual-review-form" data-child-id={child.id} class="no-print grid grid-cols-1 sm:grid-cols-5 gap-2.5 items-end">
+      <div>
+        <label for="ar-parent-init" class="block text-[11px] font-bold text-sl-muted mb-1">Parent Initials *</label>
+        <input id="ar-parent-init" name="parentInitials" required maxlength="16" class="sl-input text-xs" placeholder="e.g., MB" />
+      </div>
+      <div>
+        <label for="ar-parent-date" class="block text-[11px] font-bold text-sl-muted mb-1">Parent Date *</label>
+        <input id="ar-parent-date" name="parentDate" type="date" value={today} required class="sl-input text-xs" />
+      </div>
+      <div>
+        <label for="ar-admin-init" class="block text-[11px] font-bold text-sl-muted mb-1">Admin Initials *</label>
+        <input id="ar-admin-init" name="adminInitials" required maxlength="16" class="sl-input text-xs" placeholder="e.g., HR" />
+      </div>
+      <div>
+        <label for="ar-admin-date" class="block text-[11px] font-bold text-sl-muted mb-1">Admin Date *</label>
+        <input id="ar-admin-date" name="adminDate" type="date" value={today} required class="sl-input text-xs" />
+      </div>
+      <button type="submit" class="sl-btn-outline text-xs py-2.5 w-full">Log Review</button>
+    </form>
+  </section>
+
+  <script>
+    const msgEl = document.getElementById('review-msg');
+
+    function showReviewMsg(text: string, isError = false) {
+      if (!msgEl) return;
+      msgEl.textContent = text;
+      msgEl.className = isError
+        ? 'mb-4 p-3 rounded-xl text-sm font-bold bg-red-50 border border-red-200 text-red-900'
+        : 'mb-4 p-3 rounded-xl text-sm font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+      msgEl.classList.remove('hidden');
+    }
+
+    function readFileCheckPayload() {
+      return {
+        attendanceAgreement: (document.getElementById('fc-attendance') as HTMLInputElement | null)?.checked ?? false,
+        handbookNotice: (document.getElementById('fc-handbook') as HTMLInputElement | null)?.checked ?? false,
+        healthPlan: (document.getElementById('fc-health') as HTMLInputElement | null)?.checked ?? false,
+        approvedPickups: (document.getElementById('fc-pickups') as HTMLInputElement | null)?.checked ?? false,
+        feeAgreement: (document.getElementById('fc-fee') as HTMLInputElement | null)?.checked ?? false,
+        other: (document.getElementById('fc-other') as HTMLInputElement | null)?.checked ?? false,
+        otherText: (document.getElementById('fc-other-text') as HTMLInputElement | null)?.value.trim() ?? '',
+      };
+    }
+
+    function readReviewerInputs() {
+      const adminReviewerName = (document.getElementById('rev-admin-name') as HTMLInputElement | null)?.value.trim() ?? '';
+      const adminReviewedAt = (document.getElementById('rev-admin-date') as HTMLInputElement | null)?.value ?? '';
+      return { adminReviewerName, adminReviewedAt };
+    }
+
+    const paymentSel = document.getElementById('rev-payment-source') as HTMLSelectElement | null;
+    const pfccFields = document.querySelectorAll<HTMLElement>('[data-pfcc-field]');
+    function syncPfccFields() {
+      if (!paymentSel) return;
+      const isPfcc = paymentSel.value === 'pfcc';
+      pfccFields.forEach((el) => {
+        el.classList.toggle('opacity-50', !isPfcc);
+      });
+    }
+    paymentSel?.addEventListener('change', syncPfccFields);
+    syncPfccFields();
+
+    const saveChecklistBtn = document.getElementById('btn-save-checklist') as HTMLButtonElement | null;
+    saveChecklistBtn?.addEventListener('click', async () => {
+      const childId = saveChecklistBtn.getAttribute('data-child-id');
+      if (!childId) return;
+      saveChecklistBtn.disabled = true;
+      const { adminReviewerName, adminReviewedAt } = readReviewerInputs();
+      try {
+        const res = await fetch('/api/enrollment', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'save_application_review',
+            childId,
+            fileCheck: readFileCheckPayload(),
+            ...(adminReviewerName ? { adminReviewerName } : {}),
+            ...(adminReviewedAt ? { adminReviewedAt } : {}),
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+        if (res.ok && data.ok) {
+          showReviewMsg('Section 12 review checklist saved.');
+        } else {
+          showReviewMsg(data.error || 'Unable to save review checklist.', true);
+        }
+      } catch {
+        showReviewMsg('Network error while saving review checklist.', true);
+      } finally {
+        saveChecklistBtn.disabled = false;
+      }
+    });
+
+    const approveForm = document.getElementById('approve-review-form') as HTMLFormElement | null;
+    const approveBtn = document.getElementById('btn-approve-submit') as HTMLButtonElement | null;
+
+    approveForm?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const childId = approveForm.getAttribute('data-child-id');
+      if (!childId) return;
+
+      const fd = new FormData(approveForm);
+      const classroomSel = document.getElementById('rev-classroom') as HTMLSelectElement | null;
+      const selectedOpt = classroomSel ? classroomSel.options[classroomSel.selectedIndex] : null;
+      const ageGroup = selectedOpt?.getAttribute('data-age-group') || undefined;
+      const { adminReviewerName } = readReviewerInputs();
+
+      if (approveBtn) {
+        approveBtn.disabled = true;
+        approveBtn.textContent = 'Activating Enrollment…';
+      }
+
+      try {
+        const res = await fetch('/api/enrollment', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'approve_enrollment',
+            childId,
+            classroom: String(fd.get('classroom') || ''),
+            ageGroup,
+            startDate: String(fd.get('startDate') || ''),
+            kioskPin: String(fd.get('kioskPin') || ''),
+            paymentSource: String(fd.get('paymentSource') || 'private_pay'),
+            pfccCaseNumber: String(fd.get('pfccCaseNumber') || ''),
+            pfccWeeklyCopayDollars: Number(fd.get('pfccWeeklyCopayDollars') || 0),
+            kinderConnectId: String(fd.get('kinderConnectId') || ''),
+            immunizationStatus: String(fd.get('immunizationStatus') || 'pending_30d'),
+            allergies: String(fd.get('allergies') || ''),
+            fileCheck: readFileCheckPayload(),
+            ...(adminReviewerName ? { adminReviewerName } : {}),
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+        if (res.ok && data.ok) {
+          showReviewMsg('Enrollment approved and activated! Redirecting to Enrollment…');
+          window.location.href = '/enrollment';
+        } else {
+          showReviewMsg(data.error || 'Unable to approve enrollment.', true);
+        }
+      } catch {
+        showReviewMsg('Network error while approving enrollment.', true);
+      } finally {
+        if (approveBtn) {
+          approveBtn.disabled = false;
+          approveBtn.textContent = 'Approve & Activate Enrollment';
+        }
+      }
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('[data-waitlist-btn]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const childId = btn.getAttribute('data-waitlist-btn');
+        if (!childId) return;
+        btn.disabled = true;
+        try {
+          const res = await fetch('/api/enrollment', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'waitlist_enrollment', childId }),
+          });
+          const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+          if (res.ok && data.ok) {
+            window.location.reload();
+          } else {
+            showReviewMsg(data.error || 'Unable to move application to waitlist.', true);
+            btn.disabled = false;
+          }
+        } catch {
+          showReviewMsg('Network error while updating application.', true);
+          btn.disabled = false;
+        }
+      });
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('[data-decline-btn]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const childId = btn.getAttribute('data-decline-btn');
+        const name = btn.getAttribute('data-child-name') || 'this applicant';
+        if (!childId) return;
+        if (!window.confirm(`Decline ${name}'s enrollment application?`)) return;
+        btn.disabled = true;
+        try {
+          const res = await fetch('/api/enrollment', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'decline_enrollment', childId }),
+          });
+          const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+          if (res.ok && data.ok) {
+            window.location.reload();
+          } else {
+            showReviewMsg(data.error || 'Unable to decline application.', true);
+            btn.disabled = false;
+          }
+        } catch {
+          showReviewMsg('Network error while declining application.', true);
+          btn.disabled = false;
+        }
+      });
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('[data-reopen-btn]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const childId = btn.getAttribute('data-reopen-btn');
+        if (!childId) return;
+        btn.disabled = true;
+        try {
+          const res = await fetch('/api/enrollment', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'reopen_enrollment', childId }),
+          });
+          const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+          if (res.ok && data.ok) {
+            window.location.reload();
+          } else {
+            showReviewMsg(data.error || 'Unable to reopen application.', true);
+            btn.disabled = false;
+          }
+        } catch {
+          showReviewMsg('Network error while reopening application.', true);
+          btn.disabled = false;
+        }
+      });
+    });
+
+    const annualForm = document.getElementById('annual-review-form') as HTMLFormElement | null;
+    annualForm?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const childId = annualForm.getAttribute('data-child-id');
+      if (!childId) return;
+      const fd = new FormData(annualForm);
+      const res = await fetch('/api/enrollment', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'add_annual_review',
+          childId,
+          entry: {
+            parentInitials: String(fd.get('parentInitials') || '').trim(),
+            parentDate: String(fd.get('parentDate') || ''),
+            adminInitials: String(fd.get('adminInitials') || '').trim(),
+            adminDate: String(fd.get('adminDate') || ''),
+          },
+        }),
+      });
+      if (res.ok) {
+        window.location.reload();
+      } else {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        showReviewMsg(data.error || 'Unable to log annual review.', true);
+      }
+    });
+  </script>
+</AppLayout>
