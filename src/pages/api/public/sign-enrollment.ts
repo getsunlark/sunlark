@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '@/db';
+import { getWorkerEnv } from '@/lib/cf-env';
 import {
   attendanceAgreements,
   authorizedPickups,
@@ -56,7 +57,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
     }
 
     const d = parsed.data;
-    const db = getDb(locals.runtime.env.DB);
+    const env = getWorkerEnv(locals);
+    const db = getDb(env.DB);
     const tokenHash = await sha256Hex(d.token);
     const now = new Date().toISOString();
 
@@ -273,7 +275,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
     const centerName = settings?.legalName || org.name;
     if (family.primaryEmail) {
-      await sendTransactionalEmail(locals.runtime.env, {
+      await sendTransactionalEmail(env, {
         to: family.primaryEmail,
         replyTo: settings?.email || undefined,
         fromName: centerName,
@@ -283,7 +285,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       });
     }
     if (settings?.email) {
-      await sendTransactionalEmail(locals.runtime.env, {
+      await sendTransactionalEmail(env, {
         to: settings.email,
         fromName: centerName,
         subject: `Parent E-Signed Enrollment Ready for Activation: ${child.fullLegalName}`,

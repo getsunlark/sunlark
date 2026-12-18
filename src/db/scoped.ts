@@ -40,6 +40,9 @@ export type ManagedTableName =
   | 'journal_lines'
   | 'documents'
   | 'document_audit_logs'
+  | 'documents'
+  | 'document_audit_logs'
+  | 'enrollment_applications'
   | 'enrollment_envelopes'
   | 'enrollment_signatures'
   | 'enrollment_signature_events'
@@ -96,6 +99,9 @@ const TENANT_WRITABLE_TABLES: readonly ManagedTableName[] = [
   'journal_lines',
   'documents',
   'document_audit_logs',
+  'documents',
+  'document_audit_logs',
+  'enrollment_applications',
   'enrollment_envelopes',
   'enrollment_signatures',
   'enrollment_signature_events',

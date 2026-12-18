@@ -3,6 +3,7 @@ import { and, asc, desc, eq } from 'drizzle-orm';
 import AppLayout from '@/layouts/AppLayout.astro';
 import EnrollmentCertificateView from '@/components/EnrollmentCertificateView.astro';
 import { getDb } from '@/db';
+import { getWorkerEnv } from '@/lib/cf-env';
 import {
   children,
   enrollmentEnvelopes,
@@ -17,7 +18,7 @@ import { resolveParentFamilyAccess } from '@/lib/family-access';
 
 const org = Astro.locals.organization!;
 const user = Astro.locals.user!;
-const db = getDb(Astro.locals.runtime.env.DB);
+const db = getDb(getWorkerEnv(Astro.locals).DB);
 
 const access = await resolveParentFamilyAccess(db, org.id, user.id);
 if (!access) {

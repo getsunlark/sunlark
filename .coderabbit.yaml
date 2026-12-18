@@ -1,0 +1,11 @@
+reviews:
+  auto_review:
+    # Reviews are trigger-only (`@coderabbitai review`) to avoid burning org rate limits
+    # across frequent pushes while preserving high-signal PR reviews on demand.
+    enabled: false
+    drafts: true
+    base_branches:
+      - main
+  path_filters:
+    - '!plans/**'
+    - '!docs/**'

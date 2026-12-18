@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 
 const BASE = process.env.ERP_TEST_URL || 'http://localhost:8794';
 
@@ -135,12 +135,19 @@ describe('Sunlark — Full-Stack Multi-Tenant E2E & Security Suite', () => {
       primaryGuardianName: 'Maya E2E Brooks',
       primaryPhone: parentPhone,
       primaryEmail: `maya+${ts}@example.com`,
+      address: '510 Oak St, Columbus, OH 43215',
       paymentSource: 'private_pay',
       fullLegalName: 'Leo E2E Brooks',
+      preferredName: 'Leo B.',
       dob: '2026-03-14',
       ageGroup: 'infant',
       classroom: 'Infants',
       startDate: '2026-11-16',
+      schoolName: 'N/A',
+      allergies: 'None known',
+      custodyCourtOrdersStatus: 'copies_attached',
+      childRoutinesAndComfort: 'Likes gentle lullabies before nap',
+      emergencyTransportAuthorized: true,
       emergencyContactName: 'Carol Brooks',
       emergencyContactRel: 'Grandmother',
       emergencyContactPhone: '614-555-0311',
@@ -155,13 +162,18 @@ describe('Sunlark — Full-Stack Multi-Tenant E2E & Security Suite', () => {
         primaryGuardianName: 'Maya E2E Brooks',
         primaryPhone: parentPhone,
         primaryEmail: `maya+${ts}@example.com`,
+        address: '510 Oak St, Columbus, OH 43215',
         paymentSource: 'private_pay',
         fullLegalName: 'Leo E2E Brooks',
+        preferredName: 'Leo B.',
         dob: '2026-03-14',
         ageGroup: 'infant',
         classroom: 'Infants',
         startDate: '2026-11-16',
+        schoolName: 'N/A',
         allergies: 'None known',
+        custodyCourtOrdersStatus: 'copies_attached',
+        childRoutinesAndComfort: 'Likes gentle lullabies before nap',
         emergencyContactName: 'Carol Brooks',
         emergencyContactRel: 'Grandmother',
         emergencyContactPhone: '614-555-0311',
@@ -181,6 +193,52 @@ describe('Sunlark — Full-Stack Multi-Tenant E2E & Security Suite', () => {
     expect(pubEnroll.status).toBe(200);
     expect(pubEnroll.data.documentHashSha256).toMatch(/^[0-9a-f]{64}$/);
     childId = pubEnroll.data.applicationId;
+
+    // Enrollment queue & dedicated application review screen display all submitted details
+    const enrollHtml = await (await t1.req('/enrollment')).text();
+    expect(enrollHtml).toContain(`/enrollment/applications/${childId}`);
+    expect(enrollHtml).toContain('Carol Brooks');
+
+    const reviewRes = await t1.req(`/enrollment/applications/${childId}`);
+    expect(reviewRes.status).toBe(200);
+    const reviewHtml = await reviewRes.text();
+    expect(reviewHtml).toContain('Leo E2E Brooks');
+    expect(reviewHtml).toContain('Leo B.');
+    expect(reviewHtml).toContain(`maya+${ts}@example.com`);
+    expect(reviewHtml).toContain('510 Oak St, Columbus, OH 43215');
+    expect(reviewHtml).toContain('Carol Brooks');
+    expect(reviewHtml).toContain('Grandmother');
+    expect(reviewHtml).toContain('614-555-0311');
+    expect(reviewHtml).toContain('Likes gentle lullabies before nap');
+    expect(reviewHtml).toContain('Copies attached');
+    expect(reviewHtml).toContain('Pending Review');
+
+    // Director saves Section 12 review checklist before approving
+    const saveChecklist = await t1.json(
+      '/api/enrollment',
+      {
+        action: 'save_application_review',
+        childId,
+        fileCheck: {
+          attendanceAgreement: true,
+          handbookNotice: true,
+          healthPlan: false,
+          approvedPickups: true,
+          feeAgreement: true,
+          other: false,
+          otherText: '',
+        },
+        adminReviewerName: 'Hannah Reed',
+      },
+      'PATCH'
+    );
+    expect(saveChecklist.status).toBe(200);
+
+    // Waitlist + reopen lifecycle before final approval
+    const waitlist = await t1.json('/api/enrollment', { action: 'waitlist_enrollment', childId }, 'PATCH');
+    expect(waitlist.status).toBe(200);
+    const reopen = await t1.json('/api/enrollment', { action: 'reopen_enrollment', childId }, 'PATCH');
+    expect(reopen.status).toBe(200);
 
     // Admin counter-signs and approves pending enrollment with Kiosk PIN 2468
     const approve = await t1.json(
@@ -468,6 +526,7 @@ describe('Sunlark — Full-Stack Multi-Tenant E2E & Security Suite', () => {
     expect(t2Books).not.toContain('Maya E2E Brooks');
     const t2Comp = await (await t2.req('/api/staff/export-compliance')).text();
     expect(t2Comp).not.toContain('Denise Approved Carter');
+    expect((await t2.req(`/enrollment/applications/${childId}`)).status).toBe(404);
     expect(pfccChildId).toBeTruthy();
   });
 

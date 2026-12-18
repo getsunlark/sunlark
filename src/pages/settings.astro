@@ -1,4 +1,5 @@
 ---
+import { getWorkerEnv } from '@/lib/cf-env';
 import { desc, eq } from 'drizzle-orm';
 import AppLayout from '@/layouts/AppLayout.astro';
 import { getDb } from '@/db';
@@ -8,7 +9,7 @@ import { COMPLIANCE_PACKS, resolveTenantCompliance } from '@/lib/compliance';
 
 const org = Astro.locals.organization!;
 const settings = Astro.locals.tenantSettings!;
-const db = getDb(Astro.locals.runtime.env.DB);
+const db = getDb(getWorkerEnv(Astro.locals).DB);
 const compliance = resolveTenantCompliance(settings);
 const pack = compliance.pack;
 const hasCustomOverrides = Object.keys(compliance.overrides).length > 0;
@@ -507,6 +508,33 @@ const tenantAccent = resolveTenantAccent(settings.primaryColor);
         <div>
           <label class="block text-xs font-bold text-sl-muted mb-1">Strike (mins)</label>
           <input name="lateStrikeMinutes" type="number" value={settings.lateStrikeMinutes} class="sl-input" />
+        </div>
+      </div>
+
+      <div class="pt-4 border-t border-sl-line space-y-2">
+        <div>
+          <h3 class="text-xs font-extrabold uppercase tracking-wider text-sl-accent">Hourly Rates — Drop-In &amp; Extra Care Hours</h3>
+          <p class="text-[11px] text-sl-muted">
+            Applied to Drop-In (Hourly Only) scholars and to Weekly scholars for attended hours beyond their signed weekly schedule (billed in 15-minute increments).
+          </p>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Infant ($/hr)</label>
+            <input name="infantHourlyDollars" type="number" step="0.50" min="0" value={(settings.infantHourlyCents / 100).toFixed(2)} class="sl-input" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Toddler ($/hr)</label>
+            <input name="toddlerHourlyDollars" type="number" step="0.50" min="0" value={(settings.toddlerHourlyCents / 100).toFixed(2)} class="sl-input" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Preschool ($/hr)</label>
+            <input name="preschoolHourlyDollars" type="number" step="0.50" min="0" value={(settings.preschoolHourlyCents / 100).toFixed(2)} class="sl-input" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">School-Age ($/hr)</label>
+            <input name="schoolAgeHourlyDollars" type="number" step="0.50" min="0" value={(settings.schoolAgeHourlyCents / 100).toFixed(2)} class="sl-input" />
+          </div>
         </div>
       </div>
 

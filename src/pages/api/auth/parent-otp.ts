@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -28,7 +29,7 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
       return Response.json({ error: 'Please enter a valid 10-digit phone number and 6-digit code.' }, { status: 400 });
     }
 
-    const db = getDb(locals.runtime.env.DB);
+    const db = getDb(getWorkerEnv(locals).DB);
     const normalized = normalizeUsPhone(parsed.data.phone);
     const targetDigits = digitsOnly(normalized);
 
@@ -64,7 +65,7 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
 
     if (parsed.data.action === 'send') {
       let generatedCode = '';
-      const auth = createAuth(locals.runtime.env, url.origin, (code) => {
+      const auth = createAuth(getWorkerEnv(locals), url.origin, (code) => {
         generatedCode = code;
       });
 
@@ -83,7 +84,7 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
     }
 
     // Verify 6-digit OTP via Better Auth phoneNumber plugin (creates real signed Better Auth session cookie!)
-    const auth = createAuth(locals.runtime.env, url.origin);
+    const auth = createAuth(getWorkerEnv(locals), url.origin);
     const verifyRes = await auth.api.verifyPhoneNumber({
       body: {
         phoneNumber: normalized,

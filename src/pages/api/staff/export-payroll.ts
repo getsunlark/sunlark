@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { desc, eq } from 'drizzle-orm';
 import { getDb } from '@/db';
@@ -9,7 +10,7 @@ export const GET: APIRoute = async ({ locals }) => {
     return Response.json({ error: 'Unauthorized' }, { status: 401 });
   }
   const orgId = locals.organization.id;
-  const db = getDb(locals.runtime.env.DB);
+  const db = getDb(getWorkerEnv(locals).DB);
 
   const logs = await db
     .select({

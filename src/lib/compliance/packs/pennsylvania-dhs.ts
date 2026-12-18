@@ -64,4 +64,12 @@ export const PENNSYLVANIA_DHS_PACK: CompliancePack = {
     portalUrl: 'https://www.compass.state.pa.us',
     kinderConnectEnabled: false,
   },
+  provenance: {
+    status: 'experimental',
+    sourceUrls: [
+      'https://www.pacodeandbulletin.gov/Display/pacode?file=/secure/pacode/data/055/chapter3270/chap3270toc.html',
+    ],
+    lastReviewedAt: '2026-12-06',
+    notes: 'Informational baseline — not legal advice; verify current PA DHS 55 Pa. Code Ch. 3270 rules.',
+  },
 };

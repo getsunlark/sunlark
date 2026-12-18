@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -22,7 +23,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
   }
 
   const { childId, serviceDate, reason } = parsed.data;
-  const db = getDb(locals.runtime.env.DB);
+  const db = getDb(getWorkerEnv(locals).DB);
   const orgId = locals.organization.id;
 
   // Verify the child belongs to this organization (and if parent, strictly to their linked family)
@@ -90,7 +91,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
   if (locals.tenantSettings?.email) {
     const centerName = locals.tenantSettings.legalName || locals.organization.name;
-    await sendTransactionalEmail(locals.runtime.env, {
+    await sendTransactionalEmail(getWorkerEnv(locals), {
       to: locals.tenantSettings.email,
       fromName: centerName,
       subject: `Absence Reported: ${child.fullLegalName} (${serviceDate})`,

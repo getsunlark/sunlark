@@ -1,4 +1,5 @@
 ---
+import { getWorkerEnv } from '@/lib/cf-env';
 import '@/styles/global.css';
 import { count } from 'drizzle-orm';
 import { getDb } from '@/db';
@@ -17,10 +18,10 @@ if (Astro.locals.user) {
 }
 
 // Self-hosted instances redirect `/` cleanly to /signup (0 orgs) or /login (>=1 org)
-if (getSunlarkEdition(Astro.locals.runtime.env) !== 'cloud') {
+if (getSunlarkEdition(getWorkerEnv(Astro.locals)) !== 'cloud') {
   let orgCount = 0;
   try {
-    const db = getDb(Astro.locals.runtime.env.DB);
+    const db = getDb(getWorkerEnv(Astro.locals).DB);
     const [row] = await db.select({ total: count() }).from(organization);
     orgCount = Number(row?.total ?? 0);
   } catch {

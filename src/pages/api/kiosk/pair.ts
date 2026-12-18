@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -23,7 +24,7 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
 
     const normalized = parsed.data.pairingCode.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
     const codeHash = await sha256Hex(normalized);
-    const db = getDb(locals.runtime.env.DB);
+    const db = getDb(getWorkerEnv(locals).DB);
 
     const [device] = await db
       .select()

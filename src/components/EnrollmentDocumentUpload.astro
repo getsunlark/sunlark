@@ -177,11 +177,14 @@ const {
       if (!el) return false;
 
       if (el instanceof RadioNodeList) {
-        const strVal = typeof value === 'boolean' ? String(value) : String(value);
+        const candidates =
+          typeof value === 'boolean'
+            ? [String(value), value ? 'yes' : 'no']
+            : [String(value)];
         let matched = false;
         el.forEach((node) => {
           if (node instanceof HTMLInputElement && node.type === 'radio') {
-            if (node.value === strVal) {
+            if (candidates.includes(node.value)) {
               node.checked = true;
               node.dispatchEvent(new Event('change', { bubbles: true }));
               matched = true;
@@ -212,6 +215,84 @@ const {
       }
 
       return false;
+    }
+
+    function applyExtractedToForm(form: HTMLFormElement, fields: Record<string, unknown>): number {
+      let populated = 0;
+
+      // Reveal optional sections if secondary fields were extracted
+      if (fields.secondaryGuardianName || fields.secondaryPhone) {
+        const g2Details = form.querySelector<HTMLDetailsElement>('[data-optional-guardian2]');
+        if (g2Details) g2Details.open = true;
+        const g2Na = form.querySelector<HTMLInputElement>('#g2-na');
+        if (g2Na && g2Na.checked) {
+          g2Na.checked = false;
+          g2Na.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      }
+      if (fields.childRoutines || fields.accommodations || fields.serviceProviderDetails) {
+        const supportDetails = form.querySelector<HTMLDetailsElement>('[data-optional-support]');
+        if (supportDetails) supportDetails.open = true;
+      }
+
+      const aliasMap: Record<string, string[]> = {
+        cellPhone: ['primaryCellPhone'],
+        childRoutines: ['childRoutinesAndComfort'],
+        accommodations: ['accommodationsNeeded'],
+        serviceProviderDetails: ['individualizedServicesDetails'],
+        individualizedServices: ['receivesIndividualizedServices'],
+        emergencyTransportDeclinedAction: ['emergencyTransportAltAction'],
+      };
+
+      for (const [k, v] of Object.entries(fields)) {
+        if (k === 'additionalPickups' && Array.isArray(v) && v.length > 0) {
+          const first = v[0] as { fullName?: string; relationship?: string; phone?: string };
+          if (applyFieldToForm(form, 'additionalPickupName', first.fullName)) populated++;
+          if (applyFieldToForm(form, 'additionalPickupRel', first.relationship)) populated++;
+          if (applyFieldToForm(form, 'additionalPickupPhone', first.phone)) populated++;
+          v.slice(0, 3).forEach((p, idx) => {
+            const row = p as { fullName?: string; relationship?: string; phone?: string };
+            if (applyFieldToForm(form, `pickup_name_${idx}`, row.fullName)) populated++;
+            if (applyFieldToForm(form, `pickup_rel_${idx}`, row.relationship)) populated++;
+            if (applyFieldToForm(form, `pickup_phone_${idx}`, row.phone)) populated++;
+          });
+          continue;
+        }
+        if (k === 'custodyOrderStatus') {
+          const mapped = v === 'will_provide_before_care' ? 'will_provide' : v;
+          if (applyFieldToForm(form, 'custodyOrderStatus', v)) populated++;
+          if (applyFieldToForm(form, 'custodyCourtOrdersStatus', mapped)) populated++;
+          continue;
+        }
+        if (k === 'weeklySchedule' && v && typeof v === 'object') {
+          for (const [dayKey, slot] of Object.entries(v as Record<string, { attending?: boolean; earliest?: string; latest?: string }>)) {
+            const cb = form.querySelector<HTMLInputElement>(`[data-sched-day="${dayKey}"]`);
+            const eIn = form.querySelector<HTMLInputElement>(`[data-sched-earliest="${dayKey}"]`);
+            const lIn = form.querySelector<HTMLInputElement>(`[data-sched-latest="${dayKey}"]`);
+            if (cb && typeof slot?.attending === 'boolean') {
+              cb.checked = slot.attending;
+              cb.dispatchEvent(new Event('change', { bubbles: true }));
+              populated++;
+            }
+            if (eIn && slot?.earliest) eIn.value = slot.earliest;
+            if (lIn && slot?.latest) lIn.value = slot.latest;
+          }
+          continue;
+        }
+
+        if (applyFieldToForm(form, k, v)) populated++;
+        for (const alias of aliasMap[k] ?? []) {
+          applyFieldToForm(form, alias, v);
+        }
+      }
+
+      if (typeof fields.primaryGuardianName === 'string' && win.__sunlarkPrefillSignaturePad) {
+        const rel = typeof fields.primaryRelationship === 'string' ? fields.primaryRelationship : undefined;
+        win.__sunlarkPrefillSignaturePad('pub-parent-sig', fields.primaryGuardianName, rel);
+        win.__sunlarkPrefillSignaturePad('admin-enroll-parent', fields.primaryGuardianName, rel);
+      }
+
+      return populated;
     }
 
     function showBanner(
@@ -278,38 +359,7 @@ const {
         const fields = data.fields || {};
 
         if (form) {
-          // Reveal optional sections if secondary fields were extracted
-          if (fields.secondaryGuardianName || fields.secondaryPhone) {
-            const g2Details = form.querySelector<HTMLDetailsElement>('[data-optional-guardian2]');
-            if (g2Details) g2Details.open = true;
-          }
-          if (fields.childRoutines || fields.accommodations || fields.serviceProviderDetails) {
-            const supportDetails = form.querySelector<HTMLDetailsElement>('[data-optional-support]');
-            if (supportDetails) supportDetails.open = true;
-          }
-
-          for (const [k, v] of Object.entries(fields)) {
-            if (k === 'additionalPickups' && Array.isArray(v) && v.length > 0) {
-              const first = v[0] as { fullName?: string; relationship?: string; phone?: string };
-              if (applyFieldToForm(form, 'additionalPickupName', first.fullName)) populated++;
-              if (applyFieldToForm(form, 'additionalPickupRel', first.relationship)) populated++;
-              if (applyFieldToForm(form, 'additionalPickupPhone', first.phone)) populated++;
-              continue;
-            }
-            if (k === 'emergencyTransportAuthorized') {
-              const val = Boolean(v) ? 'true' : 'false';
-              if (applyFieldToForm(form, 'emergencyTransportAuthorized', val)) populated++;
-              continue;
-            }
-            if (applyFieldToForm(form, k, v)) populated++;
-          }
-
-          // Prefill parent signature pad name/relationship if present
-          if (typeof fields.primaryGuardianName === 'string' && win.__sunlarkPrefillSignaturePad) {
-            const rel = typeof fields.primaryRelationship === 'string' ? fields.primaryRelationship : undefined;
-            win.__sunlarkPrefillSignaturePad('pub-parent-sig', fields.primaryGuardianName, rel);
-            win.__sunlarkPrefillSignaturePad('admin-enroll-parent', fields.primaryGuardianName, rel);
-          }
+          populated = applyExtractedToForm(form, fields);
         }
 
         root.dispatchEvent(

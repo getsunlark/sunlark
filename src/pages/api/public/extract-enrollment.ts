@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { eq } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { organization } from '@/db/schema';
+import { getWorkerEnv } from '@/lib/cf-env';
 import { MAX_EXTRACTION_BYTES } from '@/lib/document-parser';
 import { extractEnrollmentDocument } from '@/lib/enrollment-extraction';
 
@@ -18,7 +19,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
     return Response.json({ error: 'Organization identifier is required.' }, { status: 400 });
   }
 
-  const db = getDb(locals.runtime.env.DB);
+  const env = getWorkerEnv(locals);
+  const db = getDb(env.DB);
   const [org] = await db.select({ id: organization.id }).from(organization).where(eq(organization.slug, orgSlug)).limit(1);
   if (!org) {
     return Response.json({ error: 'Childcare center not found.' }, { status: 404 });
@@ -41,7 +43,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     bytes,
     mimeType: fileField.type || '',
     fileName: fileField.name || 'enrollment-document',
-    env: locals.runtime.env,
+    env,
   });
 
   if (!result.ok) {

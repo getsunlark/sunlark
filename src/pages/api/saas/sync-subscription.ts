@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { eq } from 'drizzle-orm';
 import { getDb } from '@/db';
@@ -21,9 +22,9 @@ export const POST: APIRoute = async ({ locals }) => {
     return Response.json({ error: 'Forbidden: Director / Administrator access required.' }, { status: 403 });
   }
 
-  const d1 = locals.runtime.env.DB;
+  const d1 = getWorkerEnv(locals).DB;
   const db = getDb(d1);
-  const envMap = locals.runtime.env as unknown as EnvRecord;
+  const envMap = getWorkerEnv(locals) as unknown as EnvRecord;
   const orgId = locals.organization.id;
 
   const [sub] = await db
@@ -32,7 +33,7 @@ export const POST: APIRoute = async ({ locals }) => {
     .where(eq(subscriptions.organizationId, orgId))
     .limit(1);
 
-  const edition = getSunlarkEdition(locals.runtime.env);
+  const edition = getSunlarkEdition(getWorkerEnv(locals));
   let synced = false;
 
   if (edition === 'cloud' && isStripeConfigured(envMap) && (sub?.stripeSubscriptionId || sub?.stripeCustomerId)) {
@@ -70,7 +71,7 @@ export const POST: APIRoute = async ({ locals }) => {
     }
   }
 
-  const entitlements = await getOrgEntitlements(db, orgId, locals.runtime.env);
+  const entitlements = await getOrgEntitlements(db, orgId, getWorkerEnv(locals));
   return Response.json({
     ok: true,
     synced,

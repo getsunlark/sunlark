@@ -1,8 +1,9 @@
 ---
+import { getWorkerEnv } from '@/lib/cf-env';
 import '@/styles/global.css';
 import { getSunlarkEdition } from '@/lib/entitlements';
 
-const isCloud = getSunlarkEdition(Astro.locals.runtime.env) === 'cloud';
+const isCloud = getSunlarkEdition(getWorkerEnv(Astro.locals)) === 'cloud';
 const pwaMode = 'none' as const;
 const canonicalUrl = new URL('/terms', Astro.url.origin).toString();
 const ogImageUrl = new URL('/assets/sunlark-og.png', Astro.url.origin).toString();

@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { getWorkerEnv } from '@/lib/cf-env';
 import { MAX_EXTRACTION_BYTES } from '@/lib/document-parser';
 import { extractEnrollmentDocument } from '@/lib/enrollment-extraction';
 
@@ -31,7 +32,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     bytes,
     mimeType: fileField.type || '',
     fileName: fileField.name || 'enrollment-document',
-    env: locals.runtime.env,
+    env: getWorkerEnv(locals),
   });
 
   if (!result.ok) {

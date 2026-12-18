@@ -1,6 +1,8 @@
 ---
+import { getWorkerEnv } from '@/lib/cf-env';
 import '@/styles/global.css';
 import SubscriptionStatusBanner from '@/components/SubscriptionStatusBanner.astro';
+import SupportHelpWidget from '@/components/SupportHelpWidget.astro';
 import { getDb } from '@/db';
 import { SUNLARK_BRAND, getOrgInitials, resolveTenantAccent } from '@/lib/brand';
 import { resolveTenantCompliance } from '@/lib/compliance';
@@ -56,8 +58,8 @@ const isMoreActive = ['staff', 'books', 'settings', 'docs'].includes(activeNav) 
 let directorEntitlements: OrgEntitlements | null = null;
 if (!fullScreen && isDirector && org) {
   try {
-    const db = getDb(Astro.locals.runtime.env.DB);
-    directorEntitlements = await getOrgEntitlements(db, org.id, Astro.locals.runtime.env);
+    const db = getDb(getWorkerEnv(Astro.locals).DB);
+    directorEntitlements = await getOrgEntitlements(db, org.id, getWorkerEnv(Astro.locals));
   } catch {
     directorEntitlements = null;
   }
@@ -757,5 +759,6 @@ const navItems = !isAuthenticated
         });
       </script>
     )}
+    {!fullScreen && isAuthenticated && pwaMode !== 'kiosk' && <SupportHelpWidget />}
   </body>
 </html>

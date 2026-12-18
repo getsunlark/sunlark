@@ -1,0 +1,43 @@
+name: State Licensing Pack Request
+description: Request a new state childcare compliance pack or report an update to an existing state's rules
+title: '[State Pack]: '
+labels: ['enhancement']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Help us bring accurate childcare compliance ratios and rules to your state! Plain-English descriptions from directors and licensing coordinators are welcome — no coding or legal jargon needed.
+  - type: input
+    id: state-agency
+    attributes:
+      label: State & Licensing Agency
+      description: Which state (or territory) and licensing agency oversees your center?
+      placeholder: e.g. Texas Health and Human Services (CCR) or California CDSS
+    validations:
+      required: true
+  - type: input
+    id: gov-url
+    attributes:
+      label: Official State Licensing Rules Link (.gov)
+      description: Optional — if you have a link to your state's `.gov` handbook or minimum standards page, paste it here. Leave blank if you are not sure.
+      placeholder: https://...
+    validations:
+      required: false
+  - type: textarea
+    id: plain-english-rules
+    attributes:
+      label: Ratios, Group Sizes & Key Rules (Plain English)
+      description: Share the age groups, staff-to-child ratios, maximum group sizes, or annual training / drill rules you follow in your center.
+      placeholder: |
+        - Infants (0-12 mo): 1:4 ratio, max group 8
+        - Toddlers (1-2 yr): 1:6 ratio, max group 12
+        - Any notes on nap-time rules, fire drills, or staff clearance renewals...
+    validations:
+      required: true
+  - type: checkboxes
+    id: legal-ack
+    attributes:
+      label: Licensing Responsibility Acknowledgment
+      options:
+        - label: I understand Sunlark compliance packs are operational aids (not legal advice) and my center remains responsible for verifying rules with our state licensor.
+          required: true

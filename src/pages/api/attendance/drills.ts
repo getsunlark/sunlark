@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { desc, isNull } from 'drizzle-orm';
 import { z } from 'zod';
@@ -39,7 +40,7 @@ export const GET: APIRoute = async ({ locals }) => {
   }
 
   try {
-    const scoped = createScopedDb(locals.runtime.env.DB, {
+    const scoped = createScopedDb(getWorkerEnv(locals).DB, {
       organizationId: locals.organization.id,
       role: normalizeScopedRole(locals.memberRole),
       userId: locals.user.id,
@@ -83,7 +84,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
   }
 
   try {
-    const scoped = createScopedDb(locals.runtime.env.DB, {
+    const scoped = createScopedDb(getWorkerEnv(locals).DB, {
       organizationId: locals.organization.id,
       role: normalizeScopedRole(locals.memberRole),
       userId: locals.user.id,
@@ -112,8 +113,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
         return Response.json({ error: validatedImg.error }, { status: 400 });
       }
 
-      const bucket = getDocsBucket(locals.runtime.env);
-      const encKey = getEncryptionKey(locals.runtime.env);
+      const bucket = getDocsBucket(getWorkerEnv(locals));
+      const encKey = getEncryptionKey(getWorkerEnv(locals));
       if (!bucket) {
         return Response.json(
           {
@@ -196,7 +197,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       await scoped.write('safety_drills').insert(safetyDrills).values(drill);
 
       if (evidenceR2Key) {
-        const db = getDb(locals.runtime.env.DB);
+        const db = getDb(getWorkerEnv(locals).DB);
         await db.insert(documentAuditLogs).values({
           id: crypto.randomUUID(),
           organizationId: orgId,

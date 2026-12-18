@@ -111,10 +111,10 @@ export const ParentSignatureInputSchema = z
     signatureMethod: z.enum(['drawn', 'typed']),
     signatureData: z.unknown(),
     esignConsentAccepted: z.literal(true, {
-      errorMap: () => ({ message: 'Electronic Signature Consent (ESIGN / UETA) must be accepted.' }),
+      message: 'Electronic Signature Consent (ESIGN / UETA) must be accepted.',
     }),
     handbookAcknowledged: z.literal(true, {
-      errorMap: () => ({ message: 'Accuracy & Parent Handbook acknowledgment must be accepted.' }),
+      message: 'Accuracy & Parent Handbook acknowledgment must be accepted.',
     }),
   })
   .superRefine((val, ctx) => {
@@ -128,10 +128,10 @@ export const AdminSignatureInputSchema = z
     signatureMethod: z.enum(['drawn', 'typed']),
     signatureData: z.unknown(),
     esignConsentAccepted: z.literal(true, {
-      errorMap: () => ({ message: 'Administrator Electronic Signature Consent must be accepted.' }),
+      message: 'Administrator Electronic Signature Consent must be accepted.',
     }),
     reviewAcknowledged: z.literal(true, {
-      errorMap: () => ({ message: 'Administrator completeness review acknowledgment must be accepted.' }),
+      message: 'Administrator completeness review acknowledgment must be accepted.',
     }),
   })
   .superRefine((val, ctx) => {

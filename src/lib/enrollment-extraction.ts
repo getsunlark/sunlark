@@ -4,6 +4,7 @@ import {
   extractDocxText,
   extractPdfContent,
 } from './document-parser';
+import { fetchWithTimeout } from './http';
 import type { WeeklyScheduleMap } from './rules';
 
 export type FieldConfidence = 'high' | 'medium' | 'low';
@@ -29,6 +30,8 @@ export const ExtractedEnrollmentFieldsSchema = z.object({
   schoolName: z.string().optional(),
   schoolGrade: z.string().optional(),
   address: z.string().optional(),
+  childStreetAddress: z.string().optional(),
+  childCityStateZip: z.string().optional(),
 
   primaryGuardianName: z.string().optional(),
   primaryRelationship: z.string().optional(),
@@ -70,6 +73,7 @@ export const ExtractedEnrollmentFieldsSchema = z.object({
   saturdayCare: z.boolean().optional(),
   weeklySchedule: z
     .record(
+      z.string(),
       z.object({
         attending: z.boolean(),
         earliest: z.string(),
@@ -330,6 +334,8 @@ export function parseEnrollmentFromAcroForm(formFields: Record<string, string>):
 
   const street = findVal([/child.*street/, /streetaddress/, /^address$/]);
   const cityZip = findVal([/citystatezip/, /cityzip/]);
+  if (street) setField('childStreetAddress', street);
+  if (cityZip) setField('childCityStateZip', cityZip);
   if (street && cityZip) setField('address', `${street}, ${cityZip}`);
   else if (street) setField('address', street);
 
@@ -586,6 +592,8 @@ export function parseEnrollmentTextToFields(
   const cityZipRaw = matchLabeledLine(sec1, /City\s*\/\s*State\s*\/\s*ZIP\s*:?/i);
   if (streetRaw) {
     const cleanStreet = streetRaw.split(/\s+City\s*\/\s*State/i)[0].trim();
+    setIfEmpty('childStreetAddress', cleanStreet, 'high');
+    if (cityZipRaw) setIfEmpty('childCityStateZip', cityZipRaw, 'high');
     const combinedAddr = cityZipRaw ? `${cleanStreet}, ${cityZipRaw}` : cleanStreet;
     setIfEmpty('address', combinedAddr, 'high');
   }
@@ -963,7 +971,7 @@ export async function extractWithVisionAi(
       const model =
         (typeof envRec.EXTRACTION_AI_MODEL === 'string' && envRec.EXTRACTION_AI_MODEL) ||
         'gemini-2.5-flash';
-      const res = await fetch(
+      const res = await fetchWithTimeout(
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
         {
           method: 'POST',
@@ -979,7 +987,8 @@ export async function extractWithVisionAi(
             ],
             generationConfig: { responseMimeType: 'application/json', temperature: 0 },
           }),
-        }
+        },
+        20_000
       );
       if (!res.ok) return null;
       const data = (await res.json()) as {
@@ -990,27 +999,31 @@ export async function extractWithVisionAi(
       const model =
         (typeof envRec.EXTRACTION_AI_MODEL === 'string' && envRec.EXTRACTION_AI_MODEL) ||
         'gpt-4o-mini';
-      const res = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
+      const res = await fetchWithTimeout(
+        'https://api.openai.com/v1/chat/completions',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model,
+            temperature: 0,
+            response_format: { type: 'json_object' },
+            messages: [
+              {
+                role: 'user',
+                content: [
+                  { type: 'text', text: VISION_EXTRACTION_PROMPT },
+                  { type: 'image_url', image_url: { url: `data:${mimeType};base64,${b64}` } },
+                ],
+              },
+            ],
+          }),
         },
-        body: JSON.stringify({
-          model,
-          temperature: 0,
-          response_format: { type: 'json_object' },
-          messages: [
-            {
-              role: 'user',
-              content: [
-                { type: 'text', text: VISION_EXTRACTION_PROMPT },
-                { type: 'image_url', image_url: { url: `data:${mimeType};base64,${b64}` } },
-              ],
-            },
-          ],
-        }),
-      });
+        20_000
+      );
       if (!res.ok) return null;
       const data = (await res.json()) as {
         choices?: Array<{ message?: { content?: string } }>;
@@ -1020,30 +1033,34 @@ export async function extractWithVisionAi(
       const model =
         (typeof envRec.EXTRACTION_AI_MODEL === 'string' && envRec.EXTRACTION_AI_MODEL) ||
         'claude-3-5-sonnet-latest';
-      const res = await fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: {
-          'x-api-key': apiKey,
-          'anthropic-version': '2023-06-01',
-          'Content-Type': 'application/json',
+      const res = await fetchWithTimeout(
+        'https://api.anthropic.com/v1/messages',
+        {
+          method: 'POST',
+          headers: {
+            'x-api-key': apiKey,
+            'anthropic-version': '2023-06-01',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model,
+            max_tokens: 1500,
+            messages: [
+              {
+                role: 'user',
+                content: [
+                  {
+                    type: 'image',
+                    source: { type: 'base64', media_type: mimeType, data: b64 },
+                  },
+                  { type: 'text', text: VISION_EXTRACTION_PROMPT },
+                ],
+              },
+            ],
+          }),
         },
-        body: JSON.stringify({
-          model,
-          max_tokens: 1500,
-          messages: [
-            {
-              role: 'user',
-              content: [
-                {
-                  type: 'image',
-                  source: { type: 'base64', media_type: mimeType, data: b64 },
-                },
-                { type: 'text', text: VISION_EXTRACTION_PROMPT },
-              ],
-            },
-          ],
-        }),
-      });
+        20_000
+      );
       if (!res.ok) return null;
       const data = (await res.json()) as { content?: Array<{ text?: string }> };
       rawJsonText = data.content?.[0]?.text || '';
