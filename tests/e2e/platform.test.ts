@@ -976,4 +976,227 @@ describe('Sunlark — Full-Stack Multi-Tenant E2E & Security Suite', () => {
     const t2Cert = await t2.req(`/enrollment/certificate/${remoteChildId}`);
     expect(t2Cert.status).toBe(404);
   });
+
+  it('supports POS daily attendance finger signatures and in-person ESIGN enrollment on paired kiosks', async () => {
+    // 1. Pair a Tenant 1 kiosk and a Tenant 2 kiosk
+    const dev1 = await t1.json<{ ok: boolean; deviceId: string; pairingCode: string }>('/api/kiosk/devices', {
+      deviceName: 'E2E Front Desk POS iPad',
+    });
+    expect(dev1.status).toBe(200);
+    const t1Kiosk = new TestClient();
+    expect((await t1Kiosk.json('/api/kiosk/pair', { pairingCode: dev1.data.pairingCode })).status).toBe(200);
+
+    const dev2 = await t2.json<{ ok: boolean; deviceId: string; pairingCode: string }>('/api/kiosk/devices', {
+      deviceName: 'Tenant 2 Lobby Tablet',
+    });
+    expect(dev2.status).toBe(200);
+    const t2Kiosk = new TestClient();
+    expect((await t2Kiosk.json('/api/kiosk/pair', { pairingCode: dev2.data.pairingCode })).status).toBe(200);
+
+    const drawnSig = {
+      width: 560,
+      height: 170,
+      strokes: [
+        [
+          [30, 95],
+          [110, 75],
+          [210, 105],
+        ],
+      ],
+    };
+
+    // 2. POS daily check-in and check-out WITH drawn finger signature succeed
+    const signedIn = await t1Kiosk.json<{ ok: boolean; id: string; hasSignature: boolean }>('/api/kiosk/action', {
+      action: 'child_checkin',
+      childId,
+      dropOffBy: 'Maya E2E Brooks',
+      signatureData: drawnSig,
+    });
+    expect(signedIn.status).toBe(200);
+    expect(signedIn.data.hasSignature).toBe(true);
+
+    const signedOut = await t1Kiosk.json<{ ok: boolean; hasSignature: boolean }>('/api/kiosk/action', {
+      action: 'child_checkout',
+      logId: signedIn.data.id,
+      childId,
+      pickUpBy: 'Maya E2E Brooks',
+      signatureData: drawnSig,
+    });
+    expect(signedOut.status).toBe(200);
+    expect(signedOut.data.hasSignature).toBe(true);
+
+    // Attendance register renders inline SVG signature paths for the check-in & check-out
+    const attHtml = await (await t1.req('/attendance')).text();
+    expect(attHtml).toContain('Check-in signature by Maya E2E Brooks');
+    expect(attHtml).toContain('Check-out signature by Maya E2E Brooks');
+
+    // 3. Turn ON kioskRequireSignature in center settings -> unsigned check-in must fail (400 SIGNATURE_REQUIRED)
+    const reqSettingRes = await t1.json('/api/tenant/settings', {
+      legalName: 'Sunlark Early Learning Center, LLC',
+      licensedCapacity: 49,
+      infantWeeklyDollars: 425,
+      toddlerWeeklyDollars: 375,
+      preschoolWeeklyDollars: 325,
+      schoolAgeWeeklyDollars: 275,
+      latePickupFeeDollars: 50,
+      lateStrikeMinutes: 60,
+      kioskRequireSignature: true,
+    });
+    expect(reqSettingRes.status).toBe(200);
+
+    const unsignedIn = await t1Kiosk.json<{ code?: string }>('/api/kiosk/action', {
+      action: 'child_checkin',
+      childId,
+      dropOffBy: 'Maya E2E Brooks',
+    });
+    expect(unsignedIn.status).toBe(400);
+    expect(unsignedIn.data.code).toBe('SIGNATURE_REQUIRED');
+
+    const signedRequiredIn = await t1Kiosk.json<{ ok: boolean; id: string; hasSignature: boolean }>(
+      '/api/kiosk/action',
+      {
+        action: 'child_checkin',
+        childId,
+        dropOffBy: 'Maya E2E Brooks',
+        signatureData: drawnSig,
+      }
+    );
+    expect(signedRequiredIn.status).toBe(200);
+    expect(signedRequiredIn.data.hasSignature).toBe(true);
+
+    const signedRequiredOut = await t1Kiosk.json<{ ok: boolean; hasSignature: boolean }>('/api/kiosk/action', {
+      action: 'child_checkout',
+      logId: signedRequiredIn.data.id,
+      childId,
+      pickUpBy: 'Maya E2E Brooks',
+      signatureData: drawnSig,
+    });
+    expect(signedRequiredOut.status).toBe(200);
+    expect(signedRequiredOut.data.hasSignature).toBe(true);
+
+    // 4. Director creates a pending enrollment and issues a 6-character Kiosk Signing Code
+    const kioskEnrollCreate = await t1.json<{
+      ok: boolean;
+      childId: string;
+      signingUrl: string;
+      kioskSigningCode?: string;
+    }>('/api/enrollment', {
+      primaryGuardianName: 'Nora Kiosk Bennett',
+      primaryPhone: '614-555-0811',
+      primaryEmail: `nora+${ts}@example.com`,
+      paymentSource: 'private_pay',
+      kioskPin: '6420',
+      fullLegalName: 'Milo Kiosk Bennett',
+      dob: '2025-04-10',
+      ageGroup: 'toddler',
+      classroom: 'Toddlers',
+      startDate: '2026-12-08',
+      emergencyContactName: 'Sam Bennett',
+      emergencyContactRel: 'Uncle',
+      emergencyContactPhone: '614-555-0812',
+      activationMode: 'request_parent_signature',
+    });
+    expect(kioskEnrollCreate.status).toBe(200);
+    const kioskChildId = kioskEnrollCreate.data.childId;
+    const remoteTokenFromCreate = kioskEnrollCreate.data.signingUrl.split('/sign/enrollment/')[1];
+
+    const issueCode = await t1.json<{ ok: boolean; kioskSigningCode: string }>(
+      '/api/enrollment',
+      { action: 'issue_kiosk_signing_code', childId: kioskChildId },
+      'PATCH'
+    );
+    expect(issueCode.status).toBe(200);
+    expect(issueCode.data.kioskSigningCode).toMatch(/^[23456789A-HJ-NP-Z]{3}-[23456789A-HJ-NP-Z]{3}$/);
+
+    // 5. Tenant 2 paired kiosk MUST NOT see Tenant 1's kiosk signing code (404)
+    const crossTenantLookup = await t2Kiosk.json('/api/kiosk/action', {
+      action: 'kiosk_lookup_enrollment',
+      code: issueCode.data.kioskSigningCode,
+    });
+    expect(crossTenantLookup.status).toBe(404);
+
+    // 6. Tenant 1 paired kiosk loads packet safely & captures legal ESIGN Parent signature
+    const kioskLookup = await t1Kiosk.json<{
+      ok: boolean;
+      child: { fullLegalName: string };
+      family: { primaryGuardianName: string };
+    }>('/api/kiosk/action', {
+      action: 'kiosk_lookup_enrollment',
+      code: issueCode.data.kioskSigningCode,
+    });
+    expect(kioskLookup.status).toBe(200);
+    expect(kioskLookup.data.child.fullLegalName).toBe('Milo Kiosk Bennett');
+    expect(kioskLookup.data.family.primaryGuardianName).toBe('Nora Kiosk Bennett');
+
+    const kioskSignRes = await t1Kiosk.json<{ ok: boolean; documentHashSha256: string }>('/api/kiosk/action', {
+      action: 'kiosk_sign_enrollment',
+      code: issueCode.data.kioskSigningCode,
+      emergencyTransportAuthorized: true,
+      parentSignature: {
+        signedName: 'Nora Kiosk Bennett',
+        signerRelationship: 'Mother',
+        signatureMethod: 'drawn',
+        signatureData: drawnSig,
+        esignConsentAccepted: true,
+        handbookAcknowledged: true,
+      },
+    });
+    expect(kioskSignRes.status).toBe(200);
+    expect(kioskSignRes.data.documentHashSha256).toMatch(/^[0-9a-f]{64}$/);
+
+    // 7. Single-use replay on BOTH kiosk code and email link MUST fail (400)
+    const replayKioskCode = await t1Kiosk.json('/api/kiosk/action', {
+      action: 'kiosk_sign_enrollment',
+      code: issueCode.data.kioskSigningCode,
+      emergencyTransportAuthorized: true,
+      parentSignature: {
+        signedName: 'Nora Kiosk Bennett',
+        signerRelationship: 'Mother',
+        signatureMethod: 'drawn',
+        signatureData: drawnSig,
+        esignConsentAccepted: true,
+        handbookAcknowledged: true,
+      },
+    });
+    expect(replayKioskCode.status).toBe(400);
+
+    const replayEmailToken = await new TestClient().json('/api/public/sign-enrollment', {
+      token: remoteTokenFromCreate,
+      emergencyTransportAuthorized: true,
+      parentSignature: {
+        signedName: 'Nora Kiosk Bennett',
+        signerRelationship: 'Mother',
+        signatureMethod: 'typed',
+        signatureData: { typedText: 'Nora Kiosk Bennett', fontStyle: 'script' },
+        esignConsentAccepted: true,
+        handbookAcknowledged: true,
+      },
+    });
+    expect(replayEmailToken.status).toBe(400);
+
+    // 8. Director counter-signs & activates; certificate displays verified status + kiosk device provenance
+    const kioskActivate = await t1.json(
+      '/api/enrollment',
+      {
+        action: 'approve_enrollment',
+        childId: kioskChildId,
+        adminSignature: {
+          signedName: 'Hannah Reed',
+          signerTitle: 'Center Director',
+          signatureMethod: 'typed',
+          signatureData: { typedText: 'Hannah Reed', fontStyle: 'script' },
+          esignConsentAccepted: true,
+          reviewAcknowledged: true,
+        },
+      },
+      'PATCH'
+    );
+    expect(kioskActivate.status).toBe(200);
+
+    const kioskCertRes = await t1.req(`/enrollment/certificate/${kioskChildId}`);
+    expect(kioskCertRes.status).toBe(200);
+    const kioskCertHtml = await kioskCertRes.text();
+    expect(kioskCertHtml).toContain('Cryptographically Verified');
+    expect(kioskCertHtml).toContain('Kiosk: E2E Front Desk POS iPad');
+  });
 });

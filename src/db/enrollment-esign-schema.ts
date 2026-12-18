@@ -53,6 +53,8 @@ export const enrollmentEnvelopes = sqliteTable(
     documentHashSha256: text('document_hash_sha256').notNull(),
     parentSignTokenHash: text('parent_sign_token_hash'),
     parentSignTokenExpiresAt: text('parent_sign_token_expires_at'),
+    kioskSignCodeHash: text('kiosk_sign_code_hash'),
+    kioskSignCodeExpiresAt: text('kiosk_sign_code_expires_at'),
     sourceDocumentId: text('source_document_id'),
     extractionMethod: text('extraction_method'),
     fileChecklistJson: text('file_checklist_json'),
@@ -66,6 +68,7 @@ export const enrollmentEnvelopes = sqliteTable(
     index('idx_enroll_env_org_child').on(t.organizationId, t.childId),
     index('idx_enroll_env_org_status').on(t.organizationId, t.status),
     index('idx_enroll_env_token').on(t.parentSignTokenHash),
+    index('idx_enroll_env_kiosk_code').on(t.organizationId, t.kioskSignCodeHash),
   ]
 );
 

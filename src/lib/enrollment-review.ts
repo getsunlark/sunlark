@@ -117,6 +117,10 @@ export const EnrollmentPatchSchema = z.discriminatedUnion('action', [
     childId: z.string().min(1),
   }),
   z.object({
+    action: z.literal('issue_kiosk_signing_code'),
+    childId: z.string().min(1),
+  }),
+  z.object({
     action: z.literal('save_application_review'),
     childId: z.string().min(1),
     fileCheck: FileCheckStateSchema,

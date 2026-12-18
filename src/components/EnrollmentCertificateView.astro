@@ -356,15 +356,32 @@ const schedule = snapshot.attendanceAgreement?.schedule;
             </tr>
           </thead>
           <tbody class="divide-y divide-sl-line bg-white">
-            {events.map((ev) => (
-              <tr>
-                <td class="py-2 px-3 sl-mono whitespace-nowrap">{ev.createdAt}</td>
-                <td class="py-2 px-3 font-bold text-sl-primary">{ev.eventType}</td>
-                <td class="py-2 px-3">{ev.actorName} ({ev.actorRole})</td>
-                <td class="py-2 px-3 sl-mono">{ev.ipAddress}</td>
-                <td class="py-2 px-3 sl-mono text-sl-muted">{ev.documentHashSha256.slice(0, 16)}…</td>
-              </tr>
-            ))}
+            {events.map((ev) => {
+              let meta: { kioskDeviceName?: string } = {};
+              if (ev.metadataJson) {
+                try {
+                  meta = JSON.parse(ev.metadataJson) as { kioskDeviceName?: string };
+                } catch {
+                  meta = {};
+                }
+              }
+              return (
+                <tr>
+                  <td class="py-2 px-3 sl-mono whitespace-nowrap">{ev.createdAt}</td>
+                  <td class="py-2 px-3 font-bold text-sl-primary">{ev.eventType}</td>
+                  <td class="py-2 px-3">
+                    {ev.actorName} ({ev.actorRole})
+                    {meta.kioskDeviceName && (
+                      <span class="ml-1.5 inline-block px-1.5 py-0.5 rounded bg-sl-infant text-sl-primary text-[10px] font-bold">
+                        Kiosk: {meta.kioskDeviceName}
+                      </span>
+                    )}
+                  </td>
+                  <td class="py-2 px-3 sl-mono">{ev.ipAddress}</td>
+                  <td class="py-2 px-3 sl-mono text-sl-muted">{ev.documentHashSha256.slice(0, 16)}…</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

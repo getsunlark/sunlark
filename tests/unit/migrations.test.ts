@@ -71,6 +71,27 @@ describe('D1 SQLite Migration Chain', () => {
       .all() as Array<{ name: string }>;
     expect(childCols.some((c) => c.name === 'billing_plan')).toBe(true);
 
+    const settingsCols = db
+      .query("PRAGMA table_info('tenant_settings')")
+      .all() as Array<{ name: string }>;
+    expect(settingsCols.some((c) => c.name === 'kiosk_require_signature')).toBe(true);
+
+    const attCols = db
+      .query("PRAGMA table_info('attendance_logs')")
+      .all() as Array<{ name: string }>;
+    const attColNames = new Set(attCols.map((c) => c.name));
+    expect(attColNames.has('check_in_signature_json')).toBe(true);
+    expect(attColNames.has('check_in_device_id')).toBe(true);
+    expect(attColNames.has('check_out_signature_json')).toBe(true);
+    expect(attColNames.has('check_out_device_id')).toBe(true);
+
+    const envCols = db
+      .query("PRAGMA table_info('enrollment_envelopes')")
+      .all() as Array<{ name: string }>;
+    const envColNames = new Set(envCols.map((c) => c.name));
+    expect(envColNames.has('kiosk_sign_code_hash')).toBe(true);
+    expect(envColNames.has('kiosk_sign_code_expires_at')).toBe(true);
+
     db.close();
   });
 });

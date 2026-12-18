@@ -825,13 +825,22 @@ const resolvedBillingPlan = resolveChildBillingPlan(child.billingPlan, fam?.bill
               <p class="text-[11px] text-amber-900 font-semibold">
                 Parent/Guardian must complete ESIGN consent &amp; signature before activation.
               </p>
-              <button
-                type="button"
-                data-resend-sign={child.id}
-                class="sl-btn-outline text-xs px-3 py-1.5 min-h-[36px]"
-              >
-                Copy / Resend Parent E-Signature Link
-              </button>
+              <div class="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  data-resend-sign={child.id}
+                  class="sl-btn-outline text-xs px-3 py-1.5 min-h-[36px]"
+                >
+                  Copy / Resend Parent E-Signature Link
+                </button>
+                <button
+                  type="button"
+                  data-kiosk-sign-code={child.id}
+                  class="sl-btn-sun text-xs px-3 py-1.5 min-h-[36px]"
+                >
+                  Sign on Front Desk Kiosk
+                </button>
+              </div>
               <div data-sign-link-box={child.id} class="hidden text-[11px] break-all bg-white p-2 rounded border border-amber-300 text-sl-ink"></div>
             </div>
           )}
@@ -1108,13 +1117,22 @@ const resolvedBillingPlan = resolveChildBillingPlan(child.billingPlan, fam?.bill
               <p class="text-xs text-amber-900">
                 Federal ESIGN / UETA and state licensing rules require the parent or guardian&apos;s verified electronic signature on this packet before the administrator can counter-sign and activate enrollment.
               </p>
-              <button
-                type="button"
-                data-resend-sign={child.id}
-                class="sl-btn-outline text-xs px-4 min-h-[38px]"
-              >
-                Copy / Resend Parent E-Signature Link
-              </button>
+              <div class="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  data-resend-sign={child.id}
+                  class="sl-btn-outline text-xs px-4 min-h-[38px]"
+                >
+                  Copy / Resend Parent E-Signature Link
+                </button>
+                <button
+                  type="button"
+                  data-kiosk-sign-code={child.id}
+                  class="sl-btn-sun text-xs px-4 min-h-[38px]"
+                >
+                  Sign on Front Desk Kiosk
+                </button>
+              </div>
               <div data-sign-link-box={child.id} class="hidden text-xs break-all bg-white p-2.5 rounded-lg border border-amber-300 text-sl-ink"></div>
             </div>
           )}
@@ -1374,6 +1392,54 @@ const resolvedBillingPlan = resolveChildBillingPlan(child.billingPlan, fam?.bill
           }
         } catch {
           showReviewMsg('Network error while generating e-signature link.', true);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = prevText;
+        }
+      });
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('[data-kiosk-sign-code]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const childId = btn.getAttribute('data-kiosk-sign-code');
+        if (!childId) return;
+        btn.disabled = true;
+        const prevText = btn.textContent || 'Sign on Front Desk Kiosk';
+        btn.textContent = 'Generating Code…';
+        try {
+          const res = await fetch('/api/enrollment', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'issue_kiosk_signing_code', childId }),
+          });
+          const data = (await res.json().catch(() => ({}))) as {
+            ok?: boolean;
+            kioskSigningCode?: string;
+            error?: string;
+          };
+          if (res.ok && data.ok && data.kioskSigningCode) {
+            document.querySelectorAll<HTMLElement>(`[data-sign-link-box="${childId}"]`).forEach((box) => {
+              box.replaceChildren();
+              const label = document.createElement('span');
+              label.className = 'font-semibold';
+              label.textContent = 'Front Desk Kiosk Signing Code (valid 30m): ';
+              const code = document.createElement('code');
+              code.className = 'sl-mono font-extrabold text-sm text-sl-primary px-1.5 py-0.5 rounded bg-sl-canvas border border-sl-line';
+              code.textContent = data.kioskSigningCode!;
+              const hint = document.createElement('span');
+              hint.className = 'block text-sl-muted mt-1';
+              hint.textContent = 'Enter this code on the Front Desk Kiosk → Sign Enrollment Packet.';
+              box.appendChild(label);
+              box.appendChild(code);
+              box.appendChild(hint);
+              box.classList.remove('hidden');
+            });
+            showReviewMsg(`Kiosk signing code ${data.kioskSigningCode} generated (valid 30 minutes).`);
+          } else {
+            showReviewMsg(data.error || 'Unable to generate kiosk signing code.', true);
+          }
+        } catch {
+          showReviewMsg('Network error while generating kiosk signing code.', true);
         } finally {
           btn.disabled = false;
           btn.textContent = prevText;

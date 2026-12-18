@@ -39,6 +39,7 @@ import {
   createSignatureRecordValues,
   ExtendedEnrollmentFieldsSchema,
 } from '@/lib/enrollment-workflow';
+import { generateKioskSigningCode, normalizeKioskSigningCode } from '@/lib/kiosk-auth';
 import { DEFAULT_WEEKLY_SCHEDULE, todayIsoDate, type WeeklyScheduleMap } from '@/lib/rules';
 
 const ALLOWED_DIRECTOR_ROLES = new Set(['owner', 'admin']);
@@ -510,10 +511,13 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
       });
     }
 
-    // Mode B: request_parent_signature -> generates 14-day remote signing token
+    // Mode B: request_parent_signature -> generates 14-day remote signing token + 30-min kiosk code
     const { token, tokenHash } = await generateSigningToken();
     const expiresAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
     const signingUrl = `${url.origin}/sign/enrollment/${token}`;
+    const kioskSigningCode = generateKioskSigningCode();
+    const kioskSignCodeHash = await sha256Hex(normalizeKioskSigningCode(kioskSigningCode));
+    const kioskSignCodeExpiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
 
     await db.insert(enrollmentEnvelopes).values({
       id: envelopeId,
@@ -527,6 +531,8 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
       documentHashSha256,
       parentSignTokenHash: tokenHash,
       parentSignTokenExpiresAt: expiresAt,
+      kioskSignCodeHash,
+      kioskSignCodeExpiresAt,
       sourceDocumentId: null,
       extractionMethod: d.extractionMethod || null,
       fileChecklistJson: d.fileChecklist ? JSON.stringify(d.fileChecklist) : null,
@@ -607,6 +613,8 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
       envelopeId,
       status: 'pending_review',
       signingUrl,
+      kioskSigningCode,
+      kioskSigningCodeExpiresAt: kioskSignCodeExpiresAt,
     });
   } catch (err) {
     console.error('Enrollment API error:', err);
@@ -1086,6 +1094,140 @@ export const PATCH: APIRoute = async ({ request, locals, url }) => {
     }
 
     return Response.json({ ok: true, signingUrl });
+  }
+
+  if (d.action === 'issue_kiosk_signing_code') {
+    const [child] = await db
+      .select()
+      .from(children)
+      .where(and(eq(children.id, d.childId), eq(children.organizationId, orgId)))
+      .limit(1);
+    if (!child) return Response.json({ error: 'Scholar not found.' }, { status: 404 });
+
+    const [family] = await db
+      .select()
+      .from(families)
+      .where(and(eq(families.id, child.familyId), eq(families.organizationId, orgId)))
+      .limit(1);
+    if (!family) return Response.json({ error: 'Family not found.' }, { status: 404 });
+
+    const [existingEnv] = await db
+      .select()
+      .from(enrollmentEnvelopes)
+      .where(and(eq(enrollmentEnvelopes.childId, child.id), eq(enrollmentEnvelopes.organizationId, orgId)))
+      .orderBy(desc(enrollmentEnvelopes.createdAt))
+      .limit(1);
+
+    if (existingEnv && (existingEnv.status === 'completed' || existingEnv.status === 'awaiting_admin')) {
+      return Response.json(
+        { error: 'Parent e-signature is already recorded for this enrollment.' },
+        { status: 400 }
+      );
+    }
+
+    const kioskSigningCode = generateKioskSigningCode();
+    const kioskSignCodeHash = await sha256Hex(normalizeKioskSigningCode(kioskSigningCode));
+    const kioskExpiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+    let envelopeId = existingEnv?.id;
+    let documentHashSha256 = existingEnv?.documentHashSha256 ?? '';
+
+    if (!existingEnv) {
+      const [pickups, [agreement]] = await Promise.all([
+        db
+          .select()
+          .from(authorizedPickups)
+          .where(and(eq(authorizedPickups.childId, child.id), eq(authorizedPickups.organizationId, orgId))),
+        db
+          .select()
+          .from(attendanceAgreements)
+          .where(
+            and(
+              eq(attendanceAgreements.childId, child.id),
+              eq(attendanceAgreements.organizationId, orgId),
+              eq(attendanceAgreements.isActive, true)
+            )
+          )
+          .limit(1),
+      ]);
+      const schedule = agreement
+        ? (JSON.parse(agreement.scheduleJson) as WeeklyScheduleMap)
+        : DEFAULT_WEEKLY_SCHEDULE;
+      const snapshot = buildEnrollmentSnapshot({
+        organization: {
+          id: org.id,
+          name: org.name,
+          legalName: settings?.legalName,
+          licenseNumber: settings?.licenseNumber,
+          stateCode: settings?.stateCode,
+          address: settings?.address,
+          phone: settings?.phone,
+        },
+        child,
+        family,
+        pickups,
+        schedule,
+        effectiveDate: agreement?.effectiveDate || child.startDate,
+        weeklyScheduledHours: agreement?.weeklyScheduledHours ?? 40,
+      });
+      documentHashSha256 = await sha256Hex(snapshot);
+      envelopeId = crypto.randomUUID();
+
+      await db.insert(enrollmentEnvelopes).values({
+        id: envelopeId,
+        organizationId: orgId,
+        childId: child.id,
+        familyId: family.id,
+        status: 'awaiting_parent',
+        documentVersion: ENROLLMENT_DOCUMENT_VERSION,
+        disclosureVersion: ESIGN_DISCLOSURE_VERSION,
+        documentSnapshotJson: snapshot,
+        documentHashSha256,
+        parentSignTokenHash: null,
+        parentSignTokenExpiresAt: null,
+        kioskSignCodeHash,
+        kioskSignCodeExpiresAt: kioskExpiresAt,
+        sourceDocumentId: null,
+        extractionMethod: null,
+        fileChecklistJson: null,
+        parentSignedAt: null,
+        adminSignedAt: null,
+        completedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+    } else {
+      await db
+        .update(enrollmentEnvelopes)
+        .set({
+          kioskSignCodeHash,
+          kioskSignCodeExpiresAt: kioskExpiresAt,
+          updatedAt: now,
+        })
+        .where(and(eq(enrollmentEnvelopes.id, existingEnv.id), eq(enrollmentEnvelopes.organizationId, orgId)));
+    }
+
+    await db.insert(enrollmentSignatureEvents).values({
+      id: crypto.randomUUID(),
+      organizationId: orgId,
+      envelopeId: envelopeId!,
+      childId: child.id,
+      eventType: 'signing_link_issued',
+      actorRole: 'administrator',
+      actorName: user.name,
+      actorUserId: user.id,
+      ipAddress,
+      userAgent,
+      documentHashSha256,
+      metadataJson: JSON.stringify({ channel: 'kiosk_code', expiresAt: kioskExpiresAt }),
+      createdAt: now,
+    });
+
+    return Response.json({
+      ok: true,
+      envelopeId: envelopeId!,
+      kioskSigningCode,
+      expiresAt: kioskExpiresAt,
+    });
   }
 
   if (d.action === 'save_application_review') {

@@ -206,13 +206,22 @@ const today = todayIsoDate(compliance.timezone);
                     {readyForAdmin ? 'Review & Counter-Sign →' : 'Review Application →'}
                   </a>
                   {!readyForAdmin && (
-                    <button
-                      type="button"
-                      data-resend-sign={child.id}
-                      class="sl-btn-outline text-xs py-2 px-4 w-full sm:w-auto whitespace-nowrap"
-                    >
-                      Copy / Resend Parent E-Signature Link
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        data-resend-sign={child.id}
+                        class="sl-btn-outline text-xs py-2 px-4 w-full sm:w-auto whitespace-nowrap"
+                      >
+                        Copy / Resend Parent E-Signature Link
+                      </button>
+                      <button
+                        type="button"
+                        data-kiosk-sign-code={child.id}
+                        class="sl-btn-sun text-xs py-2 px-4 w-full sm:w-auto whitespace-nowrap"
+                      >
+                        Sign on Front Desk Kiosk
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
@@ -913,6 +922,59 @@ const today = todayIsoDate(compliance.timezone);
       });
     });
 
+    // Issue 6-character Kiosk Signing Code for awaiting_parent pending cards
+    document.querySelectorAll<HTMLButtonElement>('[data-kiosk-sign-code]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const childId = btn.getAttribute('data-kiosk-sign-code') || '';
+        const box = document.querySelector<HTMLElement>(`[data-resend-box="${childId}"]`);
+        btn.disabled = true;
+        try {
+          const res = await fetch('/api/enrollment', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'issue_kiosk_signing_code', childId }),
+          });
+          const data = (await res.json()) as {
+            ok?: boolean;
+            kioskSigningCode?: string;
+            expiresAt?: string;
+            error?: string;
+          };
+          if (box) {
+            box.replaceChildren();
+            if (res.ok && data.kioskSigningCode) {
+              const title = document.createElement('div');
+              title.className = 'font-bold text-sl-primary';
+              title.textContent = 'Front Desk Kiosk Signing Code (valid 30 minutes):';
+              const row = document.createElement('div');
+              row.className = 'flex flex-wrap items-center gap-3 mt-1.5';
+              const codeEl = document.createElement('code');
+              codeEl.className = 'sl-mono text-lg font-extrabold tracking-widest px-3 py-1.5 rounded-lg bg-white border-2 border-sl-primary text-sl-primary';
+              codeEl.textContent = data.kioskSigningCode;
+              const hint = document.createElement('span');
+              hint.className = 'text-xs text-sl-muted';
+              hint.textContent = 'On the Front Desk Kiosk tablet, tap "Sign Enrollment Packet" and enter this code.';
+              row.appendChild(codeEl);
+              row.appendChild(hint);
+              box.appendChild(title);
+              box.appendChild(row);
+            } else {
+              box.textContent = data.error || 'Could not generate kiosk signing code.';
+            }
+            box.classList.remove('hidden');
+          }
+        } catch {
+          if (pendingMsg) {
+            pendingMsg.textContent = 'Network error while generating kiosk signing code.';
+            pendingMsg.className = 'mb-3 p-3 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900';
+            pendingMsg.classList.remove('hidden');
+          }
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+
     // Pending queue: Quick Counter-Sign & Activate forms
     document.querySelectorAll<HTMLFormElement>('[data-approve-form]').forEach((approveForm) => {
       approveForm.addEventListener('submit', async (e) => {
@@ -1153,6 +1215,7 @@ const today = todayIsoDate(compliance.timezone);
         error?: string;
         childId?: string;
         signingUrl?: string;
+        kioskSigningCode?: string;
         status?: string;
       };
 
@@ -1199,6 +1262,18 @@ const today = todayIsoDate(compliance.timezone);
           row.appendChild(reloadBtn);
           msg.appendChild(title);
           msg.appendChild(row);
+          if (data.kioskSigningCode) {
+            const kRow = document.createElement('div');
+            kRow.className = 'flex flex-wrap items-center gap-2 pt-2 border-t border-emerald-200 text-xs';
+            const kLabel = document.createElement('span');
+            kLabel.textContent = 'Or sign in person on Front Desk Kiosk (valid 30m):';
+            const kCode = document.createElement('code');
+            kCode.className = 'sl-mono font-extrabold text-sm px-2.5 py-1 rounded bg-white border border-emerald-300 text-sl-primary';
+            kCode.textContent = data.kioskSigningCode;
+            kRow.appendChild(kLabel);
+            kRow.appendChild(kCode);
+            msg.appendChild(kRow);
+          }
           msg.classList.remove('hidden');
           msg.scrollIntoView({ behavior: 'smooth', block: 'center' });
         } else {

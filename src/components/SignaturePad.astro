@@ -10,6 +10,7 @@ export interface Props {
   signerRole: 'parent' | 'administrator';
   defaultName?: string;
   defaultRelationshipOrTitle?: string;
+  defaultMode?: 'typed' | 'drawn';
   centerName: string;
   attestationText: string;
 }
@@ -19,6 +20,7 @@ const {
   signerRole,
   defaultName = '',
   defaultRelationshipOrTitle = signerRole === 'parent' ? 'Parent / Legal Guardian' : 'Center Director / Administrator',
+  defaultMode = 'typed',
   centerName,
   attestationText,
 } = Astro.props;
@@ -33,6 +35,8 @@ const relLabel = isParent ? 'Relationship to Child *' : 'Title / Role at Center 
   class="rounded-2xl border-2 border-sl-primary/25 bg-sl-canvas/60 p-4 sm:p-5 space-y-4"
   data-signature-pad={idPrefix}
   data-signer-role={signerRole}
+  data-default-mode={defaultMode}
+  data-default-rel={defaultRelationshipOrTitle}
   data-disclosure-version={ESIGN_DISCLOSURE_VERSION}
 >
   <div class="flex flex-wrap items-center justify-between gap-2 border-b border-sl-line pb-2.5">
@@ -256,8 +260,10 @@ const relLabel = isParent ? 'Relationship to Child *' : 'Title / Role at Center 
     const drawnPanel = root.querySelector<HTMLElement>('[data-sig-panel="drawn"]');
     const modeBtns = root.querySelectorAll<HTMLButtonElement>('[data-sig-mode-btn]');
 
+    const initialMode: 'typed' | 'drawn' = root.dataset.defaultMode === 'drawn' ? 'drawn' : 'typed';
+
     const state: PadState = {
-      mode: 'typed',
+      mode: initialMode,
       strokes: [],
       activeStroke: null,
       width: canvas?.width || 560,
@@ -272,6 +278,20 @@ const relLabel = isParent ? 'Relationship to Child *' : 'Title / Role at Center 
     if (ctx) {
       drawBaseline(ctx, state.width, state.height);
     }
+
+    function applyMode(nextMode: 'typed' | 'drawn') {
+      state.mode = nextMode;
+      modeBtns.forEach((b) => {
+        const active = b.dataset.sigModeBtn === nextMode;
+        b.className = active
+          ? 'px-3 py-1.5 rounded-lg text-xs font-extrabold bg-sl-primary text-white cursor-pointer transition-colors'
+          : 'px-3 py-1.5 rounded-lg text-xs font-extrabold text-sl-muted hover:text-sl-primary cursor-pointer transition-colors';
+      });
+      typedPanel?.classList.toggle('hidden', nextMode !== 'typed');
+      drawnPanel?.classList.toggle('hidden', nextMode !== 'drawn');
+    }
+
+    applyMode(initialMode);
 
     function updateStrokeStatus() {
       if (!strokeStatus) return;
@@ -304,15 +324,7 @@ const relLabel = isParent ? 'Relationship to Child *' : 'Title / Role at Center 
     modeBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         const nextMode = btn.dataset.sigModeBtn === 'drawn' ? 'drawn' : 'typed';
-        state.mode = nextMode;
-        modeBtns.forEach((b) => {
-          const active = b.dataset.sigModeBtn === nextMode;
-          b.className = active
-            ? 'px-3 py-1.5 rounded-lg text-xs font-extrabold bg-sl-primary text-white cursor-pointer transition-colors'
-            : 'px-3 py-1.5 rounded-lg text-xs font-extrabold text-sl-muted hover:text-sl-primary cursor-pointer transition-colors';
-        });
-        typedPanel?.classList.toggle('hidden', nextMode !== 'typed');
-        drawnPanel?.classList.toggle('hidden', nextMode !== 'drawn');
+        applyMode(nextMode);
       });
     });
 
@@ -371,9 +383,52 @@ const relLabel = isParent ? 'Relationship to Child *' : 'Title / Role at Center 
 
   const win = window as unknown as {
     __sunlarkPrefillSignaturePad?: (idPrefix: string, name?: string, rel?: string) => void;
+    __sunlarkResetSignaturePad?: (idPrefix: string) => void;
     __sunlarkReadSignaturePad?: (idPrefix: string) =>
       | { ok: true; signature: Record<string, unknown> }
       | { ok: false; error: string };
+  };
+
+  win.__sunlarkResetSignaturePad = (idPrefix: string) => {
+    const root = padRegistry.get(idPrefix) || document.querySelector<HTMLElement>(`[data-signature-pad="${idPrefix}"]`);
+    const state = stateRegistry.get(idPrefix);
+    if (!root || !state) return;
+
+    const consentEl = root.querySelector<HTMLInputElement>('[data-sig-consent]');
+    const attEl = root.querySelector<HTMLInputElement>('[data-sig-attestation]');
+    const nameEl = root.querySelector<HTMLInputElement>('[data-sig-name]');
+    const relEl = root.querySelector<HTMLInputElement>('[data-sig-rel]');
+    const typedEl = root.querySelector<HTMLInputElement>('[data-sig-typed-input]');
+    const previewEl = root.querySelector<HTMLElement>('[data-sig-typed-preview]');
+    const canvas = root.querySelector<HTMLCanvasElement>('[data-sig-canvas]');
+    const strokeStatus = root.querySelector<HTMLElement>('[data-sig-stroke-status]');
+    const typedPanel = root.querySelector<HTMLElement>('[data-sig-panel="typed"]');
+    const drawnPanel = root.querySelector<HTMLElement>('[data-sig-panel="drawn"]');
+    const modeBtns = root.querySelectorAll<HTMLButtonElement>('[data-sig-mode-btn]');
+
+    if (consentEl) consentEl.checked = false;
+    if (attEl) attEl.checked = false;
+    if (nameEl) nameEl.value = '';
+    if (typedEl) typedEl.value = '';
+    if (previewEl) previewEl.textContent = 'Your signature preview';
+    if (relEl) relEl.value = root.dataset.defaultRel || '';
+
+    state.strokes = [];
+    state.activeStroke = null;
+    const ctx = canvas?.getContext('2d') ?? null;
+    if (ctx) drawBaseline(ctx, state.width, state.height);
+    if (strokeStatus) strokeStatus.textContent = 'No strokes captured yet';
+
+    const resetMode: 'typed' | 'drawn' = root.dataset.defaultMode === 'drawn' ? 'drawn' : 'typed';
+    state.mode = resetMode;
+    modeBtns.forEach((b) => {
+      const active = b.dataset.sigModeBtn === resetMode;
+      b.className = active
+        ? 'px-3 py-1.5 rounded-lg text-xs font-extrabold bg-sl-primary text-white cursor-pointer transition-colors'
+        : 'px-3 py-1.5 rounded-lg text-xs font-extrabold text-sl-muted hover:text-sl-primary cursor-pointer transition-colors';
+    });
+    typedPanel?.classList.toggle('hidden', resetMode !== 'typed');
+    drawnPanel?.classList.toggle('hidden', resetMode !== 'drawn');
   };
 
   win.__sunlarkPrefillSignaturePad = (idPrefix: string, name?: string, rel?: string) => {
