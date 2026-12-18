@@ -46,6 +46,7 @@ const EnrollmentSchema = z.object({
   address: z.string().optional(),
   paymentSource: z.enum(['private_pay', 'pfcc']),
   billingFrequency: z.enum(['weekly', 'hourly']).default('weekly'),
+  billingPlan: z.enum(['weekly', 'hourly']).optional(),
   pfccCaseNumber: z.string().optional(),
   pfccWeeklyCopayDollars: z.coerce.number().min(0).default(0),
   kioskPin: z.string().regex(/^\d{4,6}$/, 'PIN must be 4-6 digits'),
@@ -105,7 +106,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       normalizedEmail: d.primaryEmail ? d.primaryEmail.trim().toLowerCase() : null,
       address: d.address || null,
       paymentSource: d.paymentSource,
-      billingFrequency: d.billingFrequency,
+      billingFrequency: d.billingPlan ?? d.billingFrequency,
       pfccCaseNumber: d.paymentSource === 'pfcc' ? d.pfccCaseNumber || null : null,
       pfccWeeklyCopayCents: d.paymentSource === 'pfcc' ? Math.round(d.pfccWeeklyCopayDollars * 100) : 0,
       kioskPin: d.kioskPin,
@@ -121,6 +122,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       preferredName: d.preferredName || null,
       dob: d.dob,
       ageGroup: d.ageGroup,
+      billingPlan: d.billingPlan ?? d.billingFrequency,
       classroom: d.classroom,
       startDate: d.startDate,
       kinderConnectId: d.kinderConnectId || null,
@@ -249,6 +251,7 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
     };
     if (d.classroom !== undefined) childUpdates.classroom = d.classroom;
     if (d.ageGroup !== undefined) childUpdates.ageGroup = d.ageGroup;
+    if (d.billingPlan !== undefined) childUpdates.billingPlan = d.billingPlan;
     if (d.startDate !== undefined) childUpdates.startDate = d.startDate;
     if (d.allergies !== undefined) {
       childUpdates.allergies = d.allergies.trim() || 'None known';
@@ -580,6 +583,21 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
         immunizationStatus: d.immunizationStatus,
         immunizationDueDate: d.immunizationStatus === 'complete' ? null : undefined,
       })
+      .where(and(eq(children.id, d.childId), eq(children.organizationId, orgId)));
+    return Response.json({ ok: true });
+  }
+
+  if (d.action === 'update_billing_plan') {
+    const [child] = await db
+      .select({ id: children.id })
+      .from(children)
+      .where(and(eq(children.id, d.childId), eq(children.organizationId, orgId)))
+      .limit(1);
+    if (!child) return Response.json({ error: 'Scholar not found.' }, { status: 404 });
+
+    await db
+      .update(children)
+      .set({ billingPlan: d.billingPlan })
       .where(and(eq(children.id, d.childId), eq(children.organizationId, orgId)));
     return Response.json({ ok: true });
   }

@@ -35,7 +35,7 @@ describe('D1 SQLite Migration Chain', () => {
       .filter((f) => f.endsWith('.sql'))
       .sort();
 
-    expect(files.length).toBeGreaterThanOrEqual(10);
+    expect(files.length).toBeGreaterThanOrEqual(11);
     expect(files[0]).toBe('0000_initial.sql');
 
     const db = new Database(':memory:');
@@ -62,6 +62,11 @@ describe('D1 SQLite Migration Chain', () => {
     for (const expected of EXPECTED_TABLES) {
       expect(tableNames.has(expected)).toBe(true);
     }
+
+    const childCols = db
+      .query("PRAGMA table_info('children')")
+      .all() as Array<{ name: string }>;
+    expect(childCols.some((c) => c.name === 'billing_plan')).toBe(true);
 
     db.close();
   });

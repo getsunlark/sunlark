@@ -6,6 +6,7 @@ import DocumentVaultCard from '@/components/DocumentVaultCard.astro';
 import { getDb } from '@/db';
 import { attendanceAgreements, authorizedPickups, children, families } from '@/db/schema';
 import { resolveTenantCompliance } from '@/lib/compliance';
+import { resolveChildBillingPlan } from '@/lib/billing-calc';
 import { hasReportedAllergies, parseScheduleJson, summarizeSchedule } from '@/lib/enrollment-review';
 import { formatMoney, formatTime12h, todayIsoDate, type WeeklyScheduleMap } from '@/lib/rules';
 
@@ -204,6 +205,7 @@ const today = todayIsoDate(compliance.timezone);
         const agr = agrMap.get(child.id);
         const sched = agr ? (JSON.parse(agr.scheduleJson) as WeeklyScheduleMap) : null;
         const pickups = allPickups.filter((p) => p.childId === child.id);
+        const childPlan = resolveChildBillingPlan(child.billingPlan, fam?.billingFrequency);
 
         return (
           <div class="sl-card p-5">
@@ -216,8 +218,14 @@ const today = todayIsoDate(compliance.timezone);
                     <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-sl-sun/40 text-sl-primary">
                       {isOhio ? 'PFCC' : pack.subsidy.programName} · Copay {formatMoney(fam.pfccWeeklyCopayCents)}/wk
                     </span>
+                  ) : childPlan === 'hourly' ? (
+                    <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-teal-100 text-teal-900">
+                      Private Pay · Drop-In Hourly
+                    </span>
                   ) : (
-                    <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Private Pay</span>
+                    <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                      Private Pay · Weekly (+ Extra Hourly)
+                    </span>
                   )}
                 </div>
                 <p class="text-xs text-sl-muted mt-1">
@@ -258,6 +266,19 @@ const today = todayIsoDate(compliance.timezone);
                 <span class="px-2 py-1 rounded-lg bg-red-100 text-red-900 font-bold">
                   60m Late Strikes: {child.late60MinStrikes}/2
                 </span>
+              )}
+              {fam?.paymentSource !== 'pfcc' && (
+                <label class="inline-flex items-center gap-1.5 text-[11px] font-bold text-sl-muted">
+                  <span>Plan:</span>
+                  <select
+                    data-billing-plan-child={child.id}
+                    aria-label={`Billing plan for ${child.fullLegalName}`}
+                    class="rounded-lg border border-sl-line bg-white px-2 py-1 text-[11px] font-bold text-sl-primary"
+                  >
+                    <option value="weekly" selected={childPlan === 'weekly'}>Weekly + Extra Hourly</option>
+                    <option value="hourly" selected={childPlan === 'hourly'}>Drop-In (Hourly)</option>
+                  </select>
+                </label>
               )}
             </div>
 
@@ -424,8 +445,15 @@ const today = todayIsoDate(compliance.timezone);
           <div>
             <label class="block text-xs font-bold text-sl-muted mb-1">Payment Source *</label>
             <select name="paymentSource" class="sl-input">
-              <option value="private_pay">Private Pay (Weekly)</option>
+              <option value="private_pay">Private Pay</option>
               <option value="pfcc">{isOhio ? 'Ohio PFCC / Voucher' : `${pack.subsidy.programName} / Voucher`}</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Private-Pay Billing Plan</label>
+            <select name="billingPlan" class="sl-input">
+              <option value="weekly">Weekly Rate (+ Hourly for Extra Hours)</option>
+              <option value="hourly">Drop-In (Hourly Only)</option>
             </select>
           </div>
           <div>
@@ -541,6 +569,30 @@ const today = todayIsoDate(compliance.timezone);
       });
     });
 
+    document.querySelectorAll('[data-billing-plan-child]').forEach((el) => {
+      const sel = el as unknown as {
+        value: string;
+        disabled: boolean;
+        getAttribute: (name: string) => string | null;
+        addEventListener: (ev: string, fn: () => void) => void;
+      };
+      sel.addEventListener('change', async () => {
+        const childId = sel.getAttribute('data-billing-plan-child');
+        if (!childId) return;
+        sel.disabled = true;
+        const res = await fetch('/api/enrollment', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'update_billing_plan', childId, billingPlan: sel.value }),
+        });
+        if (res.ok) {
+          location.reload();
+        } else {
+          sel.disabled = false;
+        }
+      });
+    });
+
     document.querySelectorAll('.replace-agr-form').forEach((f) => {
       f.addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -584,6 +636,7 @@ const today = todayIsoDate(compliance.timezone);
         primaryPhone: fd.get('primaryPhone'),
         primaryEmail: fd.get('primaryEmail'),
         paymentSource: fd.get('paymentSource'),
+        billingPlan: fd.get('billingPlan') || 'weekly',
         pfccCaseNumber: fd.get('pfccCaseNumber'),
         kinderConnectId: fd.get('kinderConnectId'),
         pfccWeeklyCopayDollars: Number(fd.get('pfccWeeklyCopayDollars') || 0),

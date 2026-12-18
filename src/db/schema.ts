@@ -187,6 +187,7 @@ export const children = sqliteTable(
     preferredName: text('preferred_name'),
     dob: text('dob').notNull(),
     ageGroup: text('age_group', { enum: ['infant', 'toddler', 'preschool', 'school_age'] }).notNull(),
+    billingPlan: text('billing_plan', { enum: ['weekly', 'hourly'] }),
     classroom: text('classroom').notNull(),
     startDate: text('start_date').notNull(),
     kinderConnectId: text('kinder_connect_id'),

@@ -102,6 +102,7 @@ export const EnrollmentPatchSchema = z.discriminatedUnion('action', [
     allergies: z.string().max(500).optional(),
     immunizationStatus: z.enum(['complete', 'pending_30d', 'exempt']).optional(),
     paymentSource: z.enum(['private_pay', 'pfcc']).optional(),
+    billingPlan: z.enum(['weekly', 'hourly']).optional(),
     pfccCaseNumber: z.string().max(100).optional(),
     pfccWeeklyCopayDollars: z.coerce.number().min(0).optional(),
     kinderConnectId: z.string().max(100).optional(),
@@ -136,6 +137,11 @@ export const EnrollmentPatchSchema = z.discriminatedUnion('action', [
     action: z.literal('update_immunization'),
     childId: z.string().min(1),
     immunizationStatus: z.enum(['complete', 'pending_30d', 'exempt']),
+  }),
+  z.object({
+    action: z.literal('update_billing_plan'),
+    childId: z.string().min(1),
+    billingPlan: z.enum(['weekly', 'hourly']),
   }),
   z.object({
     action: z.literal('replace_agreement'),

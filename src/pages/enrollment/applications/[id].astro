@@ -13,6 +13,7 @@ import {
 } from '@/db/enrollment-application-schema';
 import { attendanceAgreements, authorizedPickups, children, families } from '@/db/schema';
 import { getRatioForAgeMonths, resolveTenantCompliance } from '@/lib/compliance';
+import { resolveChildBillingPlan } from '@/lib/billing-calc';
 import {
   formatAgeFromMonths,
   hasReportedAllergies,
@@ -164,6 +165,7 @@ const anticipatedPaymentLabel =
 const defaultReviewerName = appRow?.adminReviewerName || agr?.adminSignedName || user?.name || '';
 const defaultReviewedAt = appRow?.adminReviewedAt || agr?.adminSignedAt || today;
 const operatingHours = settings?.operatingHours || 'Monday–Saturday, 6:00 a.m.–12:00 midnight';
+const resolvedBillingPlan = resolveChildBillingPlan(child.billingPlan, fam?.billingFrequency);
 ---
 
 <AppLayout title={`Application Review — ${child.fullLegalName}`} activeNav="enrollment">
@@ -185,6 +187,18 @@ const operatingHours = settings?.operatingHours || 'Monday–Saturday, 6:00 a.m.
           <span class:list={['text-xs font-extrabold px-2.5 py-1 rounded-full', statusMeta.badgeClass]}>
             {statusMeta.label}
           </span>
+          {fam?.paymentSource !== 'pfcc' && (
+            <span
+              class:list={[
+                'text-xs font-extrabold px-2.5 py-1 rounded-full border',
+                resolvedBillingPlan === 'hourly'
+                  ? 'bg-teal-50 text-teal-900 border-teal-200'
+                  : 'bg-emerald-50 text-emerald-900 border-emerald-200',
+              ]}
+            >
+              {resolvedBillingPlan === 'hourly' ? 'Private Pay · Drop-In Hourly' : 'Private Pay · Weekly (+ Extra Hourly)'}
+            </span>
+          )}
         </div>
         <p class="text-xs text-sl-muted mt-1">
           Submitted {child.createdAt.slice(0, 10)} · Requested Classroom: <strong class="text-sl-ink">{child.classroom}</strong>
@@ -903,9 +917,20 @@ const operatingHours = settings?.operatingHours || 'Monday–Saturday, 6:00 a.m.
             <div>
               <label for="rev-payment-source" class="block text-xs font-bold text-sl-muted mb-1">Payment Source *</label>
               <select id="rev-payment-source" name="paymentSource" class="sl-input">
-                <option value="private_pay" selected={fam?.paymentSource !== 'pfcc'}>Private Pay (Weekly)</option>
+                <option value="private_pay" selected={fam?.paymentSource !== 'pfcc'}>Private Pay</option>
                 <option value="pfcc" selected={fam?.paymentSource === 'pfcc'}>
                   {isOhio ? 'Ohio PFCC / Voucher' : `${pack.subsidy.programName} / Voucher`}
+                </option>
+              </select>
+            </div>
+            <div data-private-pay-field>
+              <label for="rev-billing-plan" class="block text-xs font-bold text-sl-muted mb-1">Billing Plan (Private Pay)</label>
+              <select id="rev-billing-plan" name="billingPlan" class="sl-input">
+                <option value="weekly" selected={resolvedBillingPlan === 'weekly'}>
+                  Weekly Rate (+ Hourly for Extra Hours)
+                </option>
+                <option value="hourly" selected={resolvedBillingPlan === 'hourly'}>
+                  Drop-In (Hourly Only)
                 </option>
               </select>
             </div>
@@ -1120,11 +1145,15 @@ const operatingHours = settings?.operatingHours || 'Monday–Saturday, 6:00 a.m.
 
     const paymentSel = document.getElementById('rev-payment-source') as HTMLSelectElement | null;
     const pfccFields = document.querySelectorAll<HTMLElement>('[data-pfcc-field]');
+    const privatePayFields = document.querySelectorAll<HTMLElement>('[data-private-pay-field]');
     function syncPfccFields() {
       if (!paymentSel) return;
       const isPfcc = paymentSel.value === 'pfcc';
       pfccFields.forEach((el) => {
         el.classList.toggle('opacity-50', !isPfcc);
+      });
+      privatePayFields.forEach((el) => {
+        el.classList.toggle('opacity-50', isPfcc);
       });
     }
     paymentSel?.addEventListener('change', syncPfccFields);
@@ -1192,6 +1221,7 @@ const operatingHours = settings?.operatingHours || 'Monday–Saturday, 6:00 a.m.
             startDate: String(fd.get('startDate') || ''),
             kioskPin: String(fd.get('kioskPin') || ''),
             paymentSource: String(fd.get('paymentSource') || 'private_pay'),
+            billingPlan: String(fd.get('billingPlan') || 'weekly') as 'weekly' | 'hourly',
             pfccCaseNumber: String(fd.get('pfccCaseNumber') || ''),
             pfccWeeklyCopayDollars: Number(fd.get('pfccWeeklyCopayDollars') || 0),
             kinderConnectId: String(fd.get('kinderConnectId') || ''),
