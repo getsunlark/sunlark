@@ -672,12 +672,15 @@ const navItems = !isAuthenticated
 
     {!fullScreen && (
       <script>
+        import { resetBrowserPostHog } from '@/lib/posthog-browser';
+
         async function doSignOut() {
           await fetch('/api/auth/sign-out', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: '{}',
           });
+          resetBrowserPostHog();
           location.href = '/login';
         }
 

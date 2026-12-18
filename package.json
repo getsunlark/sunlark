@@ -39,6 +39,7 @@
     "drizzle-orm": "^0.45.4",
     "papaparse": "^5.5.2",
     "posthog-js": "^1.467.0",
+    "posthog-node": ">=5.65.0",
     "tailwindcss": "^4.3.5",
     "zod": "^4.6.7"
   },

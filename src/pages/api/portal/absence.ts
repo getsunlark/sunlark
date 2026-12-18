@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { getDb } from '@/db';
 import { attendanceLogs, children, families } from '@/db/schema';
 import { sendTransactionalEmail } from '@/lib/email';
+import { getPostHogServer } from '@/lib/posthog-server';
 
 const AbsenceSchema = z.object({
   childId: z.string().min(1),
@@ -98,6 +99,19 @@ export const POST: APIRoute = async ({ request, locals }) => {
       text: `${locals.user.name} reported ${child.fullLegalName} (${child.classroom}) absent for ${serviceDate}. Reason: ${reason}`,
       html: `<p><strong>${locals.user.name}</strong> reported <strong>${child.fullLegalName}</strong> (${child.classroom}) absent for <strong>${serviceDate}</strong>.</p><p>Reason: ${reason}</p>`,
     });
+  }
+
+  const posthog = getPostHogServer(locals);
+  if (posthog) {
+    posthog.capture({
+      event: 'absence_reported',
+      properties: {
+        reporter_role: locals.memberRole ?? null,
+        classroom: child.classroom,
+      },
+      groups: { organization: orgId },
+    });
+    await posthog.flush().catch(() => {});
   }
 
   return Response.json({ ok: true, id });

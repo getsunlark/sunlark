@@ -5,6 +5,7 @@ dist/
 .dev.vars
 .env
 .env.*
+!.env.example
 *.log
 tutorials/*.mp4
 wrangler.cloud.jsonc

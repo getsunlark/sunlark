@@ -182,7 +182,7 @@ const docsHref = memberRole === 'parent' ? '/docs#parents' : memberRole === 'sta
     });
 
     let posthogReady = false;
-    if (phKey) {
+    {
       initBrowserPostHog({
         apiKey: phKey,
         apiHost: phHost,

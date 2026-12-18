@@ -1,4 +1,6 @@
 import { getWorkerEnv } from '@/lib/cf-env';
+import { getPostHogServer, runWithPostHogIdentity } from '@/lib/posthog-server';
+import type { APIContext, MiddlewareNext } from 'astro';
 import { defineMiddleware } from 'astro:middleware';
 import { getDb } from '@/db';
 import { createAuth } from '@/lib/auth';
@@ -67,7 +69,38 @@ const BILLING_WRITE_EXEMPT_API_PREFIXES = [
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
-export const onRequest = defineMiddleware(async (context, next) => {
+// Single server-side error boundary: any error thrown by a page, API route or the logic below is sent to PostHog, then rethrown.
+const appMiddleware = defineMiddleware(async (context, next) => {
+  try {
+    return await handleRequest(context, next);
+  } catch (error) {
+    try {
+      const posthog = getPostHogServer(context.locals);
+      if (posthog) {
+        const distinctId = context.locals.user?.id;
+        const sessionId = context.request.headers.get('X-POSTHOG-SESSION-ID');
+        posthog.withContext(
+          {
+            distinctId: distinctId || context.request.headers.get('X-POSTHOG-DISTINCT-ID') || undefined,
+            sessionId: sessionId || undefined,
+          },
+          () => {
+            posthog.captureException(error, undefined, {
+              $current_url: context.url.href,
+              request_method: context.request.method,
+            });
+          }
+        );
+        await posthog.flush().catch(() => {});
+      }
+    } catch {
+      // Analytics must never mask the original error
+    }
+    throw error;
+  }
+});
+
+async function handleRequest(context: APIContext, next: MiddlewareNext): Promise<Response> {
   const canonicalRedirect = getCanonicalRedirectUrl(context.url);
   if (canonicalRedirect) {
     return new Response(null, {
@@ -217,4 +250,12 @@ export const onRequest = defineMiddleware(async (context, next) => {
   }
 
   return next();
+}
+
+// Identify everything the request reports (events and errors) as the authenticated user.
+// `next` is wrapped so the PostHog context opens only once auth has resolved `locals.user`.
+export const onRequest = defineMiddleware((context, next) => {
+  const identifiedNext: MiddlewareNext = (...args) =>
+    runWithPostHogIdentity(context.locals, context.request, context.locals.user?.id, () => next(...args));
+  return appMiddleware(context, identifiedNext);
 });
