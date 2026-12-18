@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { MAX_EXTRACTION_BYTES } from '@/lib/document-parser';
+import { extractDocxText, MAX_EXTRACTION_BYTES } from '@/lib/document-parser';
 import { extractEnrollmentDocument } from '@/lib/enrollment-extraction';
 
 // ============================================================================
@@ -301,6 +301,18 @@ describe('Enrollment Document Upload & Extraction', () => {
     expect(res.fields.emergencyContactRel).toBe('Uncle');
   });
 
+  it('decodes DOCX XML entities in a single pass without double-unescaping', async () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+      <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/main">
+        <w:body>
+          <w:p><w:r><w:t>Allergies: Milk &amp;amp; eggs &amp;lt;script&amp;gt;</w:t></w:r></w:p>
+        </w:body>
+      </w:document>`;
+    const docxBytes = await buildStoredDocxZip(xml);
+    const extractedText = await extractDocxText(docxBytes);
+    expect(extractedText).toBe('Allergies: Milk &amp; eggs &lt;script&gt;');
+  });
+
   it('handles plain text and unconfigured scanned PNG images gracefully', async () => {
     const txtRes = await extractEnrollmentDocument({
       bytes: new TextEncoder().encode("Child's full legal name: Sam Taylor\nDOB: 2024-05-01\nPrimary phone number: 216-555-1212"),
@@ -329,6 +341,20 @@ describe('Enrollment Document Upload & Extraction', () => {
       expect(imgRes.status).toBe('needs_manual_review');
       expect(imgRes.extractionMethod).toBe('none_ocr_unconfigured');
       expect(imgRes.warnings[0]).toContain('Scanned image or image-only PDF');
+    }
+
+    const gatedImgRes = await extractEnrollmentDocument({
+      bytes: pngBytes,
+      mimeType: 'image/png',
+      fileName: 'scan.png',
+      allowVisionAi: false,
+      env: { OPENAI_API_KEY: 'sk-should-not-be-used-on-starter' },
+    });
+    expect(gatedImgRes.ok).toBe(true);
+    if (gatedImgRes.ok) {
+      expect(gatedImgRes.status).toBe('needs_manual_review');
+      expect(gatedImgRes.extractionMethod).toBe('none_ocr_unconfigured');
+      expect(gatedImgRes.warnings[0]).toContain('Licensed Center Core plan');
     }
   });
 

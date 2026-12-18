@@ -1121,6 +1121,7 @@ export async function extractEnrollmentDocument(input: {
   mimeType: string;
   fileName: string;
   env?: unknown;
+  allowVisionAi?: boolean;
 }): Promise<ExtractedEnrollmentResult | ExtractionErrorResult> {
   const detection = detectAndValidateDocumentBytes(input.bytes, input.mimeType, input.fileName);
   if (!detection.ok) {
@@ -1147,7 +1148,24 @@ export async function extractEnrollmentDocument(input: {
       };
     }
 
-    // Image-only scanned PDF: attempt optional Vision AI if configured
+    // Image-only scanned PDF: attempt optional Vision AI if enabled on plan & configured
+    if (input.allowVisionAi === false) {
+      return {
+        ok: true,
+        status: 'needs_manual_review',
+        extractionMethod: 'none_ocr_unconfigured',
+        fileName: input.fileName,
+        mimeType: detection.mimeType,
+        pageCount: pdf.pageCount,
+        fields: {},
+        confidence: {},
+        warnings: [
+          'AI Vision OCR for scanned photos/image PDFs is available on the Licensed Center Core plan. Digital/fillable PDFs, DOCX, and TXT files extract automatically on all plans.',
+        ],
+        extractedFieldCount: 0,
+      };
+    }
+
     const aiFields = await extractWithVisionAi(input.bytes, detection.mimeType, input.env);
     if (aiFields) {
       const conf: Record<string, FieldConfidence> = {};
@@ -1220,6 +1238,23 @@ export async function extractEnrollmentDocument(input: {
   }
 
   // detection.kind === 'image'
+  if (input.allowVisionAi === false) {
+    return {
+      ok: true,
+      status: 'needs_manual_review',
+      extractionMethod: 'none_ocr_unconfigured',
+      fileName: input.fileName,
+      mimeType: detection.mimeType,
+      pageCount: 1,
+      fields: {},
+      confidence: {},
+      warnings: [
+        'AI Vision OCR for scanned photos/image PDFs is available on the Licensed Center Core plan. Digital/fillable PDFs, DOCX, and TXT files extract automatically on all plans.',
+      ],
+      extractedFieldCount: 0,
+    };
+  }
+
   const aiFields = await extractWithVisionAi(input.bytes, detection.mimeType, input.env);
   if (aiFields) {
     const conf: Record<string, FieldConfidence> = {};

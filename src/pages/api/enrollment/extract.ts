@@ -1,6 +1,8 @@
 import type { APIRoute } from 'astro';
+import { getDb } from '@/db';
 import { getWorkerEnv } from '@/lib/cf-env';
 import { MAX_EXTRACTION_BYTES } from '@/lib/document-parser';
+import { getOrgEntitlements } from '@/lib/entitlements';
 import { extractEnrollmentDocument } from '@/lib/enrollment-extraction';
 
 export const POST: APIRoute = async ({ request, locals }) => {
@@ -27,12 +29,15 @@ export const POST: APIRoute = async ({ request, locals }) => {
     );
   }
 
+  const env = getWorkerEnv(locals);
+  const entitlements = await getOrgEntitlements(getDb(env.DB), locals.organization.id, env);
   const bytes = new Uint8Array(await fileField.arrayBuffer());
   const result = await extractEnrollmentDocument({
     bytes,
     mimeType: fileField.type || '',
     fileName: fileField.name || 'enrollment-document',
-    env: getWorkerEnv(locals),
+    env,
+    allowVisionAi: entitlements.planKey !== 'starter_monthly',
   });
 
   if (!result.ok) {

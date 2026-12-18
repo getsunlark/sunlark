@@ -254,15 +254,57 @@ function scanZipEntries(bytes: Uint8Array): ZipEntry[] {
   return entries;
 }
 
+const XML_ENTITY_MAP: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+};
+
 function decodeXmlEntities(str: string): string {
-  return str
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)));
+  // Single-pass decoder so &amp;lt; becomes &lt; cleanly without double-unescaping
+  return str.replace(/&(?:(amp|lt|gt|quot|apos)|#x([0-9a-fA-F]{1,6})|#(\d{1,7}));/g, (match, named, hex, dec) => {
+    if (named) return XML_ENTITY_MAP[named] ?? match;
+    if (hex) {
+      const cp = parseInt(hex, 16);
+      return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
+    }
+    if (dec) {
+      const cp = parseInt(dec, 10);
+      return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
+    }
+    return match;
+  });
+}
+
+function extractTextFromWordXml(xml: string): string {
+  const out: string[] = [];
+  let i = 0;
+  while (i < xml.length) {
+    const lt = xml.indexOf('<', i);
+    if (lt === -1) {
+      out.push(xml.slice(i));
+      break;
+    }
+    if (lt > i) {
+      out.push(xml.slice(i, lt));
+    }
+    const gt = xml.indexOf('>', lt + 1);
+    if (gt === -1) {
+      break;
+    }
+    const tagInner = xml.slice(lt + 1, gt).trim();
+    const tagName = tagInner.split(/[\s/>]/, 1)[0] || '';
+    const isClosing = tagInner.startsWith('/');
+    const closedName = isClosing ? `/${tagInner.slice(1).split(/[\s/>]/, 1)[0] || ''}` : tagName;
+    if (tagName === 'w:tab') out.push('\t');
+    else if (tagName === 'w:br') out.push('\n');
+    else if (closedName === '/w:tc') out.push(' | ');
+    else if (closedName === '/w:p' || closedName === '/w:tr') out.push('\n');
+    i = gt + 1;
+  }
+  return out.join('');
 }
 
 export async function extractDocxText(bytes: Uint8Array): Promise<string> {
@@ -285,14 +327,8 @@ export async function extractDocxText(bytes: Uint8Array): Promise<string> {
     }
 
     const xml = new TextDecoder('utf-8', { fatal: false }).decode(rawXmlBytes);
-    const withBreaks = xml
-      .replace(/<w:tab[^>]*\/>/g, '\t')
-      .replace(/<w:br[^>]*\/>/g, '\n')
-      .replace(/<\/w:tc>/g, ' | ')
-      .replace(/<\/w:p>/g, '\n')
-      .replace(/<\/w:tr>/g, '\n');
-    const stripped = withBreaks.replace(/<[^>]+>/g, '');
-    const decoded = decodeXmlEntities(stripped)
+    const plainText = extractTextFromWordXml(xml);
+    const decoded = decodeXmlEntities(plainText)
       .split('\n')
       .map((l) => l.replace(/[ \t]+/g, ' ').replace(/^\|\s*|\s*\|$/g, '').trim())
       .filter(Boolean)
