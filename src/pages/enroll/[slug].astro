@@ -2,10 +2,13 @@
 import { getWorkerEnv } from '@/lib/cf-env';
 import { eq } from 'drizzle-orm';
 import AppLayout from '@/layouts/AppLayout.astro';
+import EnrollmentDocumentUpload from '@/components/EnrollmentDocumentUpload.astro';
+import SignaturePad from '@/components/SignaturePad.astro';
 import { getDb } from '@/db';
 import { organization, tenantSettings } from '@/db/schema';
 import { resolveTenantAccent } from '@/lib/brand';
 import { resolveTenantCompliance } from '@/lib/compliance';
+import { PARENT_ATTESTATION_TEXT } from '@/lib/enrollment-esign';
 import { todayIsoDate } from '@/lib/rules';
 
 const { slug } = Astro.params;
@@ -74,6 +77,12 @@ const scheduleDays = [
             : `${pack.agencyShortName}-aligned child enrollment record, plus center planning details. Completion does not reserve a space. The center must review and sign before care begins.`}
         </p>
       </div>
+
+      <EnrollmentDocumentUpload
+        endpoint="/api/public/extract-enrollment"
+        orgSlug={org.slug}
+        formSelector="#pub-enroll-form"
+      />
 
       <div id="pub-msg" role="status" aria-live="polite" class="hidden mb-6 p-4 rounded-xl text-sm font-bold"></div>
 
@@ -665,38 +674,27 @@ const scheduleDays = [
           </p>
         </section>
 
-        <!-- 11. PARENT / GUARDIAN ACCURACY & HANDBOOK ACKNOWLEDGMENT -->
+        <!-- 11. PARENT / GUARDIAN ACCURACY, HANDBOOK ACKNOWLEDGMENT & LEGAL E-SIGNATURE -->
         <section class="pt-6 border-t border-sl-line space-y-4">
           <h2 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent">
-            11. Parent / Guardian Accuracy &amp; Handbook Acknowledgment
+            11. Parent / Guardian Legal E-Signature &amp; Handbook Acknowledgment
           </h2>
 
-          <div class="rounded-xl bg-sl-infant/50 border border-sl-line p-4 space-y-3">
-            <p class="text-xs sm:text-sm text-sl-ink leading-relaxed">
-              By signing, I confirm this information is accurate to the best of my knowledge, I have received and reviewed the center's policies and Parent Handbook, and I have been provided the {isOhio ? 'Ohio Center Parent Information notice' : 'Parent Information notice'}. I agree to notify the center promptly if contacts, custody, medical needs, service arrangements, or other safety information changes.
-            </p>
-            <label class="flex items-start gap-2.5 text-xs sm:text-sm font-extrabold text-sl-primary cursor-pointer min-h-[44px]">
-              <input id="parent-ack" name="parentAcknowledged" type="checkbox" required class="mt-0.5 h-4 w-4 accent-sl-primary shrink-0" />
-              <span>I confirm the information above is accurate and acknowledge receipt of the Parent Handbook &amp; Parent Information notice. *</span>
-            </label>
-          </div>
+          <SignaturePad
+            idPrefix="pub-parent-sig"
+            signerRole="parent"
+            centerName={centerName}
+            attestationText={PARENT_ATTESTATION_TEXT}
+          />
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label for="parent-sig" class="block text-xs font-bold text-sl-muted mb-1">
-                Parent / Guardian Electronic Signature (type full legal name) *
-              </label>
-              <input id="parent-sig" name="parentSignedName" required class="sl-input font-semibold" placeholder="Full legal name" />
-            </div>
-            <div>
-              <label for="parent-sig-date" class="block text-xs font-bold text-sl-muted mb-1">Date Signed *</label>
-              <input id="parent-sig-date" name="parentSignedDate" type="date" value={today} required class="sl-input" />
-            </div>
+          <div class="max-w-xs">
+            <label for="parent-sig-date" class="block text-xs font-bold text-sl-muted mb-1">Date Signed *</label>
+            <input id="parent-sig-date" name="parentSignedDate" type="date" value={today} required class="sl-input" />
           </div>
         </section>
 
         <button id="pub-submit-btn" type="submit" class="sl-btn-primary w-full py-3.5 text-base">
-          Submit Enrollment Application for Administrator Review
+          Sign &amp; Submit Enrollment Application for Administrator Review
         </button>
       </form>
     </div>
@@ -707,6 +705,26 @@ const scheduleDays = [
     const msg = document.getElementById('pub-msg');
     const ageSel = document.getElementById('pub-age') as HTMLSelectElement | null;
     const submitBtn = document.getElementById('pub-submit-btn') as HTMLButtonElement | null;
+    const g1NameInput = document.getElementById('g1-name') as HTMLInputElement | null;
+    const g1RelInput = document.getElementById('g1-rel') as HTMLInputElement | null;
+
+    const win = window as unknown as {
+      __sunlarkPrefillSignaturePad?: (idPrefix: string, name?: string, rel?: string) => void;
+      __sunlarkReadSignaturePad?: (idPrefix: string) =>
+        | { ok: true; signature: Record<string, unknown> }
+        | { ok: false; error: string };
+      __sunlarkExtractedUpload?: { extractionMethod: string | null } | null;
+    };
+
+    g1NameInput?.addEventListener('blur', () => {
+      if (g1NameInput.value.trim() && win.__sunlarkPrefillSignaturePad) {
+        win.__sunlarkPrefillSignaturePad(
+          'pub-parent-sig',
+          g1NameInput.value.trim(),
+          g1RelInput?.value.trim() || undefined
+        );
+      }
+    });
 
     function showMessage(text: string, isError: boolean) {
       if (!msg) return;
@@ -793,6 +811,12 @@ const scheduleDays = [
     form?.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!form || !ageSel) return;
+
+      const sigResult = win.__sunlarkReadSignaturePad?.('pub-parent-sig');
+      if (!sigResult || !sigResult.ok) {
+        showMessage(sigResult?.error || 'Please complete your legal electronic signature before submitting.', true);
+        return;
+      }
 
       const fd = new FormData(form);
       const opt = ageSel.options[ageSel.selectedIndex];
@@ -906,19 +930,16 @@ const scheduleDays = [
         emergencyTransportAltAction: String(fd.get('emergencyTransportAltAction') || '').trim(),
 
         // Section 11
-        parentAcknowledged: fd.get('parentAcknowledged') === 'on',
-        parentSignedName: String(fd.get('parentSignedName') || '').trim(),
+        parentAcknowledged: true,
+        parentSignedName: String(sigResult.signature.signedName || ''),
         parentSignedDate: String(fd.get('parentSignedDate') || ''),
+        extractionMethod: win.__sunlarkExtractedUpload?.extractionMethod || undefined,
+        parentSignature: sigResult.signature,
       };
-
-      if (!payload.parentSignedName) {
-        showMessage('Please type your full legal name to electronically sign Section 11.', true);
-        return;
-      }
 
       if (submitBtn) {
         submitBtn.disabled = true;
-        submitBtn.textContent = 'Submitting Application…';
+        submitBtn.textContent = 'Submitting Signed Application…';
       }
 
       try {
@@ -927,10 +948,11 @@ const scheduleDays = [
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         });
-        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        const d = (await res.json().catch(() => ({}))) as { error?: string; documentHashSha256?: string };
         if (res.ok) {
+          const hashNote = d.documentHashSha256 ? ` Verification SHA-256: ${d.documentHashSha256.slice(0, 16)}…` : '';
           showMessage(
-            'Thank you! Your enrollment application has been submitted. The center administrator will review it and contact you before care begins.',
+            `Thank you! Your legally e-signed enrollment application has been submitted.${hashNote} The center administrator will review, counter-sign, and contact you before care begins.`,
             false
           );
           form.reset();

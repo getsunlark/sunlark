@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AnnualReviewEntrySchema, FileCheckStateSchema } from '@/db/enrollment-application-schema';
+import { AdminFileChecklistSchema, AdminSignatureInputSchema } from '@/lib/enrollment-esign';
 import { formatTime12h, type DayKey, type WeeklyScheduleMap } from '@/lib/rules';
 
 const NON_ALLERGY_VALUES = new Set([
@@ -108,6 +109,16 @@ export const EnrollmentPatchSchema = z.discriminatedUnion('action', [
     kinderConnectId: z.string().max(100).optional(),
     fileCheck: FileCheckStateSchema.optional(),
     adminReviewerName: z.string().trim().min(2).max(120).optional(),
+    adminSignature: AdminSignatureInputSchema.optional(),
+    fileChecklist: AdminFileChecklistSchema.optional(),
+  }),
+  z.object({
+    action: z.literal('resend_signing_link'),
+    childId: z.string().min(1),
+  }),
+  z.object({
+    action: z.literal('issue_kiosk_signing_code'),
+    childId: z.string().min(1),
   }),
   z.object({
     action: z.literal('save_application_review'),

@@ -32,6 +32,7 @@ export const SettingsSchema = z.object({
   schoolAgeHourlyDollars: z.coerce.number().min(0).optional(),
   latePickupFeeDollars: z.coerce.number().min(0),
   lateStrikeMinutes: z.coerce.number().int().min(15).max(180),
+  kioskRequireSignature: z.boolean().optional(),
   kinderBridgeProviderId: z.string().optional(),
   compliancePreset: OptionalCompliancePresetSchema,
   stateCode: OptionalStateCodeSchema,
@@ -147,6 +148,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
           : {}),
         latePickupFeeCents: Math.round(d.latePickupFeeDollars * 100),
         lateStrikeMinutes: d.lateStrikeMinutes,
+        ...(d.kioskRequireSignature !== undefined ? { kioskRequireSignature: d.kioskRequireSignature } : {}),
         kinderBridgeProviderId: d.kinderBridgeProviderId || null,
         updatedAt: new Date().toISOString(),
       })

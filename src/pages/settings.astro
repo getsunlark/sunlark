@@ -538,6 +538,25 @@ const tenantAccent = resolveTenantAccent(settings.primaryColor);
         </div>
       </div>
 
+      <div class="pt-4 border-t border-sl-line">
+        <label class="flex items-start gap-3 p-3.5 rounded-xl bg-sl-canvas border border-sl-line cursor-pointer">
+          <input
+            name="kioskRequireSignature"
+            type="checkbox"
+            checked={settings.kioskRequireSignature}
+            class="mt-0.5 h-4 w-4 accent-sl-primary shrink-0"
+          />
+          <span class="text-xs leading-relaxed">
+            <strong class="block text-sl-primary font-extrabold">
+              Require POS Finger Signature on Kiosk Check-In &amp; Check-Out
+            </strong>
+            <span class="text-sl-muted">
+              When unchecked, parents can still sign optionally at the kiosk; when checked, a drawn signature is required to complete drop-off and pick-up.
+            </span>
+          </span>
+        </label>
+      </div>
+
       <div class="flex justify-end">
         <button type="submit" class="sl-btn-primary text-sm">Save Center Settings</button>
       </div>
@@ -847,6 +866,8 @@ const tenantAccent = resolveTenantAccent(settings.primaryColor);
 
       const payload: Record<string, unknown> = {
         ...rawEntries,
+        kioskRequireSignature:
+          form.querySelector<HTMLInputElement>('input[name="kioskRequireSignature"]')?.checked ?? false,
         classroomRatios: hasCustom ? overrides : null,
         resetClassroomRatios: !hasCustom,
       };

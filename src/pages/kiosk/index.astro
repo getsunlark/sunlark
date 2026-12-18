@@ -2,11 +2,13 @@
 import { getWorkerEnv } from '@/lib/cf-env';
 import { eq } from 'drizzle-orm';
 import AppLayout from '@/layouts/AppLayout.astro';
+import SignaturePad from '@/components/SignaturePad.astro';
 import { getDb } from '@/db';
 import { tenantSettings } from '@/db/schema';
 import { verifyKioskRequest } from '@/lib/kiosk-auth';
 import { resolveTenantAccent } from '@/lib/brand';
 import { resolveTenantCompliance } from '@/lib/compliance';
+import { PARENT_ATTESTATION_TEXT } from '@/lib/enrollment-esign';
 
 const db = getDb(getWorkerEnv(Astro.locals).DB);
 // Strictly verifies the HttpOnly kiosk device cookie ONLY — never loads user/admin sessions!
@@ -181,9 +183,113 @@ const subsidyFamilyBadge =
                 </div>
               </div>
 
+              <div class="mt-4 max-w-sm mx-auto">
+                <button
+                  id="btn-open-kiosk-sign"
+                  type="button"
+                  class="sl-btn-outline w-full py-3 text-sm font-extrabold"
+                >
+                  ✍ Sign Enrollment Packet (Front Desk Code)
+                </button>
+              </div>
+
               <div class="lg:hidden mt-5 pt-4 border-t border-sl-line text-center text-xs text-sl-muted">
                 <strong>{subsidyBannerTitle}:</strong> {subsidyBannerBody}
               </div>
+            </div>
+
+            <!-- In-Person Enrollment Packet Code Entry Panel -->
+            <div id="kiosk-sign-code-panel" class="hidden sl-card p-5 sm:p-8 shadow-xl space-y-5">
+              <div class="flex flex-wrap items-center justify-between gap-2 border-b border-sl-line pb-3">
+                <div>
+                  <span class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">
+                    In-Person ESIGN Enrollment
+                  </span>
+                  <h2 class="text-xl font-extrabold text-sl-primary">Enter Front Desk Signing Code</h2>
+                </div>
+                <button id="btn-cancel-code" type="button" class="sl-btn-outline text-xs px-3 py-2">
+                  Back to PIN Pad
+                </button>
+              </div>
+
+              <div id="kiosk-sign-code-err" class="hidden p-3 rounded-xl bg-red-50 border border-red-200 text-red-900 text-xs font-bold"></div>
+
+              <form id="kiosk-sign-code-form" class="space-y-4 max-w-sm mx-auto">
+                <div>
+                  <label for="kiosk-sign-code-input" class="block text-xs font-bold text-sl-muted mb-1">
+                    6-Character Code (from Administrator)
+                  </label>
+                  <input
+                    id="kiosk-sign-code-input"
+                    name="code"
+                    required
+                    autocomplete="off"
+                    maxlength="12"
+                    class="sl-input text-center text-2xl font-extrabold tracking-widest uppercase sl-mono"
+                    placeholder="XXX-XXX"
+                  />
+                </div>
+                <button type="submit" id="btn-load-kiosk-packet" class="sl-btn-sun w-full py-3.5 text-base">
+                  Load Enrollment Packet
+                </button>
+              </form>
+            </div>
+
+            <!-- In-Person Enrollment Packet Review & ESIGN Panel -->
+            <div id="kiosk-sign-review-panel" class="hidden sl-card p-5 sm:p-8 shadow-xl space-y-5">
+              <div class="flex flex-wrap items-center justify-between gap-2 border-b border-sl-line pb-3">
+                <div>
+                  <span class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">
+                    ESIGN / UETA / ORC 1306 Verification
+                  </span>
+                  <h2 class="text-xl font-extrabold text-sl-primary">Review &amp; Sign Enrollment Packet</h2>
+                </div>
+                <button id="btn-lock-enrollment-sign" type="button" class="sl-btn-outline text-xs px-3 py-2">
+                  Back / Lock
+                </button>
+              </div>
+
+              <div id="kiosk-sign-summary" class="p-4 rounded-2xl bg-sl-canvas border border-sl-line space-y-2 text-xs"></div>
+
+              <div class="p-4 rounded-2xl bg-sl-canvas/60 border border-sl-line space-y-2.5 text-xs">
+                <div class="font-extrabold uppercase tracking-wider text-sl-accent">
+                  Emergency Medical Transportation Authorization
+                </div>
+                <label class="flex items-start gap-2.5 p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200 cursor-pointer">
+                  <input type="radio" name="kioskEmergencyTransport" value="true" checked class="mt-0.5 accent-sl-primary" />
+                  <span class="font-bold text-emerald-950">
+                    I GIVE permission for emergency EMS transport &amp; emergency medical care if needed.
+                  </span>
+                </label>
+                <label class="flex items-start gap-2.5 p-2.5 rounded-xl bg-white border border-sl-line cursor-pointer">
+                  <input type="radio" name="kioskEmergencyTransport" value="false" class="mt-0.5 accent-sl-primary" />
+                  <span class="font-bold text-sl-ink">
+                    I do NOT give permission for emergency transport (enter instructions below).
+                  </span>
+                </label>
+                <div id="kiosk-transport-declined-wrap" class="hidden">
+                  <textarea
+                    id="kiosk-transport-declined-action"
+                    rows="2"
+                    class="sl-input text-xs border-red-300"
+                    placeholder="Required: Describe emergency instructions requested if declining EMS transport"
+                  ></textarea>
+                </div>
+              </div>
+
+              <SignaturePad
+                idPrefix="kiosk-enroll-parent"
+                signerRole="parent"
+                defaultMode="drawn"
+                centerName={kiosk.orgName}
+                attestationText={PARENT_ATTESTATION_TEXT}
+              />
+
+              <div id="kiosk-sign-feedback" class="hidden p-4 rounded-xl text-sm font-bold"></div>
+
+              <button id="btn-kiosk-sign-submit" type="button" class="sl-btn-primary w-full py-3.5 text-base">
+                Complete &amp; Submit Legal E-Signature
+              </button>
             </div>
 
             <div id="action-panel" class="hidden sl-card p-5 sm:p-8 shadow-xl">
@@ -199,6 +305,52 @@ const subsidyFamilyBadge =
 
               <div id="action-feedback" class="hidden mb-4 p-4 rounded-xl text-sm font-bold"></div>
               <div id="action-content" class="space-y-4"></div>
+
+              <!-- POS Finger Signature Capture Sheet -->
+              <div id="pos-sig-sheet" class="hidden mt-4 p-4 sm:p-5 rounded-2xl border-2 border-sl-primary/30 bg-sl-canvas/70 space-y-3">
+                <div class="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <span id="pos-sig-badge" class="inline-block text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-sl-infant text-sl-primary">
+                      POS Finger Signature
+                    </span>
+                    <h3 id="pos-sig-title" class="text-lg font-extrabold text-sl-primary mt-1">Sign In</h3>
+                    <div id="pos-sig-subtitle" class="text-xs text-sl-muted"></div>
+                  </div>
+                  <button
+                    id="pos-sig-clear"
+                    type="button"
+                    class="px-3 py-1.5 rounded-xl border border-sl-line bg-white text-xs font-bold text-sl-ink hover:bg-red-50 hover:text-red-700 cursor-pointer"
+                  >
+                    Clear Pad
+                  </button>
+                </div>
+
+                <div class="rounded-2xl border-2 border-dashed border-sl-primary/30 bg-white overflow-hidden">
+                  <canvas
+                    id="pos-sig-canvas"
+                    width="560"
+                    height="170"
+                    class="w-full h-40 touch-none block cursor-crosshair"
+                    style="touch-action: none;"
+                  ></canvas>
+                </div>
+
+                <div class="flex items-center justify-between text-[11px] text-sl-muted">
+                  <span>Sign above the line with your finger or stylus</span>
+                  <span id="pos-sig-strokes">No signature drawn</span>
+                </div>
+
+                <div id="pos-sig-err" class="hidden p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-900 text-xs font-bold"></div>
+
+                <div class="flex flex-col sm:flex-row gap-2.5 pt-1">
+                  <button id="pos-sig-cancel" type="button" class="sl-btn-outline flex-1 py-3 text-sm">
+                    Cancel
+                  </button>
+                  <button id="pos-sig-confirm" type="button" class="sl-btn-sun flex-1 py-3 text-base font-extrabold">
+                    Confirm &amp; Sign In
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -206,7 +358,14 @@ const subsidyFamilyBadge =
     </div>
   </div>
 
-  <script define:vars={{ classrooms: compliance.classrooms.map((c) => c.id), isPaired: Boolean(kiosk), subsidyFamilyBadge }}>
+  <script
+    define:vars={{
+      classrooms: compliance.classrooms.map((c) => c.id),
+      isPaired: Boolean(kiosk),
+      subsidyFamilyBadge,
+      kioskRequireSignature: Boolean(kiosk?.kioskRequireSignature),
+    }}
+  >
     function tickClock() {
       const now = new Date();
       const timeStr = now.toLocaleTimeString('en-US', {
@@ -254,6 +413,12 @@ const subsidyFamilyBadge =
     } else {
       let pin = '';
       let autoLockTimer = null;
+      let activeAutoLockMs = 30000;
+      let pendingPosAction = null;
+      let posStrokes = [];
+      let posActiveStroke = null;
+      let activeSigningCode = '';
+
       const pinDisplay = document.getElementById('pin-display');
       const pinError = document.getElementById('pin-error');
       const pinPanel = document.getElementById('pin-panel');
@@ -263,26 +428,435 @@ const subsidyFamilyBadge =
       const actionContent = document.getElementById('action-content');
       const actionFeedback = document.getElementById('action-feedback');
 
-      function bumpAutoLock() {
+      const posSheet = document.getElementById('pos-sig-sheet');
+      const posCanvas = document.getElementById('pos-sig-canvas');
+      const posCtx = posCanvas ? posCanvas.getContext('2d') : null;
+      const posTitle = document.getElementById('pos-sig-title');
+      const posSubtitle = document.getElementById('pos-sig-subtitle');
+      const posBadge = document.getElementById('pos-sig-badge');
+      const posStrokesEl = document.getElementById('pos-sig-strokes');
+      const posErr = document.getElementById('pos-sig-err');
+      const posConfirmBtn = document.getElementById('pos-sig-confirm');
+
+      const signCodePanel = document.getElementById('kiosk-sign-code-panel');
+      const signCodeForm = document.getElementById('kiosk-sign-code-form');
+      const signCodeInput = document.getElementById('kiosk-sign-code-input');
+      const signCodeErr = document.getElementById('kiosk-sign-code-err');
+      const signReviewPanel = document.getElementById('kiosk-sign-review-panel');
+      const signSummaryEl = document.getElementById('kiosk-sign-summary');
+      const signFeedbackEl = document.getElementById('kiosk-sign-feedback');
+      const signSubmitBtn = document.getElementById('btn-kiosk-sign-submit');
+      const transportDeclinedWrap = document.getElementById('kiosk-transport-declined-wrap');
+      const transportDeclinedInput = document.getElementById('kiosk-transport-declined-action');
+
+      function bumpAutoLock(timeoutMs) {
+        if (typeof timeoutMs === 'number') activeAutoLockMs = timeoutMs;
         if (autoLockTimer) clearTimeout(autoLockTimer);
-        autoLockTimer = setTimeout(resetKiosk, 30000); // Auto-lock after 30s inactivity
+        autoLockTimer = setTimeout(resetKiosk, activeAutoLockMs);
       }
 
       function renderPin() {
         if (pinDisplay) pinDisplay.textContent = pin.length ? '•'.repeat(pin.length) : '----';
       }
 
+      function drawPosBaseline() {
+        if (!posCanvas || !posCtx) return;
+        const w = posCanvas.width;
+        const h = posCanvas.height;
+        posCtx.clearRect(0, 0, w, h);
+        posCtx.save();
+        posCtx.strokeStyle = '#DCE5E6';
+        posCtx.lineWidth = 1;
+        posCtx.setLineDash([4, 4]);
+        posCtx.beginPath();
+        posCtx.moveTo(20, h - 34);
+        posCtx.lineTo(w - 20, h - 34);
+        posCtx.stroke();
+        posCtx.restore();
+      }
+
+      function redrawPosStrokes() {
+        if (!posCanvas || !posCtx) return;
+        drawPosBaseline();
+        posCtx.save();
+        posCtx.strokeStyle = '#0F4C5C';
+        posCtx.lineWidth = 2.8;
+        posCtx.lineCap = 'round';
+        posCtx.lineJoin = 'round';
+        const all = posActiveStroke ? [...posStrokes, posActiveStroke] : posStrokes;
+        for (const stroke of all) {
+          if (!stroke.length) continue;
+          posCtx.beginPath();
+          posCtx.moveTo(stroke[0][0], stroke[0][1]);
+          if (stroke.length === 1) {
+            posCtx.lineTo(stroke[0][0] + 0.5, stroke[0][1] + 0.5);
+          } else {
+            for (let i = 1; i < stroke.length; i++) {
+              posCtx.lineTo(stroke[i][0], stroke[i][1]);
+            }
+          }
+          posCtx.stroke();
+        }
+        posCtx.restore();
+      }
+
+      function clearPosCanvas() {
+        posStrokes = [];
+        posActiveStroke = null;
+        drawPosBaseline();
+        if (posStrokesEl) {
+          posStrokesEl.textContent = kioskRequireSignature ? 'Signature required' : 'Optional (or sign with finger)';
+        }
+        posErr?.classList.add('hidden');
+      }
+
+      function closePosSheet() {
+        pendingPosAction = null;
+        clearPosCanvas();
+        posSheet?.classList.add('hidden');
+        actionContent?.classList.remove('hidden');
+      }
+
       function resetKiosk() {
         if (autoLockTimer) clearTimeout(autoLockTimer);
+        activeAutoLockMs = 30000;
         pin = '';
+        activeSigningCode = '';
         renderPin();
+        closePosSheet();
+        if (signCodeInput) signCodeInput.value = '';
+        if (transportDeclinedInput) transportDeclinedInput.value = '';
+        const authTrue = document.querySelector('input[name="kioskEmergencyTransport"][value="true"]');
+        if (authTrue) authTrue.checked = true;
+        transportDeclinedWrap?.classList.add('hidden');
+        if (signSummaryEl) signSummaryEl.replaceChildren();
+        signCodeErr?.classList.add('hidden');
+        signFeedbackEl?.classList.add('hidden');
+        window.__sunlarkResetSignaturePad?.('kiosk-enroll-parent');
         pinError?.classList.add('hidden');
         actionFeedback?.classList.add('hidden');
         actionPanel?.classList.add('hidden');
+        signCodePanel?.classList.add('hidden');
+        signReviewPanel?.classList.add('hidden');
         pinPanel?.classList.remove('hidden');
       }
 
       document.getElementById('btn-reset')?.addEventListener('click', resetKiosk);
+      document.getElementById('btn-cancel-code')?.addEventListener('click', resetKiosk);
+      document.getElementById('btn-lock-enrollment-sign')?.addEventListener('click', resetKiosk);
+
+      document.getElementById('btn-open-kiosk-sign')?.addEventListener('click', () => {
+        pinPanel?.classList.add('hidden');
+        actionPanel?.classList.add('hidden');
+        signReviewPanel?.classList.add('hidden');
+        signCodeErr?.classList.add('hidden');
+        if (signCodeInput) signCodeInput.value = '';
+        signCodePanel?.classList.remove('hidden');
+        bumpAutoLock(60000);
+        signCodeInput?.focus();
+      });
+
+      document.querySelectorAll('input[name="kioskEmergencyTransport"]').forEach((r) => {
+        r.addEventListener('change', () => {
+          bumpAutoLock(120000);
+          const declined = document.querySelector('input[name="kioskEmergencyTransport"][value="false"]')?.checked;
+          transportDeclinedWrap?.classList.toggle('hidden', !declined);
+        });
+      });
+
+      if (posCanvas && posCtx) {
+        drawPosBaseline();
+        const getPosPt = (ev) => {
+          const rect = posCanvas.getBoundingClientRect();
+          const sx = rect.width > 0 ? posCanvas.width / rect.width : 1;
+          const sy = rect.height > 0 ? posCanvas.height / rect.height : 1;
+          const x = Math.max(0, Math.min(posCanvas.width, Number(((ev.clientX - rect.left) * sx).toFixed(1))));
+          const y = Math.max(0, Math.min(posCanvas.height, Number(((ev.clientY - rect.top) * sy).toFixed(1))));
+          return [x, y];
+        };
+
+        posCanvas.addEventListener('pointerdown', (ev) => {
+          ev.preventDefault();
+          bumpAutoLock(30000);
+          posCanvas.setPointerCapture(ev.pointerId);
+          posActiveStroke = [getPosPt(ev)];
+          redrawPosStrokes();
+        });
+
+        posCanvas.addEventListener('pointermove', (ev) => {
+          if (!posActiveStroke) return;
+          bumpAutoLock(30000);
+          const pt = getPosPt(ev);
+          const last = posActiveStroke[posActiveStroke.length - 1];
+          if (!last || Math.hypot(pt[0] - last[0], pt[1] - last[1]) >= 1.5) {
+            posActiveStroke.push(pt);
+            redrawPosStrokes();
+          }
+        });
+
+        const finishPosStroke = () => {
+          if (!posActiveStroke) return;
+          if (posActiveStroke.length === 1) {
+            const [x, y] = posActiveStroke[0];
+            posActiveStroke.push([Math.min(posCanvas.width, x + 0.5), Math.min(posCanvas.height, y + 0.5)]);
+          }
+          posStrokes.push(posActiveStroke);
+          posActiveStroke = null;
+          redrawPosStrokes();
+          const pts = posStrokes.reduce((s, st) => s + st.length, 0);
+          if (posStrokesEl) {
+            posStrokesEl.textContent = `${posStrokes.length} stroke${posStrokes.length === 1 ? '' : 's'} · ${pts} pts ✓`;
+          }
+          posErr?.classList.add('hidden');
+        };
+
+        posCanvas.addEventListener('pointerup', finishPosStroke);
+        posCanvas.addEventListener('pointercancel', finishPosStroke);
+      }
+
+      document.getElementById('pos-sig-clear')?.addEventListener('click', () => {
+        bumpAutoLock(30000);
+        clearPosCanvas();
+      });
+
+      document.getElementById('pos-sig-cancel')?.addEventListener('click', () => {
+        bumpAutoLock(30000);
+        closePosSheet();
+      });
+
+      function openPosSignatureSheet(actionInfo) {
+        pendingPosAction = actionInfo;
+        clearPosCanvas();
+        const isIn = actionInfo.mode === 'checkin';
+        if (posTitle) posTitle.textContent = isIn ? `Sign In — ${actionInfo.childName}` : `Sign Out — ${actionInfo.childName}`;
+        if (posSubtitle) {
+          posSubtitle.textContent = isIn
+            ? `Drop-Off By: ${actionInfo.personName}`
+            : `Pick-Up By: ${actionInfo.personName}`;
+        }
+        if (posBadge) {
+          posBadge.textContent = kioskRequireSignature ? 'Signature Required' : 'Optional POS Finger Signature';
+          posBadge.className = kioskRequireSignature
+            ? 'inline-block text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900'
+            : 'inline-block text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-sl-infant text-sl-primary';
+        }
+        if (posConfirmBtn) {
+          posConfirmBtn.textContent = isIn ? 'Confirm & Sign In' : 'Confirm & Sign Out';
+        }
+        actionContent?.classList.add('hidden');
+        posSheet?.classList.remove('hidden');
+        bumpAutoLock(30000);
+      }
+
+      posConfirmBtn?.addEventListener('click', async () => {
+        if (!pendingPosAction) return;
+        bumpAutoLock(30000);
+        const totalPts = posStrokes.reduce((s, st) => s + st.length, 0);
+        if (kioskRequireSignature && (posStrokes.length === 0 || totalPts < 2)) {
+          if (posErr) {
+            posErr.textContent = 'Please draw your finger signature above before continuing.';
+            posErr.classList.remove('hidden');
+          }
+          return;
+        }
+
+        const sigPayload =
+          posStrokes.length > 0 && totalPts >= 2 && posCanvas
+            ? { width: posCanvas.width, height: posCanvas.height, strokes: posStrokes }
+            : undefined;
+
+        posConfirmBtn.disabled = true;
+        try {
+          if (pendingPosAction.mode === 'checkin') {
+            const r = await fetch('/api/kiosk/action', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                action: 'child_checkin',
+                childId: pendingPosAction.childId,
+                dropOffBy: pendingPosAction.personName,
+                ...(sigPayload ? { signatureData: sigPayload } : {}),
+              }),
+            });
+            const d = await r.json().catch(() => ({}));
+            if (r.ok) {
+              closePosSheet();
+              showFeedback(`Signed in${d.hasSignature ? ' (signature captured ✓)' : ''}! Approved pickup today: ${d.scheduledLatestPickup || 'Per signed schedule'}.`);
+              setTimeout(lookupPin, 900);
+            } else if (posErr) {
+              posErr.textContent = d.error || 'Unable to sign in';
+              posErr.classList.remove('hidden');
+            }
+          } else {
+            const r = await fetch('/api/kiosk/action', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                action: 'child_checkout',
+                logId: pendingPosAction.logId,
+                childId: pendingPosAction.childId,
+                pickUpBy: pendingPosAction.personName,
+                ...(sigPayload ? { signatureData: sigPayload } : {}),
+              }),
+            });
+            const d = await r.json().catch(() => ({}));
+            if (r.ok) {
+              closePosSheet();
+              if (d.is60MinStrike) {
+                showFeedback(`Signed out (${d.lateMinutes}m late). Late fee & 60+ min warning logged per policy.`, true);
+              } else if (d.feeApplies) {
+                showFeedback(`Signed out (${d.lateMinutes}m past approved pickup). Late pickup fee flagged.`, true);
+              } else {
+                showFeedback(`Signed out safely${d.hasSignature ? ' (signature captured ✓)' : ''}! Thank you.`);
+              }
+              setTimeout(lookupPin, 1400);
+            } else if (posErr) {
+              posErr.textContent = d.error || 'Unable to sign out';
+              posErr.classList.remove('hidden');
+            }
+          }
+        } catch {
+          if (posErr) {
+            posErr.textContent = 'Network error processing kiosk signature.';
+            posErr.classList.remove('hidden');
+          }
+        } finally {
+          posConfirmBtn.disabled = false;
+        }
+      });
+
+      function appendSummaryRow(parent, label, value, boldValue = true) {
+        const row = document.createElement('div');
+        row.className = 'flex flex-wrap justify-between gap-2';
+        const dt = document.createElement('span');
+        dt.className = 'text-sl-muted font-semibold';
+        dt.textContent = label;
+        const dd = document.createElement('span');
+        dd.className = boldValue ? 'font-bold text-sl-primary text-right' : 'text-sl-ink text-right';
+        dd.textContent = value;
+        row.appendChild(dt);
+        row.appendChild(dd);
+        parent.appendChild(row);
+      }
+
+      signCodeForm?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        signCodeErr?.classList.add('hidden');
+        const code = (signCodeInput?.value || '').trim();
+        if (!code) return;
+        const res = await fetch('/api/kiosk/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'kiosk_lookup_enrollment', code }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401) {
+          location.reload();
+          return;
+        }
+        if (!res.ok) {
+          if (signCodeErr) {
+            signCodeErr.textContent = data.error || 'Signing code not recognized.';
+            signCodeErr.classList.remove('hidden');
+          }
+          return;
+        }
+
+        activeSigningCode = code;
+        window.__sunlarkResetSignaturePad?.('kiosk-enroll-parent');
+        window.__sunlarkPrefillSignaturePad?.(
+          'kiosk-enroll-parent',
+          data.family?.primaryGuardianName || '',
+          data.family?.primaryRelationship || 'Parent / Guardian'
+        );
+
+        if (signSummaryEl) {
+          signSummaryEl.replaceChildren();
+          const hdr = document.createElement('div');
+          hdr.className = 'text-sm font-extrabold text-sl-primary pb-1 border-b border-sl-line';
+          hdr.textContent = `${data.child?.fullLegalName || 'Child'} · ${data.child?.classroom || ''}`;
+          signSummaryEl.appendChild(hdr);
+          appendSummaryRow(signSummaryEl, 'Date of Birth / Start Date', `${data.child?.dob || ''} · Starts ${data.child?.startDate || ''}`);
+          appendSummaryRow(signSummaryEl, 'Primary Guardian', `${data.family?.primaryGuardianName || ''} (${data.family?.primaryRelationship || ''})`);
+          appendSummaryRow(signSummaryEl, 'Allergies / Medical', data.child?.allergies || 'None known');
+          appendSummaryRow(signSummaryEl, 'Scheduled Hours', data.scheduleSummary || 'Per enrollment packet');
+          const pickupList = Array.isArray(data.pickups)
+            ? data.pickups.map((p) => `${p.fullName} (${p.relationship})`).join(', ')
+            : 'None listed';
+          appendSummaryRow(signSummaryEl, 'Authorized Pickups & Emergency Contacts', pickupList, false);
+          appendSummaryRow(signSummaryEl, 'Document SHA-256', `${String(data.documentHashSha256 || '').slice(0, 24)}…`, false);
+        }
+
+        const authVal = data.child?.emergencyTransportAuthorized !== false;
+        const radioMatch = document.querySelector(`input[name="kioskEmergencyTransport"][value="${authVal ? 'true' : 'false'}"]`);
+        if (radioMatch) radioMatch.checked = true;
+        if (transportDeclinedInput) transportDeclinedInput.value = data.child?.emergencyTransportDeclinedAction || '';
+        transportDeclinedWrap?.classList.toggle('hidden', authVal);
+        signFeedbackEl?.classList.add('hidden');
+
+        signCodePanel?.classList.add('hidden');
+        signReviewPanel?.classList.remove('hidden');
+        bumpAutoLock(120000);
+      });
+
+      signSubmitBtn?.addEventListener('click', async () => {
+        if (!activeSigningCode) return;
+        bumpAutoLock(120000);
+        const sigRes = window.__sunlarkReadSignaturePad?.('kiosk-enroll-parent');
+        if (!sigRes || !sigRes.ok || !sigRes.signature) {
+          if (signFeedbackEl) {
+            signFeedbackEl.textContent = sigRes?.error || 'Please accept consent and sign above before submitting.';
+            signFeedbackEl.className = 'p-4 rounded-xl text-sm font-bold bg-red-50 border border-red-200 text-red-900';
+            signFeedbackEl.classList.remove('hidden');
+          }
+          return;
+        }
+
+        const emergencyTransportAuthorized =
+          document.querySelector('input[name="kioskEmergencyTransport"][value="false"]')?.checked !== true;
+        const emergencyTransportDeclinedAction = (transportDeclinedInput?.value || '').trim();
+
+        signSubmitBtn.disabled = true;
+        signSubmitBtn.textContent = 'Recording Legal E-Signature…';
+        try {
+          const res = await fetch('/api/kiosk/action', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'kiosk_sign_enrollment',
+              code: activeSigningCode,
+              emergencyTransportAuthorized,
+              ...(emergencyTransportDeclinedAction ? { emergencyTransportDeclinedAction } : {}),
+              parentSignature: sigRes.signature,
+            }),
+          });
+          const d = await res.json().catch(() => ({}));
+          if (res.ok && d.ok) {
+            window.__sunlarkResetSignaturePad?.('kiosk-enroll-parent');
+            if (signSummaryEl) signSummaryEl.replaceChildren();
+            activeSigningCode = '';
+            if (signFeedbackEl) {
+              signFeedbackEl.textContent = `Signature recorded! SHA-256: ${String(d.documentHashSha256 || '').slice(0, 16)}… Hand tablet back to front desk — locking screen…`;
+              signFeedbackEl.className = 'p-4 rounded-xl text-sm font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+              signFeedbackEl.classList.remove('hidden');
+            }
+            setTimeout(resetKiosk, 2500);
+          } else if (signFeedbackEl) {
+            signFeedbackEl.textContent = d.error || 'Unable to record e-signature.';
+            signFeedbackEl.className = 'p-4 rounded-xl text-sm font-bold bg-red-50 border border-red-200 text-red-900';
+            signFeedbackEl.classList.remove('hidden');
+          }
+        } catch {
+          if (signFeedbackEl) {
+            signFeedbackEl.textContent = 'Network error while recording e-signature.';
+            signFeedbackEl.className = 'p-4 rounded-xl text-sm font-bold bg-red-50 border border-red-200 text-red-900';
+            signFeedbackEl.classList.remove('hidden');
+          }
+        } finally {
+          signSubmitBtn.disabled = false;
+          signSubmitBtn.textContent = 'Complete & Submit Legal E-Signature';
+        }
+      });
 
       function showFeedback(msg, isError = false) {
         if (!actionFeedback) return;
@@ -437,49 +1011,34 @@ const subsidyFamilyBadge =
           .join('');
 
         actionContent.querySelectorAll('[data-checkin]').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            bumpAutoLock();
+          btn.addEventListener('click', () => {
+            bumpAutoLock(30000);
             const childId = btn.getAttribute('data-checkin');
+            const scholar = scholars.find((s) => s.child.id === childId);
             const dropOffBy = document.getElementById(`pickup-${childId}`).value;
-            const r = await fetch('/api/kiosk/action', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ action: 'child_checkin', childId, dropOffBy }),
+            openPosSignatureSheet({
+              mode: 'checkin',
+              childId,
+              childName: scholar?.child.fullLegalName || 'Scholar',
+              personName: dropOffBy,
             });
-            const d = await r.json();
-            if (r.ok) {
-              showFeedback(`Signed in! Approved pickup today: ${d.scheduledLatestPickup || 'Per signed schedule'}.`);
-              setTimeout(lookupPin, 900);
-            } else {
-              showFeedback(d.error || 'Unable to sign in', true);
-            }
           });
         });
 
         actionContent.querySelectorAll('[data-checkout]').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            bumpAutoLock();
+          btn.addEventListener('click', () => {
+            bumpAutoLock(30000);
             const childId = btn.getAttribute('data-checkout');
             const logId = btn.getAttribute('data-log');
+            const scholar = scholars.find((s) => s.child.id === childId);
             const pickUpBy = document.getElementById(`pickup-${childId}`).value;
-            const r = await fetch('/api/kiosk/action', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ action: 'child_checkout', logId, childId, pickUpBy }),
+            openPosSignatureSheet({
+              mode: 'checkout',
+              childId,
+              logId,
+              childName: scholar?.child.fullLegalName || 'Scholar',
+              personName: pickUpBy,
             });
-            const d = await r.json();
-            if (r.ok) {
-              if (d.is60MinStrike) {
-                showFeedback(`Signed out (${d.lateMinutes}m late). Late fee & 60+ min warning logged per policy.`, true);
-              } else if (d.feeApplies) {
-                showFeedback(`Signed out (${d.lateMinutes}m past approved pickup). Late pickup fee flagged.`, true);
-              } else {
-                showFeedback('Signed out safely! Thank you.');
-              }
-              setTimeout(lookupPin, 1400);
-            } else {
-              showFeedback(d.error || 'Unable to sign out', true);
-            }
           });
         });
       }

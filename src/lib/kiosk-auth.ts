@@ -29,6 +29,19 @@ export function generatePairingCode(): string {
   return `${chars.slice(0, 4).join('')}-${chars.slice(4).join('')}`;
 }
 
+export function generateKioskSigningCode(): string {
+  // 6-character unambiguous uppercase code (e.g. K7M-4P9) for in-person kiosk enrollment signing
+  const alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  const chars = Array.from(bytes, (b) => alphabet[b % alphabet.length]);
+  return `${chars.slice(0, 3).join('')}-${chars.slice(3).join('')}`;
+}
+
+export function normalizeKioskSigningCode(raw: string): string {
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
 export function parseCookie(cookieHeader: string | null, name: string): string | null {
   if (!cookieHeader) return null;
   for (const part of cookieHeader.split(';')) {
@@ -67,6 +80,7 @@ export interface VerifiedKioskDevice {
   licensedCapacity: number;
   lateStrikeMinutes: number;
   latePickupFeeCents: number;
+  kioskRequireSignature: boolean;
 }
 
 /**
@@ -125,5 +139,6 @@ export async function verifyKioskRequest(db: AppDb, request: Request): Promise<V
     licensedCapacity: settings?.licensedCapacity ?? 49,
     lateStrikeMinutes: settings?.lateStrikeMinutes ?? 60,
     latePickupFeeCents: settings?.latePickupFeeCents ?? 5000,
+    kioskRequireSignature: Boolean(settings?.kioskRequireSignature),
   };
 }

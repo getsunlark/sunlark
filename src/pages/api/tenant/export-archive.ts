@@ -9,6 +9,9 @@ import {
   dailyCareLogs,
   employees,
   employeeTimeLogs,
+  enrollmentEnvelopes,
+  enrollmentSignatureEvents,
+  enrollmentSignatures,
   staffComplianceLogs,
 } from '@/db/schema';
 import { createScopedDb, normalizeScopedRole, ScopedDbForbiddenError } from '@/db/scoped';
@@ -47,6 +50,9 @@ export const GET: APIRoute = async ({ locals }) => {
       orgEmployees,
       orgStaffCompliance,
       orgStaffShifts,
+      orgEnrollmentEnvelopes,
+      orgEnrollmentSignatures,
+      orgEnrollmentEvents,
     ] = await Promise.all([
       scoped.read('children').select().from(children).where(scoped.orgScope(children)),
       scoped.read('authorized_pickups').select().from(authorizedPickups).where(scoped.orgScope(authorizedPickups)),
@@ -90,6 +96,24 @@ export const GET: APIRoute = async ({ locals }) => {
         .from(employeeTimeLogs)
         .where(scoped.orgScope(employeeTimeLogs))
         .orderBy(desc(employeeTimeLogs.shiftDate)),
+      scoped
+        .read('enrollment_envelopes')
+        .select()
+        .from(enrollmentEnvelopes)
+        .where(scoped.orgScope(enrollmentEnvelopes))
+        .orderBy(desc(enrollmentEnvelopes.createdAt)),
+      scoped
+        .read('enrollment_signatures')
+        .select()
+        .from(enrollmentSignatures)
+        .where(scoped.orgScope(enrollmentSignatures))
+        .orderBy(desc(enrollmentSignatures.signedAt)),
+      scoped
+        .read('enrollment_signature_events')
+        .select()
+        .from(enrollmentSignatureEvents)
+        .where(scoped.orgScope(enrollmentSignatureEvents))
+        .orderBy(desc(enrollmentSignatureEvents.createdAt)),
     ]);
 
     const archive = {
@@ -114,6 +138,9 @@ export const GET: APIRoute = async ({ locals }) => {
         employees: orgEmployees.length,
         staffComplianceLogs: orgStaffCompliance.length,
         staffShifts: orgStaffShifts.length,
+        enrollmentEnvelopes: orgEnrollmentEnvelopes.length,
+        enrollmentSignatures: orgEnrollmentSignatures.length,
+        enrollmentSignatureEvents: orgEnrollmentEvents.length,
       },
       children: orgChildren,
       authorizedPickups: orgPickups,
@@ -123,6 +150,9 @@ export const GET: APIRoute = async ({ locals }) => {
       employees: orgEmployees,
       staffComplianceLogs: orgStaffCompliance,
       staffShifts: orgStaffShifts,
+      enrollmentEnvelopes: orgEnrollmentEnvelopes,
+      enrollmentSignatures: orgEnrollmentSignatures,
+      enrollmentSignatureEvents: orgEnrollmentEvents,
     };
 
     const today = todayIsoDate();

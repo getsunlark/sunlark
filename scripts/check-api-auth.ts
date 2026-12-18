@@ -25,7 +25,9 @@ const PUBLIC_API_ALLOWLIST: Record<string, string> = {
   'kiosk/pair.ts': '8-character one-time kiosk tablet pairing endpoint',
   'public/apply.ts': 'Public job application submission endpoint',
   'public/enroll.ts': 'Public child enrollment submission endpoint',
+  'public/extract-enrollment.ts': 'Public enrollment document extraction endpoint (validated against orgSlug)',
   'public/join-family.ts': 'Parent/guardian invitation acceptance endpoint',
+  'public/sign-enrollment.ts': 'Public remote parent e-signature endpoint (verified via single-use SHA-256 token)',
   'tenant/logo/[orgId].ts': 'Public GET/HEAD center logo badge image endpoint',
   'webhooks/stripe.ts': 'Stripe webhook verified via HMAC-SHA256 signature',
 };

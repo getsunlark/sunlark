@@ -1,6 +1,7 @@
 ---
 import { and, desc, eq } from 'drizzle-orm';
 import AppLayout from '@/layouts/AppLayout.astro';
+import SignaturePad from '@/components/SignaturePad.astro';
 import { getDb } from '@/db';
 import { getWorkerEnv } from '@/lib/cf-env';
 import {
@@ -11,9 +12,15 @@ import {
   parseFileCheckState,
   withEnrollmentApplicationsTable,
 } from '@/db/enrollment-application-schema';
+import { enrollmentEnvelopes, enrollmentSignatures } from '@/db/enrollment-esign-schema';
 import { attendanceAgreements, authorizedPickups, children, families } from '@/db/schema';
 import { getRatioForAgeMonths, resolveTenantCompliance } from '@/lib/compliance';
 import { resolveChildBillingPlan } from '@/lib/billing-calc';
+import {
+  ADMIN_ATTESTATION_TEXT,
+  parseTypedSignatureText,
+  renderSignatureSvgPaths,
+} from '@/lib/enrollment-esign';
 import {
   formatAgeFromMonths,
   hasReportedAllergies,
@@ -48,7 +55,7 @@ if (!child) {
   return new Response('Enrollment application not found.', { status: 404 });
 }
 
-const [[fam], pickups, agreements, appRow] = await Promise.all([
+const [[fam], pickups, agreements, appRow, [envelope], envelopeSignatures] = await Promise.all([
   db
     .select()
     .from(families)
@@ -71,7 +78,29 @@ const [[fam], pickups, agreements, appRow] = await Promise.all([
       .limit(1);
     return row ?? null;
   }),
+  db
+    .select()
+    .from(enrollmentEnvelopes)
+    .where(and(eq(enrollmentEnvelopes.organizationId, org.id), eq(enrollmentEnvelopes.childId, child.id)))
+    .orderBy(desc(enrollmentEnvelopes.createdAt))
+    .limit(1),
+  db
+    .select()
+    .from(enrollmentSignatures)
+    .where(and(eq(enrollmentSignatures.organizationId, org.id), eq(enrollmentSignatures.childId, child.id)))
+    .orderBy(desc(enrollmentSignatures.signedAt)),
 ]);
+
+const parentSig = envelope
+  ? (envelopeSignatures.find((s) => s.envelopeId === envelope.id && s.signerRole === 'parent') ?? null)
+  : null;
+const adminSig = envelope
+  ? (envelopeSignatures.find((s) => s.envelopeId === envelope.id && s.signerRole === 'administrator') ?? null)
+  : null;
+const parentDrawnSvg = parentSig ? renderSignatureSvgPaths(parentSig.signatureData) : null;
+const parentTypedText = parentSig ? parseTypedSignatureText(parentSig.signatureData) : null;
+const readyForAdmin = Boolean(envelope && envelope.status === 'awaiting_admin' && parentSig);
+const isExecuted = envelope?.status === 'completed';
 
 const packet = parseEnrollmentPacket(appRow?.packetJson);
 const fileCheck = parseFileCheckState(appRow?.fileCheckJson);
@@ -740,18 +769,92 @@ const resolvedBillingPlan = resolveChildBillingPlan(child.billingPlan, fam?.bill
             </dd>
           </div>
           <div class="flex justify-between gap-4">
-            <dt class="text-sl-muted font-semibold">Parent / Guardian Signature</dt>
+            <dt class="text-sl-muted font-semibold">Parent / Guardian E-Signature</dt>
             <dd class="font-bold text-sl-primary text-right">
-              {packet?.parentSignedName || agr?.parentSignedName || fam?.primaryGuardianName || '—'}
-              {(packet?.parentSignedDate || agr?.parentSignedAt) && (
-                <span class="text-sl-muted font-normal"> on {packet?.parentSignedDate || agr?.parentSignedAt}</span>
+              {parentSig ? (
+                <span class="text-emerald-800">
+                  ✓ {parentSig.signedName} ({parentSig.signerRelationshipOrTitle})
+                </span>
+              ) : (
+                <span class="text-amber-800">
+                  Awaiting Parent E-Signature
+                  {packet?.parentSignedName || agr?.parentSignedName ? (
+                    <span class="text-sl-muted font-normal block">
+                      Typed on form: {packet?.parentSignedName || agr?.parentSignedName}
+                    </span>
+                  ) : null}
+                </span>
               )}
             </dd>
           </div>
+          {parentSig && (
+            <div class="rounded-xl bg-sl-canvas border border-sl-line p-3 space-y-2">
+              {parentDrawnSvg ? (
+                <div class="bg-white rounded-lg border border-sl-line p-2 inline-block">
+                  <svg
+                    viewBox={`0 0 ${parentDrawnSvg.width} ${parentDrawnSvg.height}`}
+                    class="h-14 w-auto max-w-full"
+                    role="img"
+                    aria-label={`Parent signature of ${parentSig.signedName}`}
+                  >
+                    {parentDrawnSvg.paths.map((d) => (
+                      <path
+                        d={d}
+                        fill="none"
+                        stroke="#1E293B"
+                        stroke-width="2.5"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      />
+                    ))}
+                  </svg>
+                </div>
+              ) : parentTypedText ? (
+                <div class="bg-white rounded-lg border border-sl-line px-3 py-2 inline-block font-serif italic text-lg text-sl-ink">
+                  {parentTypedText}
+                </div>
+              ) : null}
+              <div class="text-[11px] text-sl-muted space-y-0.5">
+                <div>Signed UTC: <code class="sl-mono">{parentSig.signedAt}</code> · IP: <code class="sl-mono">{parentSig.ipAddress}</code></div>
+                <div class="truncate">SHA-256: <code class="sl-mono">{parentSig.documentHashSha256.slice(0, 24)}…</code></div>
+              </div>
+            </div>
+          )}
+          {!parentSig && envelope && (
+            <div class="rounded-xl bg-amber-50 border border-amber-200 p-3 space-y-2">
+              <p class="text-[11px] text-amber-900 font-semibold">
+                Parent/Guardian must complete ESIGN consent &amp; signature before activation.
+              </p>
+              <div class="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  data-resend-sign={child.id}
+                  class="sl-btn-outline text-xs px-3 py-1.5 min-h-[36px]"
+                >
+                  Copy / Resend Parent E-Signature Link
+                </button>
+                <button
+                  type="button"
+                  data-kiosk-sign-code={child.id}
+                  class="sl-btn-sun text-xs px-3 py-1.5 min-h-[36px]"
+                >
+                  Sign on Front Desk Kiosk
+                </button>
+              </div>
+              <div data-sign-link-box={child.id} class="hidden text-[11px] break-all bg-white p-2 rounded border border-amber-300 text-sl-ink"></div>
+            </div>
+          )}
           <div class="flex justify-between gap-4">
             <dt class="text-sl-muted font-semibold">Administrator Counter-Signature</dt>
             <dd class="font-bold text-right">
-              {appRow?.adminReviewerName || agr?.adminSignedName ? (
+              {adminSig ? (
+                <span class="text-emerald-800">
+                  ✓ {adminSig.signedName}
+                  <span class="font-normal text-sl-muted block text-[11px]">
+                    on {adminSig.signedAt}
+                  </span>
+                </span>
+              ) : appRow?.adminReviewerName || agr?.adminSignedName ? (
                 <span class="text-emerald-800">
                   {appRow?.adminReviewerName || agr?.adminSignedName}
                   {(appRow?.adminReviewedAt || agr?.adminSignedAt) && (
@@ -767,6 +870,19 @@ const resolvedBillingPlan = resolveChildBillingPlan(child.billingPlan, fam?.bill
             </dd>
           </div>
         </dl>
+        {envelope && (
+          <div class="mt-3 pt-3 border-t border-sl-line flex items-center justify-between gap-2">
+            <span class="text-[11px] font-bold text-sl-muted uppercase">
+              {isExecuted ? 'ESIGN Certificate Executed' : `Envelope: ${envelope.status}`}
+            </span>
+            <a
+              href={`/enrollment/certificate/${child.id}`}
+              class="text-xs font-extrabold text-sl-primary hover:text-sl-accent underline"
+            >
+              View Signed ESIGN Certificate →
+            </a>
+          </div>
+        )}
       </div>
     </section>
   </div>
@@ -984,6 +1100,43 @@ const resolvedBillingPlan = resolveChildBillingPlan(child.billingPlan, fam?.bill
             </div>
           </div>
 
+          {readyForAdmin ? (
+            <SignaturePad
+              idPrefix="review-admin-sig"
+              signerRole="administrator"
+              defaultName={defaultReviewerName}
+              defaultRelationshipOrTitle="Center Administrator / Director"
+              centerName={settings?.legalName || org.name}
+              attestationText={ADMIN_ATTESTATION_TEXT}
+            />
+          ) : (
+            <div class="p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
+              <p class="text-xs font-extrabold text-amber-900">
+                Parent / Guardian ESIGN Signature Required Before Activation
+              </p>
+              <p class="text-xs text-amber-900">
+                Federal ESIGN / UETA and state licensing rules require the parent or guardian&apos;s verified electronic signature on this packet before the administrator can counter-sign and activate enrollment.
+              </p>
+              <div class="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  data-resend-sign={child.id}
+                  class="sl-btn-outline text-xs px-4 min-h-[38px]"
+                >
+                  Copy / Resend Parent E-Signature Link
+                </button>
+                <button
+                  type="button"
+                  data-kiosk-sign-code={child.id}
+                  class="sl-btn-sun text-xs px-4 min-h-[38px]"
+                >
+                  Sign on Front Desk Kiosk
+                </button>
+              </div>
+              <div data-sign-link-box={child.id} class="hidden text-xs break-all bg-white p-2.5 rounded-lg border border-amber-300 text-sl-ink"></div>
+            </div>
+          )}
+
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-sl-line">
             <div class="flex flex-wrap gap-2">
               {child.status === 'pending_review' && (
@@ -1005,8 +1158,13 @@ const resolvedBillingPlan = resolveChildBillingPlan(child.billingPlan, fam?.bill
               </button>
             </div>
 
-            <button type="submit" id="btn-approve-submit" class="sl-btn-primary text-sm px-6">
-              Approve &amp; Activate Enrollment
+            <button
+              type="submit"
+              id="btn-approve-submit"
+              disabled={!readyForAdmin}
+              class="sl-btn-primary text-sm px-6 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {readyForAdmin ? 'Counter-Sign & Activate Enrollment' : 'Awaiting Parent E-Signature'}
             </button>
           </div>
         </form>
@@ -1017,15 +1175,24 @@ const resolvedBillingPlan = resolveChildBillingPlan(child.billingPlan, fam?.bill
           <div class="text-sm text-emerald-950">
             <strong class="block font-extrabold">Enrollment Approved &amp; Active</strong>
             <span class="text-xs text-emerald-900">
-              {agr?.adminSignedName
-                ? `Counter-signed by ${agr.adminSignedName}${agr.adminSignedAt ? ` on ${agr.adminSignedAt}` : ''}. `
-                : ''}
+              {adminSig
+                ? `ESIGN Counter-signed by ${adminSig.signedName} on ${adminSig.signedAt}. `
+                : agr?.adminSignedName
+                  ? `Counter-signed by ${agr.adminSignedName}${agr.adminSignedAt ? ` on ${agr.adminSignedAt}` : ''}. `
+                  : ''}
               Family Kiosk PIN: <code class="sl-mono font-bold bg-white px-1.5 py-0.5 rounded border border-emerald-200">{fam?.kioskPin ?? '—'}</code>
             </span>
           </div>
-          <a href="/enrollment" class="sl-btn-primary text-xs px-4 shrink-0">
-            Back to Active Scholars →
-          </a>
+          <div class="flex flex-wrap gap-2 shrink-0">
+            {envelope && (
+              <a href={`/enrollment/certificate/${child.id}`} class="sl-btn-outline text-xs px-4">
+                Signed ESIGN Certificate →
+              </a>
+            )}
+            <a href="/enrollment" class="sl-btn-primary text-xs px-4">
+              Back to Active Scholars →
+            </a>
+          </div>
         </div>
       )}
 
@@ -1190,6 +1357,96 @@ const resolvedBillingPlan = resolveChildBillingPlan(child.billingPlan, fam?.bill
       }
     });
 
+    document.querySelectorAll<HTMLButtonElement>('[data-resend-sign]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const childId = btn.getAttribute('data-resend-sign');
+        if (!childId) return;
+        btn.disabled = true;
+        const prevText = btn.textContent || 'Copy / Resend Parent E-Signature Link';
+        btn.textContent = 'Generating Link…';
+        try {
+          const res = await fetch('/api/enrollment', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'resend_signing_link', childId }),
+          });
+          const data = (await res.json().catch(() => ({}))) as {
+            ok?: boolean;
+            signingUrl?: string;
+            error?: string;
+          };
+          if (res.ok && data.ok && data.signingUrl) {
+            const fullUrl = new URL(data.signingUrl, window.location.origin).toString();
+            document.querySelectorAll<HTMLElement>(`[data-sign-link-box="${childId}"]`).forEach((box) => {
+              box.textContent = `Parent E-Signature Link (copied if clipboard allowed): ${fullUrl}`;
+              box.classList.remove('hidden');
+            });
+            try {
+              await navigator.clipboard.writeText(fullUrl);
+              showReviewMsg('Parent e-signature link generated and copied to clipboard.');
+            } catch {
+              showReviewMsg('Parent e-signature link generated. Share the link shown below.');
+            }
+          } else {
+            showReviewMsg(data.error || 'Unable to generate parent e-signature link.', true);
+          }
+        } catch {
+          showReviewMsg('Network error while generating e-signature link.', true);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = prevText;
+        }
+      });
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('[data-kiosk-sign-code]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const childId = btn.getAttribute('data-kiosk-sign-code');
+        if (!childId) return;
+        btn.disabled = true;
+        const prevText = btn.textContent || 'Sign on Front Desk Kiosk';
+        btn.textContent = 'Generating Code…';
+        try {
+          const res = await fetch('/api/enrollment', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'issue_kiosk_signing_code', childId }),
+          });
+          const data = (await res.json().catch(() => ({}))) as {
+            ok?: boolean;
+            kioskSigningCode?: string;
+            error?: string;
+          };
+          if (res.ok && data.ok && data.kioskSigningCode) {
+            document.querySelectorAll<HTMLElement>(`[data-sign-link-box="${childId}"]`).forEach((box) => {
+              box.replaceChildren();
+              const label = document.createElement('span');
+              label.className = 'font-semibold';
+              label.textContent = 'Front Desk Kiosk Signing Code (valid 30m): ';
+              const code = document.createElement('code');
+              code.className = 'sl-mono font-extrabold text-sm text-sl-primary px-1.5 py-0.5 rounded bg-sl-canvas border border-sl-line';
+              code.textContent = data.kioskSigningCode!;
+              const hint = document.createElement('span');
+              hint.className = 'block text-sl-muted mt-1';
+              hint.textContent = 'Enter this code on the Front Desk Kiosk → Sign Enrollment Packet.';
+              box.appendChild(label);
+              box.appendChild(code);
+              box.appendChild(hint);
+              box.classList.remove('hidden');
+            });
+            showReviewMsg(`Kiosk signing code ${data.kioskSigningCode} generated (valid 30 minutes).`);
+          } else {
+            showReviewMsg(data.error || 'Unable to generate kiosk signing code.', true);
+          }
+        } catch {
+          showReviewMsg('Network error while generating kiosk signing code.', true);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = prevText;
+        }
+      });
+    });
+
     const approveForm = document.getElementById('approve-review-form') as HTMLFormElement | null;
     const approveBtn = document.getElementById('btn-approve-submit') as HTMLButtonElement | null;
 
@@ -1197,6 +1454,15 @@ const resolvedBillingPlan = resolveChildBillingPlan(child.billingPlan, fam?.bill
       e.preventDefault();
       const childId = approveForm.getAttribute('data-child-id');
       if (!childId) return;
+
+      const sigReader = (window as unknown as {
+        __sunlarkReadSignaturePad?: (id: string) => { ok: boolean; signature?: Record<string, unknown>; error?: string };
+      }).__sunlarkReadSignaturePad;
+      const sigRes = sigReader ? sigReader('review-admin-sig') : { ok: false, error: 'Signature pad not ready.' };
+      if (!sigRes.ok || !sigRes.signature) {
+        showReviewMsg(sigRes.error || 'Please complete your administrator e-signature.', true);
+        return;
+      }
 
       const fd = new FormData(approveForm);
       const classroomSel = document.getElementById('rev-classroom') as HTMLSelectElement | null;
@@ -1206,7 +1472,7 @@ const resolvedBillingPlan = resolveChildBillingPlan(child.billingPlan, fam?.bill
 
       if (approveBtn) {
         approveBtn.disabled = true;
-        approveBtn.textContent = 'Activating Enrollment…';
+        approveBtn.textContent = 'Counter-Signing & Activating…';
       }
 
       try {
@@ -1228,12 +1494,13 @@ const resolvedBillingPlan = resolveChildBillingPlan(child.billingPlan, fam?.bill
             immunizationStatus: String(fd.get('immunizationStatus') || 'pending_30d'),
             allergies: String(fd.get('allergies') || ''),
             fileCheck: readFileCheckPayload(),
+            adminSignature: sigRes.signature,
             ...(adminReviewerName ? { adminReviewerName } : {}),
           }),
         });
         const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
         if (res.ok && data.ok) {
-          showReviewMsg('Enrollment approved and activated! Redirecting to Enrollment…');
+          showReviewMsg('Enrollment counter-signed and activated! Redirecting to Enrollment…');
           window.location.href = '/enrollment';
         } else {
           showReviewMsg(data.error || 'Unable to approve enrollment.', true);
@@ -1243,7 +1510,7 @@ const resolvedBillingPlan = resolveChildBillingPlan(child.billingPlan, fam?.bill
       } finally {
         if (approveBtn) {
           approveBtn.disabled = false;
-          approveBtn.textContent = 'Approve & Activate Enrollment';
+          approveBtn.textContent = 'Counter-Sign & Activate Enrollment';
         }
       }
     });

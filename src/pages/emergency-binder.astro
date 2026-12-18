@@ -236,10 +236,24 @@ const generatedTimestamp = new Intl.DateTimeFormat('en-US', {
                   <div class="text-base font-extrabold text-sl-primary">{child.fullLegalName}</div>
                   <div class="text-[11px] text-sl-muted">DOB: <strong class="text-sl-ink">{child.dob}</strong> · Room: <strong class="text-sl-ink">{child.classroom}</strong></div>
                 </div>
-                <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-sl-infant text-sl-primary shrink-0">
-                  {child.emergencyTransportAuthorized ? 'EMS Transport Authorized ✓' : 'Check EMS Auth'}
+                <span
+                  class:list={[
+                    'text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0',
+                    child.emergencyTransportAuthorized
+                      ? 'bg-sl-infant text-sl-primary'
+                      : 'bg-red-100 text-red-900 border border-red-300',
+                  ]}
+                >
+                  {child.emergencyTransportAuthorized ? 'EMS Transport Authorized ✓' : 'EMS Transport Declined'}
                 </span>
               </div>
+
+              {!child.emergencyTransportAuthorized && (
+                <div class="p-2 rounded-xl bg-red-50 border border-red-300 text-red-950">
+                  <strong>Emergency Transport Declined — Parent Instructions:</strong>{' '}
+                  <span>{child.emergencyTransportDeclinedAction || 'Call 911 / contact parent immediately per center protocol.'}</span>
+                </div>
+              )}
 
               <div class="p-2 rounded-xl bg-amber-50 border border-amber-200">
                 <strong class="text-amber-950">Allergies / Medical Notes:</strong>{' '}
