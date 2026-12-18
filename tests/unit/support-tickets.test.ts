@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
+import { __setPostHogForTests, sendBrowserSupportMessage } from '@/lib/posthog-browser';
 import {
   SupportTicketSchema,
   formatSupportMessage,
@@ -79,5 +80,66 @@ describe('Support Tickets & PostHog Safeguards', () => {
     expect(msg).toContain('Center: Kingdom Kids');
     expect(msg).toContain('Session Replay: https://us.posthog.com/project/123456/replay/');
     expect(msg).toContain('- TypeError: sample');
+  });
+});
+
+class MockConversations {
+  private _manager: { ticketId: string } | null;
+  private _available: boolean;
+  private _reason: string | null;
+
+  constructor(opts: { available?: boolean; reason?: string | null; ticketId?: string | null } = {}) {
+    this._available = opts.available ?? true;
+    this._reason = opts.reason ?? null;
+    this._manager = opts.ticketId === null ? null : { ticketId: opts.ticketId ?? 't_123' };
+  }
+
+  isAvailable(): boolean {
+    return this._available;
+  }
+
+  getUnavailableReason(): string | null {
+    return this._reason;
+  }
+
+  async sendMessage(): Promise<{ ticket_id: string } | null> {
+    if (!this._manager) return null;
+    return { ticket_id: this._manager.ticketId };
+  }
+}
+
+describe('sendBrowserSupportMessage (PostHog Conversations receiver binding)', () => {
+  afterEach(() => {
+    __setPostHogForTests(null);
+  });
+
+  it('preserves `this` binding on conversations and returns ticketId on success', async () => {
+    __setPostHogForTests({ conversations: new MockConversations({ ticketId: 't_123' }) });
+    const res = await sendBrowserSupportMessage({
+      message: 'Help message',
+      userTraits: { name: 'Moneeke', email: 'moneeke@kingdomkids.academy' },
+      newTicket: true,
+    });
+    expect(res).toEqual({ ok: true, ticketId: 't_123' });
+  });
+
+  it('returns no_ticket_returned when sendMessage resolves null', async () => {
+    __setPostHogForTests({ conversations: new MockConversations({ ticketId: null }) });
+    const res = await sendBrowserSupportMessage({
+      message: 'Help message',
+      userTraits: { email: 'moneeke@kingdomkids.academy' },
+    });
+    expect(res).toEqual({ ok: false, reason: 'no_ticket_returned' });
+  });
+
+  it('returns getUnavailableReason when conversations.isAvailable() is false', async () => {
+    __setPostHogForTests({
+      conversations: new MockConversations({ available: false, reason: 'disabled_in_project' }),
+    });
+    const res = await sendBrowserSupportMessage({
+      message: 'Help message',
+      userTraits: {},
+    });
+    expect(res).toEqual({ ok: false, reason: 'disabled_in_project' });
   });
 });

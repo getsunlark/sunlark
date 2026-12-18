@@ -98,14 +98,28 @@ export function getBrowserSessionReplayUrl(projectId?: string, apiHost?: string)
   }
 }
 
+interface PostHogConversationsResponse {
+  ticket_id?: string;
+}
+
 interface PostHogConversationsClient {
   conversations?: {
+    isAvailable?: () => boolean;
+    getUnavailableReason?: () => string | null;
     sendMessage?: (
       message: string,
       userTraits?: { name?: string; email?: string },
       newTicket?: boolean
-    ) => Promise<unknown>;
+    ) => Promise<PostHogConversationsResponse | null>;
   };
+}
+
+/**
+ * Test-only hook to inject a mock PostHog instance cleanly.
+ */
+export function __setPostHogForTests(instance: unknown): void {
+  posthogInstance = (instance as PostHog | null) ?? null;
+  initPromise = null;
 }
 
 /**
@@ -117,23 +131,40 @@ export async function sendBrowserSupportMessage(input: {
   userTraits: { name?: string; email?: string };
   newTicket?: boolean;
   timeoutMs?: number;
-}): Promise<{ ok: boolean; reason?: string }> {
+}): Promise<{ ok: boolean; ticketId?: string; reason?: string }> {
+  if (!posthogInstance && initPromise) {
+    await Promise.race([
+      initPromise,
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2500)),
+    ]);
+  }
   if (!posthogInstance) {
     return { ok: false, reason: 'not_initialized' };
   }
 
   const client = posthogInstance as unknown as PostHogConversationsClient;
-  const sendMessage = client.conversations?.sendMessage;
-  if (typeof sendMessage !== 'function') {
+  const conversations = client.conversations;
+  if (!conversations || typeof conversations.sendMessage !== 'function') {
     return { ok: false, reason: 'conversations_unavailable' };
+  }
+  if (typeof conversations.isAvailable === 'function' && !conversations.isAvailable()) {
+    return {
+      ok: false,
+      reason: conversations.getUnavailableReason?.() ?? 'conversations_unavailable',
+    };
   }
 
   const timeoutMs = input.timeoutMs ?? 5000;
   try {
     const result = await Promise.race([
-      Promise.resolve(sendMessage(input.message, input.userTraits, input.newTicket ?? true)).then(() => ({
-        ok: true as const,
-      })),
+      Promise.resolve(conversations.sendMessage(input.message, input.userTraits, input.newTicket ?? true)).then(
+        (res) => {
+          if (res && typeof res === 'object' && typeof res.ticket_id === 'string' && res.ticket_id) {
+            return { ok: true as const, ticketId: res.ticket_id };
+          }
+          return { ok: false as const, reason: 'no_ticket_returned' };
+        }
+      ),
       new Promise<{ ok: false; reason: string }>((resolve) =>
         setTimeout(() => resolve({ ok: false, reason: 'timeout' }), timeoutMs)
       ),
