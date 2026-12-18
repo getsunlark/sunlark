@@ -17,7 +17,7 @@
     "build": "bunx --bun astro build",
     "preview": "bunx --bun astro build && bunx wrangler dev",
     "deploy": "bunx --bun astro build && bunx wrangler deploy",
-    "deploy:cloud": "bunx --bun astro build && bunx wrangler deploy -c wrangler.cloud.jsonc",
+    "deploy:cloud": "WRANGLER_CONFIG_PATH=./wrangler.cloud.jsonc bunx --bun astro build && bunx wrangler deploy",
     "bootstrap:demo": "bun run scripts/bootstrap-sunlark-demo.mjs",
     "cf-typegen": "bunx wrangler types",
     "db:migrate:local": "bunx wrangler d1 migrations apply sunlark-db --local",
