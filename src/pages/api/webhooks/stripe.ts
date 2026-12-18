@@ -13,6 +13,13 @@ import {
   type SubscriptionStatus,
 } from '@/lib/stripe';
 import { GRACE_PERIOD_DAYS, TRIAL_DAYS } from '@/lib/entitlements';
+import { getPostHogServer, logToPostHog } from '@/lib/posthog-server';
+
+const WEBHOOK_ANALYTICS_EVENTS: Record<string, string> = {
+  'checkout.session.completed': 'subscription_checkout_completed',
+  'invoice.payment_failed': 'subscription_payment_failed',
+  'customer.subscription.deleted': 'subscription_canceled',
+};
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
@@ -690,6 +697,34 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
   try {
     const result = await processStripeWebhookEvent(getWorkerEnv(locals).DB, event, envMap);
+
+    // Stripe-originated, no signed-in user: personless event keyed to the organization.
+    const analyticsEvent = WEBHOOK_ANALYTICS_EVENTS[event.type];
+    if (analyticsEvent && result.ok && !result.duplicate && !result.ignored && result.organizationId) {
+      const posthog = getPostHogServer(locals);
+      if (posthog) {
+        const metadata = (event.data?.object?.metadata as Record<string, string> | undefined) ?? {};
+        posthog.capture({
+          distinctId: result.organizationId,
+          event: analyticsEvent,
+          properties: {
+            $process_person_profile: false,
+            stripe_event_type: event.type,
+            plan_key: metadata.plan_key ?? null,
+            addon_key: metadata.addon_key ?? null,
+          },
+          groups: { organization: result.organizationId },
+        });
+        logToPostHog(
+          posthog,
+          event.type === 'invoice.payment_failed' ? 'warn' : 'info',
+          'Stripe webhook processed',
+          { stripe_event_type: event.type, organization_id: result.organizationId }
+        );
+        await posthog.flush().catch(() => {});
+      }
+    }
+
     return Response.json(result, { status: 200 });
   } catch (err) {
     console.error('[Stripe Webhook] processing failed:', err);

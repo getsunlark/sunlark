@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { getDb } from '@/db';
 import { families, member, user } from '@/db/schema';
 import { createAuth } from '@/lib/auth';
+import { getPostHogServer } from '@/lib/posthog-server';
 
 const AddMemberSchema = z.object({
   name: z.string().min(2),
@@ -73,6 +74,20 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
         .update(families)
         .set({ linkedUserId: existingUser.id })
         .where(and(eq(families.id, d.familyId), eq(families.organizationId, orgId)));
+    }
+
+    const posthog = getPostHogServer(locals);
+    if (posthog) {
+      posthog.capture({
+        event: 'member_added',
+        properties: {
+          member_role: d.role,
+          was_existing_member: Boolean(existingMember),
+          linked_family: d.role === 'parent' && Boolean(d.familyId),
+        },
+        groups: { organization: orgId },
+      });
+      await posthog.flush().catch(() => {});
     }
 
     return Response.json({ ok: true, userId: existingUser.id });

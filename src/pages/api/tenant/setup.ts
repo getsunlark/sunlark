@@ -3,6 +3,7 @@ import type { APIRoute } from 'astro';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '@/db';
+import { getPostHogServer, logToPostHog } from '@/lib/posthog-server';
 import { member, organization, session, tenantSettings } from '@/db/schema';
 import {
   OptionalCompliancePresetSchema,
@@ -122,6 +123,25 @@ export const POST: APIRoute = async ({ request, locals }) => {
       .update(session)
       .set({ activeOrganizationId: orgId, updatedAt: now })
       .where(eq(session.id, locals.session.id));
+
+    const posthog = getPostHogServer(locals);
+    if (posthog) {
+      posthog.capture({
+        event: 'organization_created',
+        properties: {
+          organization_id: orgId,
+          compliance_preset: compliance.compliancePreset,
+          state_code: compliance.stateCode,
+          licensed_capacity: d.licensedCapacity,
+        },
+        groups: { organization: orgId },
+      });
+      logToPostHog(posthog, 'info', 'Organization setup completed', {
+        organization_id: orgId,
+        compliance_preset: compliance.compliancePreset,
+      });
+      await posthog.flush().catch(() => {});
+    }
 
     return Response.json({ ok: true, organizationId: orgId, slug: d.slug });
   } catch (err) {

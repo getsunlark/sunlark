@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { getDb } from '@/db';
 import { attendanceAgreements, attendanceLogs, children, families, invoiceItems, invoices } from '@/db/schema';
 import { postJournalEntry, receivableAccountForBillingType, revenueAccountForBillingType } from '@/lib/accounting';
+import { getPostHogServer, logToPostHog } from '@/lib/posthog-server';
 import { computeChildPeriodCharges, type ChildBillingPlan } from '@/lib/billing-calc';
 import { todayIsoDate, type AgeGroup } from '@/lib/rules';
 
@@ -256,6 +257,25 @@ export const POST: APIRoute = async ({ request, locals }) => {
       });
 
       created++;
+    }
+
+    const posthog = getPostHogServer(locals);
+    if (posthog) {
+      posthog.capture({
+        event: 'weekly_billing_run_completed',
+        properties: {
+          invoices_created: created,
+          pfcc_waived: waivedPfcc,
+          skipped_duplicates: skipped,
+        },
+        groups: { organization: orgId },
+      });
+      logToPostHog(posthog, 'info', 'Weekly billing run completed', {
+        organization_id: orgId,
+        invoices_created: created,
+        skipped_duplicates: skipped,
+      });
+      await posthog.flush().catch(() => {});
     }
 
     return Response.json({ ok: true, created, waivedPfcc, skipped });

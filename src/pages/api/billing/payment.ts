@@ -6,6 +6,7 @@ import { getDb } from '@/db';
 import { families, invoices, payments } from '@/db/schema';
 import { postJournalEntry, receivableAccountForBillingType } from '@/lib/accounting';
 import { sendTransactionalEmail } from '@/lib/email';
+import { getPostHogServer } from '@/lib/posthog-server';
 import { formatMoney, todayIsoDate } from '@/lib/rules';
 
 const PaymentSchema = z.object({
@@ -107,6 +108,21 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
         text: `Thank you, ${fam.primaryGuardianName}! We received your payment of ${formatMoney(amountCents)} (${d.paymentMethod.toUpperCase()}) for invoice ${inv.invoiceNumber}. View or print your official Form 2441 tax receipt here: ${receiptUrl}`,
         html: `<div style="font-family:system-ui,sans-serif;max-width:560px;margin:auto;color:#292238"><h2 style="color:#34104f">Official Payment Receipt (${receiptNumber})</h2><p>Thank you, <strong>${fam.primaryGuardianName}</strong>! We received your payment of <strong>${formatMoney(amountCents)}</strong> via ${d.paymentMethod.toUpperCase()} for invoice <strong>${inv.invoiceNumber}</strong>.</p><p><a href="${receiptUrl}" style="display:inline-block;background:#34104f;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:700">View / Print IRS Form 2441 Receipt</a></p><p style="font-size:12px;color:#625969">${centerName}</p></div>`,
       });
+    }
+
+    const posthog = getPostHogServer(locals);
+    if (posthog) {
+      posthog.capture({
+        event: 'invoice_payment_recorded',
+        properties: {
+          payment_method: d.paymentMethod,
+          amount_cents: amountCents,
+          invoice_status: newStatus,
+          billing_type: inv.billingType,
+        },
+        groups: { organization: orgId },
+      });
+      await posthog.flush().catch(() => {});
     }
 
     return Response.json({ ok: true, paymentId, receiptNumber });

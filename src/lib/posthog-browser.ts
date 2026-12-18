@@ -19,7 +19,15 @@ let initPromise: Promise<boolean> | null = null;
  * Lazily initialize browser PostHog with strict childcare PII masking and org grouping.
  */
 export async function initBrowserPostHog(config: PostHogInitConfig): Promise<boolean> {
-  if (typeof window === 'undefined' || !config.apiKey.trim()) {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  if (!config.apiKey.trim()) {
+    if (import.meta.env.DEV) {
+      console.error(
+        'POSTHOG_KEY variable required by PostHog is missing or un-configured, this causes events to be silently missed. This error stops appearing once POSTHOG_KEY is configured'
+      );
+    }
     return false;
   }
   if (posthogInstance) {
@@ -39,6 +47,10 @@ export async function initBrowserPostHog(config: PostHogInitConfig): Promise<boo
       posthog.init(config.apiKey.trim(), {
         api_host: rawHost,
         ui_host: uiHost,
+        // Adds X-POSTHOG-DISTINCT-ID / X-POSTHOG-SESSION-ID to same-origin requests so server events join the same person.
+        tracing_headers: [window.location.hostname],
+        // Global handler: autocapture uncaught errors and unhandled promise rejections as $exception events.
+        capture_exceptions: true,
         capture_pageview: true,
         capture_pageleave: true,
         autocapture: true,
@@ -141,6 +153,19 @@ export async function sendBrowserSupportMessage(input: {
     return result;
   } catch {
     return { ok: false, reason: 'send_failed' };
+  }
+}
+
+/**
+ * Clear the identified user on logout so the next person on this browser starts anonymous.
+ * No-op when PostHog was never initialized on this page.
+ */
+export function resetBrowserPostHog(): void {
+  if (!posthogInstance) return;
+  try {
+    posthogInstance.reset();
+  } catch {
+    // Non-fatal analytics hook
   }
 }
 

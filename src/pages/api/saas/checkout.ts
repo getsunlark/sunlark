@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '@/db';
 import { subscriptions } from '@/db/schema';
+import { getPostHogServer } from '@/lib/posthog-server';
 import {
   createCheckoutSession,
   getStripePriceIds,
@@ -94,6 +95,21 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
 
     if (!session.url) {
       return Response.json({ error: 'Stripe did not return a checkout URL.' }, { status: 502 });
+    }
+
+    const posthog = getPostHogServer(locals);
+    if (posthog) {
+      posthog.capture({
+        event: 'checkout_session_created',
+        properties: {
+          plan_key: planKey ?? null,
+          addon_key: addonKey ?? null,
+          has_existing_subscription: Boolean(existingSub?.stripeSubscriptionId),
+          trial_days: !existingSub?.stripeSubscriptionId && planKey ? 14 : 0,
+        },
+        groups: { organization: locals.organization.id },
+      });
+      await posthog.flush().catch(() => {});
     }
 
     return Response.json({

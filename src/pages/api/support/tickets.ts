@@ -1,6 +1,7 @@
 import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { sendTransactionalEmail } from '@/lib/email';
+import { getPostHogServer } from '@/lib/posthog-server';
 import {
   SupportTicketSchema,
   escapeHtml,
@@ -92,6 +93,21 @@ export const POST: APIRoute = async ({ request, locals }) => {
         orgId: locals.organization?.id ?? null,
         skippedReason: emailResult.skippedReason,
       });
+    }
+
+    const posthog = getPostHogServer(locals);
+    if (posthog) {
+      posthog.capture({
+        event: 'support_ticket_submitted',
+        properties: {
+          ticket_id: ticketId,
+          severity: d.severity,
+          delivery: emailResult.sent ? 'email' : 'logged',
+          has_session_replay: Boolean(validReplayUrl),
+        },
+        ...(locals.organization ? { groups: { organization: locals.organization.id } } : {}),
+      });
+      await posthog.flush().catch(() => {});
     }
 
     return Response.json({

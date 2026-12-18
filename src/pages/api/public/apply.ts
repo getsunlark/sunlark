@@ -11,6 +11,7 @@ import {
 } from '@/db/hiring-schema';
 import { organization, tenantSettings } from '@/db/schema';
 import { sendTransactionalEmail } from '@/lib/email';
+import { getPostHogServer } from '@/lib/posthog-server';
 
 export { PublicApplicationSchema, serializeAvailability, parseAvailability };
 
@@ -152,6 +153,24 @@ export const POST: APIRoute = async ({ request, locals }) => {
         <p>Our administrator will review your application and reach out if we would like to schedule an interview. Please note that all offers of employment are contingent upon Ohio DCY licensing verification (OPR, BCI/FBI background check, and required clearances).</p>
       </div>`,
     });
+
+    // Public, unauthenticated submission: personless event (no person profile is created).
+    const posthog = getPostHogServer(locals);
+    if (posthog) {
+      posthog.capture({
+        distinctId: applicationId,
+        event: 'job_application_submitted',
+        properties: {
+          $process_person_profile: false,
+          employment_type: d.employmentType,
+          positions_count: d.positions.length,
+          has_opr_profile: d.hasOprProfile,
+          authorized_to_work_us: d.authorizedToWorkUs,
+        },
+        groups: { organization: org.id },
+      });
+      await posthog.flush().catch(() => {});
+    }
 
     return Response.json({ ok: true, applicationId });
   } catch (err) {

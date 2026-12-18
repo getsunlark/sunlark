@@ -15,6 +15,7 @@ import { attendanceAgreements, authorizedPickups, children, families, organizati
 import { normalizeUsPhone } from '@/lib/auth';
 import { resolveTenantCompliance } from '@/lib/compliance';
 import { sendTransactionalEmail } from '@/lib/email';
+import { getPostHogServer } from '@/lib/posthog-server';
 import { todayIsoDate } from '@/lib/rules';
 
 function escapeHtml(str: string): string {
@@ -280,6 +281,26 @@ export const POST: APIRoute = async ({ request, locals }) => {
         text: `A new online enrollment application was submitted by ${d.primaryGuardianName} (${d.primaryPhone}) for ${d.fullLegalName} (${d.classroom}). Review it here: ${reviewUrl}`,
         html: `<div style="font-family:system-ui,sans-serif;max-width:560px;margin:auto;color:#14262B"><h2 style="color:#0F4C5C">New Online Enrollment Application</h2><p>Submitted by <strong>${escapeHtml(d.primaryGuardianName)}</strong> (${escapeHtml(d.primaryPhone)}) for <strong>${escapeHtml(d.fullLegalName)}</strong> (${escapeHtml(d.classroom)}).</p><p><a href="${escapeHtml(reviewUrl)}" style="display:inline-block;padding:10px 16px;background:#0F4C5C;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:700">Review Application</a></p></div>`,
       });
+    }
+
+    // Public, unauthenticated submission: personless event (no person profile is created).
+    const posthog = getPostHogServer(locals);
+    if (posthog) {
+      posthog.capture({
+        distinctId: familyId,
+        event: 'enrollment_application_submitted',
+        properties: {
+          $process_person_profile: false,
+          age_group: d.ageGroup,
+          classroom: d.classroom,
+          payment_source: normalizedFamilyPaymentSource,
+          has_secondary_guardian: hasSecondaryGuardian,
+          additional_pickups_count: pickupRows.length,
+          weekly_scheduled_hours: weeklyScheduledHours,
+        },
+        groups: { organization: org.id },
+      });
+      await posthog.flush().catch(() => {});
     }
 
     return Response.json({ ok: true, applicationId: childId });
