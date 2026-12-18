@@ -56,9 +56,14 @@ const smsAllotment = entitlements.smsCreditsMonthlyAllotment;
 const smsRemaining = entitlements.smsCreditsRemaining;
 const smsPercent = smsAllotment > 0 ? Math.min(100, Math.round((smsRemaining / smsAllotment) * 100)) : 0;
 
+const isPartnerPaidInFull = entitlements.billingState === 'active' && !entitlements.hasStripeCustomer;
+
 const statusBadge =
   entitlements.billingState === 'active'
-    ? { label: 'Active Subscription', cls: 'bg-emerald-100 text-emerald-900 border border-emerald-200' }
+    ? {
+        label: isPartnerPaidInFull ? 'Active · Paid in Full' : 'Active Subscription',
+        cls: 'bg-emerald-100 text-emerald-900 border border-emerald-200',
+      }
     : entitlements.billingState === 'trialing'
       ? {
           label: `14-Day Free Trial · Day ${entitlements.trialDayNumber} of ${entitlements.trialDaysTotal}`,
@@ -397,6 +402,10 @@ const addonCards: Array<{
           >
             Manage Billing &amp; Invoices →
           </button>
+        ) : isPartnerPaidInFull ? (
+          <span class="inline-flex items-center px-3.5 py-2 rounded-xl bg-emerald-100 text-emerald-900 border border-emerald-200 text-xs sm:text-sm font-extrabold">
+            ✓ Design Partner · Paid in Full
+          </span>
         ) : (
           <button
             type="button"
