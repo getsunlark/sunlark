@@ -310,9 +310,16 @@ const showLaunchChecklist = isDirector && activeChildren.length === 0;
   {isDirector && pendingApplications.length > 0 && (
     <div class="mb-6 p-4 rounded-2xl bg-sl-toddler border border-amber-300 flex flex-wrap items-center justify-between gap-3">
       <div class="text-sm font-bold text-sl-primary">
-        {pendingApplications.length} new online enrollment application(s) awaiting administrator review.
+        {pendingApplications.length === 1
+          ? `1 new online enrollment application awaiting administrator review: ${pendingApplications[0].fullLegalName}.`
+          : `${pendingApplications.length} new online enrollment applications awaiting administrator review.`}
       </div>
-      <a href="/enrollment#pending" class="sl-btn-primary text-xs py-2">Review Applications →</a>
+      <a
+        href={pendingApplications.length === 1 ? `/enrollment/applications/${pendingApplications[0].id}` : '/enrollment#pending'}
+        class="sl-btn-primary text-xs py-2"
+      >
+        {pendingApplications.length === 1 ? 'Review Application →' : 'Review Applications →'}
+      </a>
     </div>
   )}
 

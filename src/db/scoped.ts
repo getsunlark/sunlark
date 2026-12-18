@@ -40,6 +40,7 @@ export type ManagedTableName =
   | 'journal_lines'
   | 'documents'
   | 'document_audit_logs'
+  | 'enrollment_applications'
   | 'job_applications'
   | 'subscriptions'
   | 'addon_entitlements'
@@ -93,6 +94,7 @@ const TENANT_WRITABLE_TABLES: readonly ManagedTableName[] = [
   'journal_lines',
   'documents',
   'document_audit_logs',
+  'enrollment_applications',
   'job_applications',
 ];
 
