@@ -1,23 +1,34 @@
 ---
 import { getWorkerEnv } from '@/lib/cf-env';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import AppLayout from '@/layouts/AppLayout.astro';
 import { getDb } from '@/db';
-import { families, invoices, payments } from '@/db/schema';
-import { formatMoney, todayIsoDate } from '@/lib/rules';
+import { children, families, invoiceItems, invoices, payments } from '@/db/schema';
+import { hourlyRateForAge, resolveChildBillingPlan } from '@/lib/billing-calc';
+import { formatMoney, todayIsoDate, type AgeGroup } from '@/lib/rules';
 
 const org = Astro.locals.organization!;
 const user = Astro.locals.user!;
+const settings = Astro.locals.tenantSettings;
 const db = getDb(getWorkerEnv(Astro.locals).DB);
 const orgId = org.id;
 
-const [allInvoices, allPayments, allFamilies] = await Promise.all([
+const [allInvoices, allPayments, allFamilies, allChildren, allItems] = await Promise.all([
   db.select().from(invoices).where(eq(invoices.organizationId, orgId)).orderBy(desc(invoices.createdAt)),
   db.select().from(payments).where(eq(payments.organizationId, orgId)).orderBy(desc(payments.paidAt)),
   db.select().from(families).where(eq(families.organizationId, orgId)),
+  db.select().from(children).where(and(eq(children.organizationId, orgId), eq(children.status, 'active'))),
+  db.select().from(invoiceItems).where(eq(invoiceItems.organizationId, orgId)),
 ]);
 
 const famMap = new Map(allFamilies.map((f) => [f.id, f]));
+const itemsByInvoice = new Map<string, typeof allItems>();
+for (const item of allItems) {
+  const list = itemsByInvoice.get(item.invoiceId) ?? [];
+  list.push(item);
+  itemsByInvoice.set(item.invoiceId, list);
+}
+const openInvoices = allInvoices.filter((i) => i.status === 'open' || i.status === 'partial');
 const today = todayIsoDate();
 ---
 
@@ -34,7 +45,7 @@ const today = todayIsoDate();
   <section class="sl-card p-4 sm:p-6 mb-6 bg-gradient-to-r from-white to-sl-canvas">
     <h2 class="text-lg font-extrabold text-sl-primary">One-Click Weekly Billing Run</h2>
     <p class="text-xs text-sl-muted mt-0.5">
-      Uses your center's configured weekly tuition rates, appends unbilled late-pickup fees, bills Ohio PFCC weekly copayments (auto-waived on 0-hour weeks per OAC 5180:6-1-09), and posts balanced double-entry journal entries.
+      Bills Weekly scholars at your configured weekly rate + automatic hourly charges for attended hours beyond their signed weekly schedule (nearest 15 min), bills Drop-In scholars at hourly rates only, appends unbilled late-pickup fees, waives Ohio PFCC copays on 0-hour weeks (OAC 5180:6-1-09), and posts balanced double-entry journal entries.
     </p>
 
     <div id="run-msg" class="hidden mt-3 p-3 rounded-xl text-sm font-bold"></div>
@@ -53,6 +64,97 @@ const today = todayIsoDate();
         <input name="dueDate" type="date" value={today} required class="sl-input" />
       </div>
       <button type="submit" class="sl-btn-sun py-2.5 text-sm w-full">Run Weekly Billing</button>
+    </form>
+  </section>
+
+  <!-- Manual Add Extra Hours / Drop-In Charge -->
+  <section class="sl-card p-4 sm:p-6 mb-6">
+    <div class="flex flex-wrap items-start justify-between gap-2">
+      <div>
+        <h2 class="text-lg font-extrabold text-sl-primary">Add Extra Hours / Drop-In Charge</h2>
+        <p class="text-xs text-sl-muted mt-0.5">
+          Manually add or override extra care hours for a Weekly scholar, or bill a single Drop-In hourly session (15-minute increments).
+        </p>
+      </div>
+      <div id="extra-hours-preview" class="text-xs font-extrabold px-3 py-1.5 rounded-full bg-sl-canvas border border-sl-line text-sl-primary sl-tabular">
+        Est. Charge: $0.00
+      </div>
+    </div>
+
+    <div id="extra-hours-msg" role="status" aria-live="polite" class="hidden mt-3 p-3 rounded-xl text-sm font-bold"></div>
+
+    <form id="extra-hours-form" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-4 items-end">
+      <div>
+        <label for="eh-child" class="block text-xs font-bold text-sl-muted mb-1">Scholar *</label>
+        <select id="eh-child" name="childId" required class="sl-input text-sm">
+          {allChildren.length === 0 ? (
+            <option value="">No active scholars enrolled</option>
+          ) : (
+            allChildren.map((child) => {
+              const fam = famMap.get(child.familyId);
+              const plan = resolveChildBillingPlan(child.billingPlan, fam?.billingFrequency);
+              const rateCents = hourlyRateForAge(child.ageGroup as AgeGroup, settings);
+              return (
+                <option
+                  value={child.id}
+                  data-family-id={child.familyId}
+                  data-plan={plan}
+                  data-hourly-rate={(rateCents / 100).toFixed(2)}
+                >
+                  {child.fullLegalName} ({plan === 'hourly' ? 'Drop-In' : 'Weekly'} · {formatMoney(rateCents)}/hr)
+                </option>
+              );
+            })
+          )}
+        </select>
+      </div>
+
+      <div>
+        <label for="eh-type" class="block text-xs font-bold text-sl-muted mb-1">Charge Type *</label>
+        <select id="eh-type" name="chargeType" class="sl-input text-sm">
+          <option value="extra_hours">Extra Hours (Over Schedule)</option>
+          <option value="drop_in">Drop-In Care (Hourly)</option>
+        </select>
+      </div>
+
+      <div>
+        <label for="eh-hours" class="block text-xs font-bold text-sl-muted mb-1">Hours (0.25 step) *</label>
+        <input id="eh-hours" name="hours" type="number" min="0.25" max="168" step="0.25" value="1.00" required class="sl-input" />
+      </div>
+
+      <div>
+        <label for="eh-rate" class="block text-xs font-bold text-sl-muted mb-1">Hourly Rate ($/hr) *</label>
+        <input id="eh-rate" name="hourlyRateDollars" type="number" min="0.50" max="500" step="0.50" required class="sl-input" />
+      </div>
+
+      <div>
+        <label for="eh-date" class="block text-xs font-bold text-sl-muted mb-1">Service Date *</label>
+        <input id="eh-date" name="serviceDate" type="date" value={today} required class="sl-input" />
+      </div>
+
+      <div>
+        <label for="eh-invoice" class="block text-xs font-bold text-sl-muted mb-1">Attach to Open Invoice</label>
+        <select id="eh-invoice" name="invoiceId" class="sl-input text-sm">
+          <option value="">Create new standalone invoice</option>
+          {openInvoices.map((inv) => {
+            const fam = famMap.get(inv.familyId);
+            return (
+              <option value={inv.id} data-family-id={inv.familyId}>
+                {inv.invoiceNumber} — {fam?.primaryGuardianName ?? 'Family'} ({formatMoney(inv.totalCents - inv.paidCents)} due)
+              </option>
+            );
+          })}
+        </select>
+      </div>
+
+      <div>
+        <label for="eh-notes" class="block text-xs font-bold text-sl-muted mb-1">Notes (optional)</label>
+        <input id="eh-notes" name="notes" maxlength="240" class="sl-input" placeholder="e.g., Stayed 5:30p–7:00p" />
+      </div>
+
+      <button type="submit" disabled={allChildren.length === 0} class="sl-btn-primary py-2.5 text-sm w-full">
+        Add Hourly Charge
+      </button>
     </form>
   </section>
 
@@ -90,6 +192,18 @@ const today = todayIsoDate();
                     </span>
                   </div>
                   <div class="text-[11px] text-sl-muted mt-1.5">{inv.periodStart} → {inv.periodEnd}</div>
+                  {(() => {
+                    const invItems = itemsByInvoice.get(inv.id) ?? [];
+                    if (invItems.length === 0) return null;
+                    return (
+                      <ul class="mt-1.5 space-y-0.5 text-[11px] text-sl-muted">
+                        {invItems.slice(0, 2).map((item) => (
+                          <li class="truncate">• {item.description}</li>
+                        ))}
+                        {invItems.length > 2 && <li>+{invItems.length - 2} more line item(s)</li>}
+                      </ul>
+                    );
+                  })()}
                   <div class="mt-2 pt-2 border-t border-sl-line/80 flex items-center justify-between gap-2">
                     <span>Total: <strong class="text-sl-ink tabular-nums">{formatMoney(inv.totalCents)}</strong></span>
                     <span>Balance: <strong class="text-sl-primary tabular-nums">{formatMoney(balance)}</strong></span>
@@ -122,6 +236,16 @@ const today = todayIsoDate();
                       <td class="py-3">
                         <div class="font-bold text-sl-ink">{fam?.primaryGuardianName ?? 'Family'}</div>
                         <div class="text-[11px] text-sl-muted">{inv.billingType.replace(/_/g, ' ')}</div>
+                        {(() => {
+                          const invItems = itemsByInvoice.get(inv.id) ?? [];
+                          if (invItems.length === 0) return null;
+                          return (
+                            <div class="text-[11px] text-sl-muted mt-0.5 max-w-xs truncate" title={invItems.map((i) => i.description).join('\n')}>
+                              {invItems[0].description}
+                              {invItems.length > 1 ? ` (+${invItems.length - 1} more)` : ''}
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td class="py-3 text-xs text-sl-muted whitespace-nowrap">{inv.periodStart} → {inv.periodEnd}</td>
                       <td class="py-3 font-bold tabular-nums">{formatMoney(inv.totalCents)}</td>
@@ -236,6 +360,88 @@ const today = todayIsoDate();
     }
     syncAmount();
     invSel?.addEventListener('change', syncAmount);
+
+    const ehChildSel = document.getElementById('eh-child') as HTMLSelectElement | null;
+    const ehTypeSel = document.getElementById('eh-type') as HTMLSelectElement | null;
+    const ehHoursInput = document.getElementById('eh-hours') as HTMLInputElement | null;
+    const ehRateInput = document.getElementById('eh-rate') as HTMLInputElement | null;
+    const ehInvoiceSel = document.getElementById('eh-invoice') as HTMLSelectElement | null;
+    const ehPreview = document.getElementById('extra-hours-preview');
+
+    function updateExtraHoursPreview() {
+      if (!ehPreview || !ehHoursInput || !ehRateInput) return;
+      const hours = Number(ehHoursInput.value || 0);
+      const rate = Number(ehRateInput.value || 0);
+      const rounded = hours > 0 ? Math.round(hours * 4) / 4 : 0;
+      const est = rounded * rate;
+      ehPreview.textContent = `Est. Charge: $${(Number.isFinite(est) && est > 0 ? est : 0).toFixed(2)}`;
+    }
+
+    function syncExtraHoursChild() {
+      if (!ehChildSel) return;
+      const opt = ehChildSel.options[ehChildSel.selectedIndex];
+      const rate = opt?.getAttribute('data-hourly-rate') || '';
+      const plan = opt?.getAttribute('data-plan') || 'weekly';
+      const familyId = opt?.getAttribute('data-family-id') || '';
+      if (ehRateInput && rate) ehRateInput.value = rate;
+      if (ehTypeSel) ehTypeSel.value = plan === 'hourly' ? 'drop_in' : 'extra_hours';
+      if (ehInvoiceSel) {
+        for (const invOpt of Array.from(ehInvoiceSel.options)) {
+          if (!invOpt.value) continue;
+          const matchesFamily = !familyId || invOpt.getAttribute('data-family-id') === familyId;
+          invOpt.hidden = !matchesFamily;
+        }
+        const currentInvOpt = ehInvoiceSel.options[ehInvoiceSel.selectedIndex];
+        if (currentInvOpt && currentInvOpt.value && currentInvOpt.hidden) {
+          ehInvoiceSel.value = '';
+        }
+      }
+      updateExtraHoursPreview();
+    }
+
+    syncExtraHoursChild();
+    ehChildSel?.addEventListener('change', syncExtraHoursChild);
+    ehHoursInput?.addEventListener('input', updateExtraHoursPreview);
+    ehRateInput?.addEventListener('input', updateExtraHoursPreview);
+
+    document.getElementById('extra-hours-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.target as HTMLFormElement;
+      const fd = new FormData(form);
+      const msg = document.getElementById('extra-hours-msg');
+      const res = await fetch('/api/billing/extra-hours', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          childId: fd.get('childId'),
+          chargeType: fd.get('chargeType'),
+          hours: Number(fd.get('hours')),
+          serviceDate: fd.get('serviceDate'),
+          hourlyRateDollars: Number(fd.get('hourlyRateDollars')),
+          invoiceId: fd.get('invoiceId'),
+          notes: fd.get('notes'),
+        }),
+      });
+      const d = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        invoiceNumber?: string;
+        amountCents?: number;
+        roundedHours?: number;
+        error?: string;
+      };
+      if (!msg) return;
+      if (res.ok && d.ok) {
+        const dollars = ((d.amountCents ?? 0) / 100).toFixed(2);
+        msg.textContent = `Added ${d.roundedHours ?? ''} hr(s) ($${dollars}) to invoice ${d.invoiceNumber ?? ''}. Reloading...`;
+        msg.className = 'mt-3 p-3 rounded-xl text-sm font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+        msg.classList.remove('hidden');
+        setTimeout(() => location.reload(), 1000);
+      } else {
+        msg.textContent = d.error || 'Unable to add hourly charge.';
+        msg.className = 'mt-3 p-3 rounded-xl text-sm font-bold bg-red-50 border border-red-200 text-red-900';
+        msg.classList.remove('hidden');
+      }
+    });
 
     document.getElementById('weekly-run-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();

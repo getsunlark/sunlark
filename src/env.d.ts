@@ -3,6 +3,13 @@
 type OrgRow = typeof import('@/db/schema').organization.$inferSelect;
 type TenantSettingsRow = typeof import('@/db/schema').tenantSettings.$inferSelect;
 
+interface Env {
+  POSTHOG_KEY?: string;
+  POSTHOG_HOST?: string;
+  POSTHOG_PROJECT_ID?: string;
+  SUPPORT_EMAIL?: string;
+}
+
 declare module 'cloudflare:workers' {
   export const env: Env;
 }

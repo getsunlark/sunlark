@@ -26,6 +26,10 @@ export const SettingsSchema = z.object({
   toddlerWeeklyDollars: z.coerce.number().min(0),
   preschoolWeeklyDollars: z.coerce.number().min(0),
   schoolAgeWeeklyDollars: z.coerce.number().min(0),
+  infantHourlyDollars: z.coerce.number().min(0).optional(),
+  toddlerHourlyDollars: z.coerce.number().min(0).optional(),
+  preschoolHourlyDollars: z.coerce.number().min(0).optional(),
+  schoolAgeHourlyDollars: z.coerce.number().min(0).optional(),
   latePickupFeeDollars: z.coerce.number().min(0),
   lateStrikeMinutes: z.coerce.number().int().min(15).max(180),
   kinderBridgeProviderId: z.string().optional(),
@@ -133,6 +137,14 @@ export const POST: APIRoute = async ({ request, locals }) => {
         toddlerWeeklyCents: Math.round(d.toddlerWeeklyDollars * 100),
         preschoolWeeklyCents: Math.round(d.preschoolWeeklyDollars * 100),
         schoolAgeWeeklyCents: Math.round(d.schoolAgeWeeklyDollars * 100),
+        ...(d.infantHourlyDollars !== undefined ? { infantHourlyCents: Math.round(d.infantHourlyDollars * 100) } : {}),
+        ...(d.toddlerHourlyDollars !== undefined ? { toddlerHourlyCents: Math.round(d.toddlerHourlyDollars * 100) } : {}),
+        ...(d.preschoolHourlyDollars !== undefined
+          ? { preschoolHourlyCents: Math.round(d.preschoolHourlyDollars * 100) }
+          : {}),
+        ...(d.schoolAgeHourlyDollars !== undefined
+          ? { schoolAgeHourlyCents: Math.round(d.schoolAgeHourlyDollars * 100) }
+          : {}),
         latePickupFeeCents: Math.round(d.latePickupFeeDollars * 100),
         lateStrikeMinutes: d.lateStrikeMinutes,
         kinderBridgeProviderId: d.kinderBridgeProviderId || null,

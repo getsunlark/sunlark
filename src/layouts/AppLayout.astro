@@ -2,6 +2,7 @@
 import { getWorkerEnv } from '@/lib/cf-env';
 import '@/styles/global.css';
 import SubscriptionStatusBanner from '@/components/SubscriptionStatusBanner.astro';
+import SupportHelpWidget from '@/components/SupportHelpWidget.astro';
 import { getDb } from '@/db';
 import { SUNLARK_BRAND, getOrgInitials, resolveTenantAccent } from '@/lib/brand';
 import { resolveTenantCompliance } from '@/lib/compliance';
@@ -758,5 +759,6 @@ const navItems = !isAuthenticated
         });
       </script>
     )}
+    {!fullScreen && isAuthenticated && pwaMode !== 'kiosk' && <SupportHelpWidget />}
   </body>
 </html>
