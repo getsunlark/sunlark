@@ -40,6 +40,9 @@ export type ManagedTableName =
   | 'journal_lines'
   | 'documents'
   | 'document_audit_logs'
+  | 'enrollment_envelopes'
+  | 'enrollment_signatures'
+  | 'enrollment_signature_events'
   | 'job_applications'
   | 'subscriptions'
   | 'addon_entitlements'
@@ -93,6 +96,9 @@ const TENANT_WRITABLE_TABLES: readonly ManagedTableName[] = [
   'journal_lines',
   'documents',
   'document_audit_logs',
+  'enrollment_envelopes',
+  'enrollment_signatures',
+  'enrollment_signature_events',
   'job_applications',
 ];
 
@@ -157,6 +163,9 @@ const ROLE_TABLE_POLICY: Record<
       'invoices',
       'payments',
       'documents',
+      'enrollment_envelopes',
+      'enrollment_signatures',
+      'enrollment_signature_events',
     ]),
     write: new Set<ManagedTableName>([
       'families',

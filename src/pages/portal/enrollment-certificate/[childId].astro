@@ -1,0 +1,103 @@
+---
+import { and, asc, desc, eq } from 'drizzle-orm';
+import AppLayout from '@/layouts/AppLayout.astro';
+import EnrollmentCertificateView from '@/components/EnrollmentCertificateView.astro';
+import { getDb } from '@/db';
+import {
+  children,
+  enrollmentEnvelopes,
+  enrollmentSignatureEvents,
+  enrollmentSignatures,
+} from '@/db/schema';
+import {
+  extractRequestAuditContext,
+  verifyEnrollmentCertificate,
+} from '@/lib/enrollment-esign';
+import { resolveParentFamilyAccess } from '@/lib/family-access';
+
+const org = Astro.locals.organization!;
+const user = Astro.locals.user!;
+const db = getDb(Astro.locals.runtime.env.DB);
+
+const access = await resolveParentFamilyAccess(db, org.id, user.id);
+if (!access) {
+  return new Response('Family record not found.', { status: 403 });
+}
+if (!access.canManageFamily) {
+  return new Response('Forbidden: Only Primary Parents or Co-Parents can view signed enrollment certificates.', {
+    status: 403,
+  });
+}
+
+const childId = Astro.params.childId || '';
+const [child] = await db
+  .select({ id: children.id, fullLegalName: children.fullLegalName })
+  .from(children)
+  .where(
+    and(
+      eq(children.id, childId),
+      eq(children.organizationId, org.id),
+      eq(children.familyId, access.family.id)
+    )
+  )
+  .limit(1);
+
+if (!child) {
+  return new Response('Scholar not found in your family.', { status: 404 });
+}
+
+const [envelope] = await db
+  .select()
+  .from(enrollmentEnvelopes)
+  .where(and(eq(enrollmentEnvelopes.childId, child.id), eq(enrollmentEnvelopes.organizationId, org.id)))
+  .orderBy(desc(enrollmentEnvelopes.createdAt))
+  .limit(1);
+
+if (!envelope) {
+  return new Response('No signed enrollment certificate found for this scholar.', { status: 404 });
+}
+
+const [signatures, events] = await Promise.all([
+  db
+    .select()
+    .from(enrollmentSignatures)
+    .where(and(eq(enrollmentSignatures.envelopeId, envelope.id), eq(enrollmentSignatures.organizationId, org.id)))
+    .orderBy(asc(enrollmentSignatures.signedAt)),
+  db
+    .select()
+    .from(enrollmentSignatureEvents)
+    .where(and(eq(enrollmentSignatureEvents.envelopeId, envelope.id), eq(enrollmentSignatureEvents.organizationId, org.id)))
+    .orderBy(asc(enrollmentSignatureEvents.createdAt)),
+]);
+
+const { ipAddress, userAgent } = extractRequestAuditContext(Astro.request);
+const viewedEvent = {
+  id: crypto.randomUUID(),
+  organizationId: org.id,
+  envelopeId: envelope.id,
+  childId: child.id,
+  eventType: 'certificate_viewed' as const,
+  actorRole: 'parent' as const,
+  actorName: user.name || access.family.primaryGuardianName,
+  actorUserId: user.id,
+  ipAddress,
+  userAgent,
+  documentHashSha256: envelope.documentHashSha256,
+  metadataJson: null,
+  createdAt: new Date().toISOString(),
+};
+await db.insert(enrollmentSignatureEvents).values(viewedEvent);
+
+const verification = await verifyEnrollmentCertificate({ envelope, signatures });
+---
+
+<AppLayout title={`Enrollment Certificate — ${child.fullLegalName}`} activeNav="portal" pwaMode="portal">
+  <EnrollmentCertificateView
+    envelope={envelope}
+    signatures={signatures}
+    events={[...events, viewedEvent]}
+    verification={verification}
+    backHref="/portal"
+    backLabel="Back to Parent Portal"
+  />
+</AppLayout>

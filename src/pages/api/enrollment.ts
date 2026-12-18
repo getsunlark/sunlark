@@ -1,46 +1,111 @@
 import type { APIRoute } from 'astro';
-import { and, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '@/db';
-import { attendanceAgreements, authorizedPickups, children, families } from '@/db/schema';
+import {
+  attendanceAgreements,
+  authorizedPickups,
+  children,
+  enrollmentEnvelopes,
+  enrollmentSignatureEvents,
+  enrollmentSignatures,
+  families,
+} from '@/db/schema';
 import { normalizeUsPhone } from '@/lib/auth';
+import { sendTransactionalEmail } from '@/lib/email';
+import {
+  AdminFileChecklistSchema,
+  AdminSignatureInputSchema,
+  buildEnrollmentSnapshot,
+  ENROLLMENT_DOCUMENT_VERSION,
+  escapeHtml,
+  ESIGN_DISCLOSURE_VERSION,
+  extractRequestAuditContext,
+  generateSigningToken,
+  ParentSignatureInputSchema,
+  sha256Hex,
+} from '@/lib/enrollment-esign';
+import {
+  buildExtendedDetailsPayload,
+  buildWeeklyScheduleAndHours,
+  computeEnrollmentDates,
+  createSignatureRecordValues,
+  ExtendedEnrollmentFieldsSchema,
+} from '@/lib/enrollment-workflow';
 import { DEFAULT_WEEKLY_SCHEDULE, todayIsoDate, type WeeklyScheduleMap } from '@/lib/rules';
 
-const EnrollmentSchema = z.object({
-  primaryGuardianName: z.string().min(2),
-  primaryRelationship: z.string().default('Mother'),
-  primaryPhone: z.string().min(7),
-  primaryEmail: z.string().email().optional().or(z.literal('')),
-  address: z.string().optional(),
-  paymentSource: z.enum(['private_pay', 'pfcc']),
-  billingFrequency: z.enum(['weekly', 'hourly']).default('weekly'),
-  pfccCaseNumber: z.string().optional(),
-  pfccWeeklyCopayDollars: z.coerce.number().min(0).default(0),
-  kioskPin: z.string().regex(/^\d{4,6}$/, 'PIN must be 4-6 digits'),
-  fullLegalName: z.string().min(2),
-  preferredName: z.string().optional(),
-  dob: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  ageGroup: z.enum(['infant', 'toddler', 'preschool', 'school_age']),
-  classroom: z.string().min(1),
-  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  kinderConnectId: z.string().optional(),
-  allergies: z.string().optional(),
-  hasHealthPlan: z.boolean().default(false),
-  immunizationStatus: z.enum(['complete', 'pending_30d', 'exempt']).default('pending_30d'),
-  eveningCareNeeded: z.boolean().default(false),
-  emergencyContactName: z.string().min(2),
-  emergencyContactRel: z.string().min(2),
-  emergencyContactPhone: z.string().min(7),
-  earliestDropOff: z.string().default('07:30'),
-  latestPickUp: z.string().default('17:30'),
-  saturdayCare: z.boolean().default(false),
-});
+const EnrollmentSchema = z
+  .object({
+    primaryGuardianName: z.string().min(2),
+    primaryPhone: z.string().min(7),
+    primaryEmail: z.string().email().optional().or(z.literal('')),
+    address: z.string().optional(),
+    paymentSource: z.enum(['private_pay', 'pfcc']),
+    billingFrequency: z.enum(['weekly', 'hourly']).default('weekly'),
+    pfccCaseNumber: z.string().optional(),
+    pfccWeeklyCopayDollars: z.coerce.number().min(0).default(0),
+    kioskPin: z.string().regex(/^\d{4,6}$/, 'PIN must be 4-6 digits'),
+    fullLegalName: z.string().min(2),
+    dob: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    ageGroup: z.enum(['infant', 'toddler', 'preschool', 'school_age']),
+    classroom: z.string().min(1),
+    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    kinderConnectId: z.string().optional(),
+    allergies: z.string().optional(),
+    immunizationStatus: z.enum(['complete', 'pending_30d', 'exempt']).default('pending_30d'),
+    eveningCareNeeded: z.boolean().default(false),
+    emergencyContactName: z.string().min(2),
+    emergencyContactRel: z.string().min(2),
+    emergencyContactPhone: z.string().min(7),
+    earliestDropOff: z.string().default('07:30'),
+    latestPickUp: z.string().default('17:30'),
+    saturdayCare: z.boolean().default(false),
+    ...ExtendedEnrollmentFieldsSchema,
+    activationMode: z.enum(['dual_sign_activate', 'request_parent_signature']).default('dual_sign_activate'),
+    parentSignature: ParentSignatureInputSchema.optional(),
+    adminSignature: AdminSignatureInputSchema.optional(),
+    fileChecklist: AdminFileChecklistSchema.optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (
+      val.emergencyTransportAuthorized === false &&
+      (!val.emergencyTransportDeclinedAction || val.emergencyTransportDeclinedAction.trim().length < 3)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['emergencyTransportDeclinedAction'],
+        message: 'Alternative emergency action is required when emergency transportation is declined.',
+      });
+    }
+    if (val.activationMode === 'dual_sign_activate') {
+      if (!val.parentSignature) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['parentSignature'],
+          message: 'Parent/Guardian legal e-signature is required for immediate activation.',
+        });
+      }
+      if (!val.adminSignature) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['adminSignature'],
+          message: 'Administrator counter-signature is required for immediate activation.',
+        });
+      }
+    }
+  });
 
 const PatchSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('approve_enrollment'),
     childId: z.string().min(1),
     kioskPin: z.string().regex(/^\d{4,6}$/).optional(),
+    adminSignature: AdminSignatureInputSchema,
+    fileChecklist: AdminFileChecklistSchema.optional(),
+  }),
+  z.object({
+    action: z.literal('resend_signing_link'),
+    childId: z.string().min(1),
   }),
   z.object({
     action: z.literal('update_immunization'),
@@ -67,52 +132,69 @@ const PatchSchema = z.discriminatedUnion('action', [
   }),
 ]);
 
-export const POST: APIRoute = async ({ request, locals }) => {
+export const POST: APIRoute = async ({ request, locals, url }) => {
   if (!locals.organization || !locals.user) {
     return Response.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  const orgId = locals.organization.id;
+  const org = locals.organization;
+  const orgId = org.id;
 
   try {
     const body = await request.json();
     const parsed = EnrollmentSchema.safeParse(body);
     if (!parsed.success) {
-      return Response.json({ error: 'Please check required enrollment fields.', details: parsed.error.flatten() }, { status: 400 });
+      return Response.json(
+        {
+          error: parsed.error.issues[0]?.message || 'Please check required enrollment and e-signature fields.',
+          details: parsed.error.flatten(),
+        },
+        { status: 400 }
+      );
     }
 
     const d = parsed.data;
     const db = getDb(locals.runtime.env.DB);
+    const settings = locals.tenantSettings;
     const now = new Date().toISOString();
-    const today = todayIsoDate();
+    const today = todayIsoDate(settings?.timezone || 'America/New_York');
+    const { ipAddress, userAgent } = extractRequestAuditContext(request);
 
     const familyId = crypto.randomUUID();
     const childId = crypto.randomUUID();
+    const envelopeId = crypto.randomUUID();
 
-    const startDt = new Date(`${d.startDate}T00:00:00`);
-    startDt.setDate(startDt.getDate() + 30);
-    const immunizationDueDate = d.immunizationStatus === 'pending_30d' ? startDt.toISOString().slice(0, 10) : null;
+    const { immunizationDueDate, annualReviewDate } = computeEnrollmentDates(d.startDate, d.immunizationStatus);
+    const extendedDetails = buildExtendedDetailsPayload(d);
+    const { schedule, weeklyScheduledHours } = buildWeeklyScheduleAndHours({
+      earliestDropOff: d.earliestDropOff,
+      latestPickUp: d.latestPickUp,
+      saturdayCare: d.saturdayCare,
+      weeklySchedule: d.weeklySchedule,
+    });
 
-    const annualDt = new Date(`${d.startDate}T00:00:00`);
-    annualDt.setFullYear(annualDt.getFullYear() + 1);
-    const annualReviewDate = annualDt.toISOString().slice(0, 10);
+    const isDualActivate = d.activationMode === 'dual_sign_activate';
+    const copayCents = d.paymentSource === 'pfcc' ? Math.round(d.pfccWeeklyCopayDollars * 100) : 0;
 
     await db.insert(families).values({
       id: familyId,
       organizationId: orgId,
       linkedUserId: null,
       primaryGuardianName: d.primaryGuardianName,
-      primaryRelationship: d.primaryRelationship,
+      primaryRelationship: d.primaryRelationship || 'Mother',
       primaryPhone: d.primaryPhone,
+      cellPhone: d.cellPhone || null,
       primaryEmail: d.primaryEmail || null,
       normalizedPhone: normalizeUsPhone(d.primaryPhone),
       normalizedEmail: d.primaryEmail ? d.primaryEmail.trim().toLowerCase() : null,
+      secondaryGuardianName: d.secondaryGuardianName || null,
+      secondaryPhone: d.secondaryPhone || null,
       address: d.address || null,
       paymentSource: d.paymentSource,
       billingFrequency: d.billingFrequency,
       pfccCaseNumber: d.paymentSource === 'pfcc' ? d.pfccCaseNumber || null : null,
-      pfccWeeklyCopayCents: d.paymentSource === 'pfcc' ? Math.round(d.pfccWeeklyCopayDollars * 100) : 0,
+      pfccWeeklyCopayCents: copayCents,
       kioskPin: d.kioskPin,
-      status: 'active',
+      status: isDualActivate ? 'active' : 'pending',
       createdAt: now,
     });
 
@@ -128,24 +210,30 @@ export const POST: APIRoute = async ({ request, locals }) => {
       startDate: d.startDate,
       kinderConnectId: d.kinderConnectId || null,
       allergies: d.allergies || 'None known',
+      chronicConditions: d.chronicConditions || null,
       hasHealthPlan: d.hasHealthPlan,
       immunizationStatus: d.immunizationStatus,
       immunizationDueDate,
-      emergencyTransportAuthorized: true,
+      emergencyTransportAuthorized: d.emergencyTransportAuthorized,
+      emergencyTransportDeclinedAction:
+        d.emergencyTransportAuthorized ? null : d.emergencyTransportDeclinedAction?.trim() || null,
       eveningCareNeeded: d.eveningCareNeeded,
+      schoolName: d.schoolName || null,
+      schoolGrade: d.schoolGrade || null,
+      enrollmentDetailsJson: extendedDetails ? JSON.stringify(extendedDetails) : null,
       annualReviewDate,
       late60MinStrikes: 0,
-      status: 'active',
+      status: isDualActivate ? 'active' : 'pending_review',
       createdAt: now,
     });
 
-    await db.insert(authorizedPickups).values([
+    const pickupRows = [
       {
         id: crypto.randomUUID(),
         organizationId: orgId,
         childId,
         fullName: d.primaryGuardianName,
-        relationship: d.primaryRelationship,
+        relationship: d.primaryRelationship || 'Mother',
         phone: d.primaryPhone,
         isEmergencyContact: false,
         isRestricted: false,
@@ -162,15 +250,20 @@ export const POST: APIRoute = async ({ request, locals }) => {
         isRestricted: false,
         notes: 'Nonparent emergency contact',
       },
-    ]);
+      ...(d.additionalPickups ?? []).map((p) => ({
+        id: crypto.randomUUID(),
+        organizationId: orgId,
+        childId,
+        fullName: p.fullName,
+        relationship: p.relationship,
+        phone: p.phone,
+        isEmergencyContact: false,
+        isRestricted: false,
+        notes: 'Authorized pickup from enrollment form',
+      })),
+    ];
 
-    const schedule: WeeklyScheduleMap = structuredClone(DEFAULT_WEEKLY_SCHEDULE);
-    for (const day of ['mon', 'tue', 'wed', 'thu', 'fri'] as const) {
-      schedule[day] = { attending: true, earliest: d.earliestDropOff, latest: d.latestPickUp };
-    }
-    schedule.sat = d.saturdayCare
-      ? { attending: true, earliest: d.earliestDropOff, latest: d.latestPickUp }
-      : { attending: false, earliest: '', latest: '' };
+    await db.insert(authorizedPickups).values(pickupRows);
 
     await db.insert(attendanceAgreements).values({
       id: crypto.randomUUID(),
@@ -179,36 +272,368 @@ export const POST: APIRoute = async ({ request, locals }) => {
       agreementType: 'initial',
       effectiveDate: d.startDate,
       endDate: null,
-      weeklyScheduledHours: d.saturdayCare ? 48 : 40,
+      weeklyScheduledHours,
       scheduleJson: JSON.stringify(schedule),
-      parentSignedName: d.primaryGuardianName,
-      parentSignedAt: today,
-      adminSignedName: locals.user.name,
-      adminSignedAt: today,
+      parentSignedName: isDualActivate ? d.parentSignature!.signedName.trim() : null,
+      parentSignedAt: isDualActivate ? today : null,
+      adminSignedName: isDualActivate ? d.adminSignature!.signedName.trim() : null,
+      adminSignedAt: isDualActivate ? today : null,
       isActive: true,
       createdAt: now,
     });
 
-    return Response.json({ ok: true, familyId, childId });
+    const documentSnapshotJson = buildEnrollmentSnapshot({
+      organization: {
+        id: org.id,
+        name: org.name,
+        legalName: settings?.legalName,
+        licenseNumber: settings?.licenseNumber,
+        stateCode: settings?.stateCode,
+        address: settings?.address,
+        phone: settings?.phone,
+      },
+      child: {
+        id: childId,
+        fullLegalName: d.fullLegalName,
+        preferredName: d.preferredName,
+        dob: d.dob,
+        ageGroup: d.ageGroup,
+        classroom: d.classroom,
+        startDate: d.startDate,
+        schoolName: d.schoolName,
+        schoolGrade: d.schoolGrade,
+        allergies: d.allergies || 'None known',
+        chronicConditions: d.chronicConditions,
+        hasHealthPlan: d.hasHealthPlan,
+        immunizationStatus: d.immunizationStatus,
+        emergencyTransportAuthorized: d.emergencyTransportAuthorized,
+        emergencyTransportDeclinedAction:
+          d.emergencyTransportAuthorized ? null : d.emergencyTransportDeclinedAction?.trim() || null,
+        eveningCareNeeded: d.eveningCareNeeded,
+      },
+      family: {
+        id: familyId,
+        primaryGuardianName: d.primaryGuardianName,
+        primaryRelationship: d.primaryRelationship || 'Mother',
+        primaryPhone: d.primaryPhone,
+        cellPhone: d.cellPhone,
+        primaryEmail: d.primaryEmail || null,
+        secondaryGuardianName: d.secondaryGuardianName,
+        secondaryPhone: d.secondaryPhone,
+        address: d.address,
+        paymentSource: d.paymentSource,
+        pfccCaseNumber: d.paymentSource === 'pfcc' ? d.pfccCaseNumber || null : null,
+        pfccWeeklyCopayCents: copayCents,
+      },
+      pickups: pickupRows,
+      schedule,
+      effectiveDate: d.startDate,
+      weeklyScheduledHours,
+      extendedDetails,
+    });
+    const documentHashSha256 = await sha256Hex(documentSnapshotJson);
+    const centerName = settings?.legalName || org.name;
+
+    if (isDualActivate) {
+      await db.insert(enrollmentEnvelopes).values({
+        id: envelopeId,
+        organizationId: orgId,
+        childId,
+        familyId,
+        status: 'completed',
+        documentVersion: ENROLLMENT_DOCUMENT_VERSION,
+        disclosureVersion: ESIGN_DISCLOSURE_VERSION,
+        documentSnapshotJson,
+        documentHashSha256,
+        parentSignTokenHash: null,
+        parentSignTokenExpiresAt: null,
+        sourceDocumentId: null,
+        extractionMethod: d.extractionMethod || null,
+        fileChecklistJson: d.fileChecklist ? JSON.stringify(d.fileChecklist) : null,
+        parentSignedAt: now,
+        adminSignedAt: now,
+        completedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const parentSigValues = await createSignatureRecordValues({
+        organizationId: orgId,
+        envelopeId,
+        childId,
+        signerRole: 'parent',
+        signerUserId: null,
+        signerEmail: d.primaryEmail || null,
+        signerPhone: d.primaryPhone,
+        documentHashSha256,
+        emergencyTransportAuthorized: d.emergencyTransportAuthorized,
+        ipAddress,
+        userAgent,
+        signedAt: now,
+        input: d.parentSignature!,
+      });
+
+      const adminSigValues = await createSignatureRecordValues({
+        organizationId: orgId,
+        envelopeId,
+        childId,
+        signerRole: 'administrator',
+        signerUserId: locals.user.id,
+        signerEmail: locals.user.email,
+        signerPhone: settings?.phone || null,
+        documentHashSha256,
+        emergencyTransportAuthorized: d.emergencyTransportAuthorized,
+        ipAddress,
+        userAgent,
+        signedAt: now,
+        input: d.adminSignature!,
+      });
+
+      await db.insert(enrollmentSignatures).values([parentSigValues, adminSigValues]);
+
+      await db.insert(enrollmentSignatureEvents).values([
+        {
+          id: crypto.randomUUID(),
+          organizationId: orgId,
+          envelopeId,
+          childId,
+          eventType: 'envelope_created',
+          actorRole: 'administrator',
+          actorName: locals.user.name,
+          actorUserId: locals.user.id,
+          ipAddress,
+          userAgent,
+          documentHashSha256,
+          metadataJson: JSON.stringify({ mode: 'dual_sign_activate' }),
+          createdAt: now,
+        },
+        ...(d.extractionMethod
+          ? [
+              {
+                id: crypto.randomUUID(),
+                organizationId: orgId,
+                envelopeId,
+                childId,
+                eventType: 'document_extracted' as const,
+                actorRole: 'administrator' as const,
+                actorName: locals.user.name,
+                actorUserId: locals.user.id,
+                ipAddress,
+                userAgent,
+                documentHashSha256,
+                metadataJson: JSON.stringify({ extractionMethod: d.extractionMethod }),
+                createdAt: now,
+              },
+            ]
+          : []),
+        {
+          id: crypto.randomUUID(),
+          organizationId: orgId,
+          envelopeId,
+          childId,
+          eventType: 'esign_consent_accepted',
+          actorRole: 'parent',
+          actorName: d.parentSignature!.signedName,
+          actorUserId: null,
+          ipAddress,
+          userAgent,
+          documentHashSha256,
+          metadataJson: JSON.stringify({ disclosureVersion: ESIGN_DISCLOSURE_VERSION }),
+          createdAt: now,
+        },
+        {
+          id: crypto.randomUUID(),
+          organizationId: orgId,
+          envelopeId,
+          childId,
+          eventType: 'parent_signed',
+          actorRole: 'parent',
+          actorName: d.parentSignature!.signedName,
+          actorUserId: null,
+          ipAddress,
+          userAgent,
+          documentHashSha256,
+          metadataJson: JSON.stringify({ signatureId: parentSigValues.id }),
+          createdAt: now,
+        },
+        {
+          id: crypto.randomUUID(),
+          organizationId: orgId,
+          envelopeId,
+          childId,
+          eventType: 'admin_countersigned',
+          actorRole: 'administrator',
+          actorName: d.adminSignature!.signedName,
+          actorUserId: locals.user.id,
+          ipAddress,
+          userAgent,
+          documentHashSha256,
+          metadataJson: JSON.stringify({ signatureId: adminSigValues.id }),
+          createdAt: now,
+        },
+        {
+          id: crypto.randomUUID(),
+          organizationId: orgId,
+          envelopeId,
+          childId,
+          eventType: 'enrollment_activated',
+          actorRole: 'administrator',
+          actorName: locals.user.name,
+          actorUserId: locals.user.id,
+          ipAddress,
+          userAgent,
+          documentHashSha256,
+          metadataJson: null,
+          createdAt: now,
+        },
+      ]);
+
+      if (d.primaryEmail) {
+        await sendTransactionalEmail(locals.runtime.env, {
+          to: d.primaryEmail,
+          replyTo: settings?.email || undefined,
+          fromName: centerName,
+          subject: `Enrollment Activated & Signed Certificate — ${centerName}`,
+          text: `Hi ${d.primaryGuardianName}, enrollment for ${d.fullLegalName} at ${centerName} is now ACTIVE! Verification SHA-256: ${documentHashSha256}. You can view your signed enrollment certificate anytime in your Parent Portal.`,
+          html: `<div style="font-family:system-ui,sans-serif;max-width:560px;margin:auto;color:#14262B"><h2 style="color:#0F4C5C">Enrollment Activated</h2><p>Hi <strong>${escapeHtml(d.primaryGuardianName)}</strong>,</p><p>Your enrollment packet for <strong>${escapeHtml(d.fullLegalName)}</strong> at <strong>${escapeHtml(centerName)}</strong> is fully executed and <strong>Active</strong>.</p><p style="font-size:12px;color:#4B6066">Document Verification SHA-256: <code>${escapeHtml(documentHashSha256)}</code></p></div>`,
+        });
+      }
+
+      return Response.json({
+        ok: true,
+        familyId,
+        childId,
+        envelopeId,
+        status: 'active',
+        documentHashSha256,
+      });
+    }
+
+    // Mode B: request_parent_signature -> generates 14-day remote signing token
+    const { token, tokenHash } = await generateSigningToken();
+    const expiresAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
+    const signingUrl = `${url.origin}/sign/enrollment/${token}`;
+
+    await db.insert(enrollmentEnvelopes).values({
+      id: envelopeId,
+      organizationId: orgId,
+      childId,
+      familyId,
+      status: 'awaiting_parent',
+      documentVersion: ENROLLMENT_DOCUMENT_VERSION,
+      disclosureVersion: ESIGN_DISCLOSURE_VERSION,
+      documentSnapshotJson,
+      documentHashSha256,
+      parentSignTokenHash: tokenHash,
+      parentSignTokenExpiresAt: expiresAt,
+      sourceDocumentId: null,
+      extractionMethod: d.extractionMethod || null,
+      fileChecklistJson: d.fileChecklist ? JSON.stringify(d.fileChecklist) : null,
+      parentSignedAt: null,
+      adminSignedAt: null,
+      completedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    await db.insert(enrollmentSignatureEvents).values([
+      {
+        id: crypto.randomUUID(),
+        organizationId: orgId,
+        envelopeId,
+        childId,
+        eventType: 'envelope_created',
+        actorRole: 'administrator',
+        actorName: locals.user.name,
+        actorUserId: locals.user.id,
+        ipAddress,
+        userAgent,
+        documentHashSha256,
+        metadataJson: JSON.stringify({ mode: 'request_parent_signature' }),
+        createdAt: now,
+      },
+      ...(d.extractionMethod
+        ? [
+            {
+              id: crypto.randomUUID(),
+              organizationId: orgId,
+              envelopeId,
+              childId,
+              eventType: 'document_extracted' as const,
+              actorRole: 'administrator' as const,
+              actorName: locals.user.name,
+              actorUserId: locals.user.id,
+              ipAddress,
+              userAgent,
+              documentHashSha256,
+              metadataJson: JSON.stringify({ extractionMethod: d.extractionMethod }),
+              createdAt: now,
+            },
+          ]
+        : []),
+      {
+        id: crypto.randomUUID(),
+        organizationId: orgId,
+        envelopeId,
+        childId,
+        eventType: 'signing_link_issued',
+        actorRole: 'administrator',
+        actorName: locals.user.name,
+        actorUserId: locals.user.id,
+        ipAddress,
+        userAgent,
+        documentHashSha256,
+        metadataJson: JSON.stringify({ expiresAt }),
+        createdAt: now,
+      },
+    ]);
+
+    if (d.primaryEmail) {
+      await sendTransactionalEmail(locals.runtime.env, {
+        to: d.primaryEmail,
+        replyTo: settings?.email || undefined,
+        fromName: centerName,
+        subject: `Action Required: E-Sign Enrollment for ${d.fullLegalName} — ${centerName}`,
+        text: `Hi ${d.primaryGuardianName}, please review and e-sign ${d.fullLegalName}'s enrollment application for ${centerName} here: ${signingUrl}`,
+        html: `<div style="font-family:system-ui,sans-serif;max-width:560px;margin:auto;color:#14262B"><h2 style="color:#0F4C5C">Please E-Sign Your Child's Enrollment Packet</h2><p>Hi <strong>${escapeHtml(d.primaryGuardianName)}</strong>,</p><p><strong>${escapeHtml(centerName)}</strong> has prepared the enrollment packet for <strong>${escapeHtml(d.fullLegalName)}</strong>. Please review and legally e-sign it so care can be activated:</p><p style="margin:20px 0"><a href="${escapeHtml(signingUrl)}" style="background:#0F4C5C;color:#ffffff;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:bold;display:inline-block">Review &amp; E-Sign Enrollment</a></p><p style="font-size:12px;color:#4B6066">Or copy this link: ${escapeHtml(signingUrl)}</p></div>`,
+      });
+    }
+
+    return Response.json({
+      ok: true,
+      familyId,
+      childId,
+      envelopeId,
+      status: 'pending_review',
+      signingUrl,
+    });
   } catch (err) {
     console.error('Enrollment API error:', err);
     return Response.json({ error: 'Failed to save enrollment record.' }, { status: 500 });
   }
 };
 
-export const PATCH: APIRoute = async ({ request, locals }) => {
+export const PATCH: APIRoute = async ({ request, locals, url }) => {
   if (!locals.organization || !locals.user) {
     return Response.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  const orgId = locals.organization.id;
+  const org = locals.organization;
+  const orgId = org.id;
 
   const parsed = PatchSchema.safeParse(await request.json());
   if (!parsed.success) {
-    return Response.json({ error: 'Invalid update request.' }, { status: 400 });
+    return Response.json(
+      { error: parsed.error.issues[0]?.message || 'Invalid update request.' },
+      { status: 400 }
+    );
   }
 
   const db = getDb(locals.runtime.env.DB);
   const d = parsed.data;
+  const settings = locals.tenantSettings;
+  const now = new Date().toISOString();
+  const today = todayIsoDate(settings?.timezone || 'America/New_York');
+  const { ipAddress, userAgent } = extractRequestAuditContext(request);
 
   if (d.action === 'approve_enrollment') {
     const [child] = await db
@@ -218,10 +643,143 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
       .limit(1);
     if (!child) return Response.json({ error: 'Scholar not found.' }, { status: 404 });
 
+    const [envelope] = await db
+      .select()
+      .from(enrollmentEnvelopes)
+      .where(and(eq(enrollmentEnvelopes.childId, child.id), eq(enrollmentEnvelopes.organizationId, orgId)))
+      .orderBy(desc(enrollmentEnvelopes.createdAt))
+      .limit(1);
+
+    const sigs = envelope
+      ? await db
+          .select()
+          .from(enrollmentSignatures)
+          .where(
+            and(
+              eq(enrollmentSignatures.envelopeId, envelope.id),
+              eq(enrollmentSignatures.organizationId, orgId)
+            )
+          )
+      : [];
+
+    const parentSig = sigs.find((s) => s.signerRole === 'parent' && s.esignConsentAccepted);
+    if (!envelope || envelope.status === 'voided' || !parentSig) {
+      return Response.json(
+        {
+          error:
+            'Final enrollment activation requires a legally signed Parent/Guardian e-signature before Administrator counter-signature.',
+          code: 'MISSING_PARENT_SIGNATURE',
+        },
+        { status: 422 }
+      );
+    }
+
+    const recomputedDocHash = await sha256Hex(envelope.documentSnapshotJson);
+    if (
+      recomputedDocHash !== envelope.documentHashSha256 ||
+      parentSig.documentHashSha256 !== envelope.documentHashSha256
+    ) {
+      return Response.json(
+        {
+          error: 'Enrollment record integrity check failed. Re-signature required.',
+          code: 'HASH_MISMATCH',
+        },
+        { status: 409 }
+      );
+    }
+
+    const existingAdminSig = sigs.find((s) => s.signerRole === 'administrator');
+    if (existingAdminSig && envelope.status === 'completed') {
+      return Response.json({ error: 'Enrollment is already counter-signed and active.' }, { status: 409 });
+    }
+
+    const adminSigValues = await createSignatureRecordValues({
+      organizationId: orgId,
+      envelopeId: envelope.id,
+      childId: child.id,
+      signerRole: 'administrator',
+      signerUserId: locals.user.id,
+      signerEmail: locals.user.email,
+      signerPhone: settings?.phone || null,
+      documentHashSha256: envelope.documentHashSha256,
+      emergencyTransportAuthorized: child.emergencyTransportAuthorized,
+      ipAddress,
+      userAgent,
+      signedAt: now,
+      input: d.adminSignature,
+    });
+
+    await db.insert(enrollmentSignatures).values(adminSigValues);
+
+    await db
+      .update(enrollmentEnvelopes)
+      .set({
+        status: 'completed',
+        adminSignedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        ...(d.fileChecklist ? { fileChecklistJson: JSON.stringify(d.fileChecklist) } : {}),
+      })
+      .where(and(eq(enrollmentEnvelopes.id, envelope.id), eq(enrollmentEnvelopes.organizationId, orgId)));
+
+    await db.insert(enrollmentSignatureEvents).values([
+      {
+        id: crypto.randomUUID(),
+        organizationId: orgId,
+        envelopeId: envelope.id,
+        childId: child.id,
+        eventType: 'esign_consent_accepted',
+        actorRole: 'administrator',
+        actorName: d.adminSignature.signedName.trim(),
+        actorUserId: locals.user.id,
+        ipAddress,
+        userAgent,
+        documentHashSha256: envelope.documentHashSha256,
+        metadataJson: JSON.stringify({ disclosureVersion: ESIGN_DISCLOSURE_VERSION }),
+        createdAt: now,
+      },
+      {
+        id: crypto.randomUUID(),
+        organizationId: orgId,
+        envelopeId: envelope.id,
+        childId: child.id,
+        eventType: 'admin_countersigned',
+        actorRole: 'administrator',
+        actorName: d.adminSignature.signedName.trim(),
+        actorUserId: locals.user.id,
+        ipAddress,
+        userAgent,
+        documentHashSha256: envelope.documentHashSha256,
+        metadataJson: JSON.stringify({ signatureId: adminSigValues.id }),
+        createdAt: now,
+      },
+      {
+        id: crypto.randomUUID(),
+        organizationId: orgId,
+        envelopeId: envelope.id,
+        childId: child.id,
+        eventType: 'enrollment_activated',
+        actorRole: 'administrator',
+        actorName: locals.user.name,
+        actorUserId: locals.user.id,
+        ipAddress,
+        userAgent,
+        documentHashSha256: envelope.documentHashSha256,
+        metadataJson: null,
+        createdAt: now,
+      },
+    ]);
+
     await db
       .update(children)
       .set({ status: 'active' })
       .where(and(eq(children.id, child.id), eq(children.organizationId, orgId)));
+
+    const [family] = await db
+      .select()
+      .from(families)
+      .where(and(eq(families.id, child.familyId), eq(families.organizationId, orgId)))
+      .limit(1);
 
     await db
       .update(families)
@@ -230,10 +788,165 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 
     await db
       .update(attendanceAgreements)
-      .set({ adminSignedName: locals.user.name, adminSignedAt: todayIsoDate() })
+      .set({ adminSignedName: d.adminSignature.signedName.trim(), adminSignedAt: today })
       .where(and(eq(attendanceAgreements.childId, child.id), eq(attendanceAgreements.organizationId, orgId)));
 
-    return Response.json({ ok: true });
+    if (family?.primaryEmail) {
+      const centerName = settings?.legalName || org.name;
+      await sendTransactionalEmail(locals.runtime.env, {
+        to: family.primaryEmail,
+        replyTo: settings?.email || undefined,
+        fromName: centerName,
+        subject: `Enrollment Activated — ${child.fullLegalName} at ${centerName}`,
+        text: `Hi ${family.primaryGuardianName}, ${centerName} has counter-signed and activated ${child.fullLegalName}'s enrollment! Document SHA-256: ${envelope.documentHashSha256}.`,
+        html: `<div style="font-family:system-ui,sans-serif;max-width:560px;margin:auto;color:#14262B"><h2 style="color:#0F4C5C">Enrollment Activated</h2><p>Hi <strong>${escapeHtml(family.primaryGuardianName)}</strong>,</p><p><strong>${escapeHtml(centerName)}</strong> has reviewed, counter-signed, and activated enrollment for <strong>${escapeHtml(child.fullLegalName)}</strong>.</p><p style="font-size:12px;color:#4B6066">Document Verification SHA-256: <code>${escapeHtml(envelope.documentHashSha256)}</code></p></div>`,
+      });
+    }
+
+    return Response.json({
+      ok: true,
+      childId: child.id,
+      envelopeId: envelope.id,
+      documentHashSha256: envelope.documentHashSha256,
+      certificatePath: `/enrollment/certificate/${child.id}`,
+    });
+  }
+
+  if (d.action === 'resend_signing_link') {
+    const [child] = await db
+      .select()
+      .from(children)
+      .where(and(eq(children.id, d.childId), eq(children.organizationId, orgId)))
+      .limit(1);
+    if (!child) return Response.json({ error: 'Scholar not found.' }, { status: 404 });
+
+    const [family] = await db
+      .select()
+      .from(families)
+      .where(and(eq(families.id, child.familyId), eq(families.organizationId, orgId)))
+      .limit(1);
+    if (!family) return Response.json({ error: 'Family not found.' }, { status: 404 });
+
+    const [existingEnv] = await db
+      .select()
+      .from(enrollmentEnvelopes)
+      .where(and(eq(enrollmentEnvelopes.childId, child.id), eq(enrollmentEnvelopes.organizationId, orgId)))
+      .orderBy(desc(enrollmentEnvelopes.createdAt))
+      .limit(1);
+
+    if (existingEnv && existingEnv.status === 'completed') {
+      return Response.json({ error: 'Enrollment is already fully executed.' }, { status: 400 });
+    }
+
+    const { token, tokenHash } = await generateSigningToken();
+    const expiresAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
+    const signingUrl = `${url.origin}/sign/enrollment/${token}`;
+    let envelopeId = existingEnv?.id;
+    let documentHashSha256 = existingEnv?.documentHashSha256 ?? '';
+
+    if (!existingEnv) {
+      const [pickups, [agreement]] = await Promise.all([
+        db
+          .select()
+          .from(authorizedPickups)
+          .where(and(eq(authorizedPickups.childId, child.id), eq(authorizedPickups.organizationId, orgId))),
+        db
+          .select()
+          .from(attendanceAgreements)
+          .where(
+            and(
+              eq(attendanceAgreements.childId, child.id),
+              eq(attendanceAgreements.organizationId, orgId),
+              eq(attendanceAgreements.isActive, true)
+            )
+          )
+          .limit(1),
+      ]);
+      const schedule = agreement
+        ? (JSON.parse(agreement.scheduleJson) as WeeklyScheduleMap)
+        : DEFAULT_WEEKLY_SCHEDULE;
+      const snapshot = buildEnrollmentSnapshot({
+        organization: {
+          id: org.id,
+          name: org.name,
+          legalName: settings?.legalName,
+          licenseNumber: settings?.licenseNumber,
+          stateCode: settings?.stateCode,
+          address: settings?.address,
+          phone: settings?.phone,
+        },
+        child,
+        family,
+        pickups,
+        schedule,
+        effectiveDate: agreement?.effectiveDate || child.startDate,
+        weeklyScheduledHours: agreement?.weeklyScheduledHours ?? 40,
+      });
+      documentHashSha256 = await sha256Hex(snapshot);
+      envelopeId = crypto.randomUUID();
+
+      await db.insert(enrollmentEnvelopes).values({
+        id: envelopeId,
+        organizationId: orgId,
+        childId: child.id,
+        familyId: family.id,
+        status: 'awaiting_parent',
+        documentVersion: ENROLLMENT_DOCUMENT_VERSION,
+        disclosureVersion: ESIGN_DISCLOSURE_VERSION,
+        documentSnapshotJson: snapshot,
+        documentHashSha256,
+        parentSignTokenHash: tokenHash,
+        parentSignTokenExpiresAt: expiresAt,
+        sourceDocumentId: null,
+        extractionMethod: null,
+        fileChecklistJson: null,
+        parentSignedAt: null,
+        adminSignedAt: null,
+        completedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+    } else {
+      await db
+        .update(enrollmentEnvelopes)
+        .set({
+          status: 'awaiting_parent',
+          parentSignTokenHash: tokenHash,
+          parentSignTokenExpiresAt: expiresAt,
+          updatedAt: now,
+        })
+        .where(and(eq(enrollmentEnvelopes.id, existingEnv.id), eq(enrollmentEnvelopes.organizationId, orgId)));
+    }
+
+    await db.insert(enrollmentSignatureEvents).values({
+      id: crypto.randomUUID(),
+      organizationId: orgId,
+      envelopeId: envelopeId!,
+      childId: child.id,
+      eventType: 'signing_link_issued',
+      actorRole: 'administrator',
+      actorName: locals.user.name,
+      actorUserId: locals.user.id,
+      ipAddress,
+      userAgent,
+      documentHashSha256,
+      metadataJson: JSON.stringify({ expiresAt, resent: Boolean(existingEnv) }),
+      createdAt: now,
+    });
+
+    if (family.primaryEmail) {
+      const centerName = settings?.legalName || org.name;
+      await sendTransactionalEmail(locals.runtime.env, {
+        to: family.primaryEmail,
+        replyTo: settings?.email || undefined,
+        fromName: centerName,
+        subject: `E-Sign Enrollment Packet for ${child.fullLegalName} — ${centerName}`,
+        text: `Hi ${family.primaryGuardianName}, please review and e-sign ${child.fullLegalName}'s enrollment packet here: ${signingUrl}`,
+        html: `<p>Hi <strong>${escapeHtml(family.primaryGuardianName)}</strong>, please review and e-sign the enrollment packet for <strong>${escapeHtml(child.fullLegalName)}</strong>:</p><p><a href="${escapeHtml(signingUrl)}">${escapeHtml(signingUrl)}</a></p>`,
+      });
+    }
+
+    return Response.json({ ok: true, signingUrl });
   }
 
   if (d.action === 'update_immunization') {
@@ -248,7 +961,6 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
   }
 
   if (d.action === 'replace_agreement') {
-    // Archive existing active agreements per center written-change policy
     await db
       .update(attendanceAgreements)
       .set({ isActive: false, endDate: d.effectiveDate })
@@ -268,7 +980,6 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
       ? { attending: true, earliest: d.earliestDropOff, latest: d.latestPickUp }
       : { attending: false, earliest: '', latest: '' };
 
-    const today = todayIsoDate();
     await db.insert(attendanceAgreements).values({
       id: crypto.randomUUID(),
       organizationId: orgId,
@@ -283,7 +994,7 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
       adminSignedName: locals.user.name,
       adminSignedAt: today,
       isActive: true,
-      createdAt: new Date().toISOString(),
+      createdAt: now,
     });
     return Response.json({ ok: true });
   }

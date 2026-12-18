@@ -128,9 +128,9 @@ describe('Sunlark — Full-Stack Multi-Tenant E2E & Security Suite', () => {
     });
     expect(setup.status).toBe(200);
 
-    // Public parent enrollment submission (no auth required)
+    // Public parent enrollment submission WITHOUT e-signature MUST fail (400)
     const anon = new TestClient();
-    const pubEnroll = await anon.json<{ ok: boolean; applicationId: string }>('/api/public/enroll', {
+    const unsignedEnroll = await anon.json('/api/public/enroll', {
       orgSlug: org1Slug,
       primaryGuardianName: 'Maya E2E Brooks',
       primaryPhone: parentPhone,
@@ -141,20 +141,67 @@ describe('Sunlark — Full-Stack Multi-Tenant E2E & Security Suite', () => {
       ageGroup: 'infant',
       classroom: 'Infants',
       startDate: '2026-11-16',
-      allergies: 'None known',
       emergencyContactName: 'Carol Brooks',
       emergencyContactRel: 'Grandmother',
       emergencyContactPhone: '614-555-0311',
-      earliestDropOff: '07:30',
-      latestPickUp: '17:30',
     });
+    expect(unsignedEnroll.status).toBe(400);
+
+    // Public parent enrollment submission WITH legally compliant e-signature
+    const pubEnroll = await anon.json<{ ok: boolean; applicationId: string; documentHashSha256: string }>(
+      '/api/public/enroll',
+      {
+        orgSlug: org1Slug,
+        primaryGuardianName: 'Maya E2E Brooks',
+        primaryPhone: parentPhone,
+        primaryEmail: `maya+${ts}@example.com`,
+        paymentSource: 'private_pay',
+        fullLegalName: 'Leo E2E Brooks',
+        dob: '2026-03-14',
+        ageGroup: 'infant',
+        classroom: 'Infants',
+        startDate: '2026-11-16',
+        allergies: 'None known',
+        emergencyContactName: 'Carol Brooks',
+        emergencyContactRel: 'Grandmother',
+        emergencyContactPhone: '614-555-0311',
+        earliestDropOff: '07:30',
+        latestPickUp: '17:30',
+        emergencyTransportAuthorized: true,
+        parentSignature: {
+          signedName: 'Maya E2E Brooks',
+          signerRelationship: 'Mother',
+          signatureMethod: 'typed',
+          signatureData: { typedText: 'Maya E2E Brooks', fontStyle: 'script' },
+          esignConsentAccepted: true,
+          handbookAcknowledged: true,
+        },
+      }
+    );
     expect(pubEnroll.status).toBe(200);
+    expect(pubEnroll.data.documentHashSha256).toMatch(/^[0-9a-f]{64}$/);
     childId = pubEnroll.data.applicationId;
 
-    // Admin approves pending enrollment and assigns Kiosk PIN 2468
+    // Admin counter-signs and approves pending enrollment with Kiosk PIN 2468
     const approve = await t1.json(
       '/api/enrollment',
-      { action: 'approve_enrollment', childId, kioskPin: '2468' },
+      {
+        action: 'approve_enrollment',
+        childId,
+        kioskPin: '2468',
+        adminSignature: {
+          signedName: 'Hannah Reed',
+          signerTitle: 'Center Director',
+          signatureMethod: 'drawn',
+          signatureData: {
+            width: 560,
+            height: 160,
+            strokes: [[[20, 80], [80, 75], [140, 85]]],
+          },
+          esignConsentAccepted: true,
+          reviewAcknowledged: true,
+        },
+      },
       'PATCH'
     );
     expect(approve.status).toBe(200);
@@ -175,7 +222,7 @@ describe('Sunlark — Full-Stack Multi-Tenant E2E & Security Suite', () => {
     );
     expect(addRestricted.status).toBe(200);
 
-    // Admin also enrolls an Ohio PFCC family (0 attendance hours -> copay should auto-waive!)
+    // Admin also enrolls an Ohio PFCC family via in-person dual e-signature (0 attendance hours -> copay should auto-waive!)
     const pfccEnroll = await t1.json<{ ok: boolean; childId: string }>('/api/enrollment', {
       primaryGuardianName: 'Keisha PFCC Washington',
       primaryPhone: '216-555-0244',
@@ -194,6 +241,23 @@ describe('Sunlark — Full-Stack Multi-Tenant E2E & Security Suite', () => {
       emergencyContactName: 'Monique Washington',
       emergencyContactRel: 'Aunt',
       emergencyContactPhone: '216-555-0344',
+      activationMode: 'dual_sign_activate',
+      parentSignature: {
+        signedName: 'Keisha PFCC Washington',
+        signerRelationship: 'Mother',
+        signatureMethod: 'typed',
+        signatureData: { typedText: 'Keisha PFCC Washington', fontStyle: 'script' },
+        esignConsentAccepted: true,
+        handbookAcknowledged: true,
+      },
+      adminSignature: {
+        signedName: 'Hannah Reed',
+        signerTitle: 'Center Director',
+        signatureMethod: 'typed',
+        signatureData: { typedText: 'Hannah Reed', fontStyle: 'script' },
+        esignConsentAccepted: true,
+        reviewAcknowledged: true,
+      },
     });
     expect(pfccEnroll.status).toBe(200);
     pfccChildId = pfccEnroll.data.childId;
@@ -549,13 +613,14 @@ describe('Sunlark — Full-Stack Multi-Tenant E2E & Security Suite', () => {
     // Grandma CAN view the scholar's classroom photo
     expect((await grandmaClient.req(`/api/care-photos/${photoLogId}`)).status).toBe(200);
 
-    // Grandma is BLOCKED (403) from changing Media Waiver or inviting others
+    // Grandma is BLOCKED (403) from changing Media Waiver, inviting others, or viewing signed enrollment certificates
     expect(
       (await grandmaClient.json('/api/portal/photo-consent', { childId, status: 'declined', acknowledged: true })).status
     ).toBe(403);
     expect(
       (await grandmaClient.json('/api/portal/family-invites', { fullName: 'Stranger', relationship: 'Friend' })).status
     ).toBe(403);
+    expect((await grandmaClient.req(`/portal/enrollment-certificate/${childId}`)).status).toBe(403);
 
     // Primary Parent revokes Grandma's invite -> Grandma immediately loses photo access (403)
     expect((await parentClient.json('/api/portal/family-invites', { inviteId: inviteRes.data.id }, 'DELETE')).status).toBe(200);
@@ -679,5 +744,177 @@ describe('Sunlark — Full-Stack Multi-Tenant E2E & Security Suite', () => {
       photoDataUrl: 'data:image/png;base64,VGhpcyBpcyBub3QgYSBQTkcgZmlsZSBhdCBhbGw=',
     });
     expect(spoofedPhoto.status).toBe(400);
+  });
+
+  it('extracts enrollment documents, enforces 422 Parent E-Signature activation gate, and verifies signed certificates', async () => {
+    // 1. Build a minimal valid PDF containing DCY 01234 text and test both Director & Public extraction endpoints
+    const pdfContent = [
+      'BT /F1 11 Tf 50 740 Td',
+      "(Child's full legal name: Ezra E2E Morales) Tj 0 -16 Td",
+      '(Date of birth: 08/19/2024) Tj 0 -16 Td',
+      '(Full name / relationship to child: Elena Morales / Mother) Tj 0 -16 Td',
+      '(Primary phone number: 614-555-0444) Tj 0 -16 Td',
+      '(Primary contact name / relationship: Luis Morales / Uncle) Tj 0 -16 Td',
+      '(Primary contact phone: 614-555-0555) Tj',
+      'ET',
+    ].join('\n');
+    const rawPdf = [
+      '%PDF-1.4',
+      '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
+      '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj',
+      '3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R >> endobj',
+      `4 0 obj << /Length ${pdfContent.length} >> stream\n${pdfContent}\nendstream endobj`,
+      'trailer << /Root 1 0 R >>',
+      '%%EOF',
+    ].join('\n');
+
+    const dirForm = new FormData();
+    dirForm.append('file', new Blob([rawPdf], { type: 'application/pdf' }), 'ezra-dcy01234.pdf');
+    const dirExtract = await t1.req('/api/enrollment/extract', { method: 'POST', body: dirForm });
+    expect(dirExtract.status).toBe(200);
+    const dirJson = (await dirExtract.json()) as {
+      ok: boolean;
+      extractionMethod: string;
+      fields: { fullLegalName?: string; dob?: string; primaryGuardianName?: string };
+    };
+    expect(dirJson.ok).toBe(true);
+    expect(dirJson.extractionMethod).toBe('pdf_text');
+    expect(dirJson.fields.fullLegalName).toBe('Ezra E2E Morales');
+    expect(dirJson.fields.dob).toBe('2024-08-19');
+    expect(dirJson.fields.primaryGuardianName).toBe('Elena Morales');
+
+    const pubForm = new FormData();
+    pubForm.append('orgSlug', org1Slug);
+    pubForm.append('file', new Blob([rawPdf], { type: 'application/pdf' }), 'ezra-dcy01234.pdf');
+    const pubExtract = await new TestClient().req('/api/public/extract-enrollment', { method: 'POST', body: pubForm });
+    expect(pubExtract.status).toBe(200);
+
+    // Spoofed file rejected (400)
+    const spoofForm = new FormData();
+    spoofForm.append('file', new Blob(['Not really a PDF'], { type: 'application/pdf' }), 'fake.pdf');
+    const spoofRes = await t1.req('/api/enrollment/extract', { method: 'POST', body: spoofForm });
+    expect(spoofRes.status).toBe(400);
+
+    // 2. Director initiates enrollment with remote parent signature request -> stays pending_review
+    const reqSign = await t1.json<{ ok: boolean; childId: string; status: string; signingUrl: string }>(
+      '/api/enrollment',
+      {
+        primaryGuardianName: 'Elena Morales',
+        primaryPhone: '614-555-0444',
+        primaryEmail: `elena+${ts}@example.com`,
+        paymentSource: 'private_pay',
+        kioskPin: '7890',
+        fullLegalName: 'Ezra E2E Morales',
+        dob: '2024-08-19',
+        ageGroup: 'toddler',
+        classroom: 'Toddlers',
+        startDate: '2026-12-01',
+        emergencyContactName: 'Luis Morales',
+        emergencyContactRel: 'Uncle',
+        emergencyContactPhone: '614-555-0555',
+        activationMode: 'request_parent_signature',
+      }
+    );
+    expect(reqSign.status).toBe(200);
+    expect(reqSign.data.status).toBe('pending_review');
+    expect(reqSign.data.signingUrl).toContain('/sign/enrollment/');
+    const remoteChildId = reqSign.data.childId;
+    const token = reqSign.data.signingUrl.split('/sign/enrollment/')[1];
+
+    // 3. HARD LEGAL GATE: Admin CANNOT activate enrollment before Parent signs -> 422!
+    const blockedApprove = await t1.json<{ code?: string }>(
+      '/api/enrollment',
+      {
+        action: 'approve_enrollment',
+        childId: remoteChildId,
+        adminSignature: {
+          signedName: 'Hannah Reed',
+          signerTitle: 'Director',
+          signatureMethod: 'typed',
+          signatureData: { typedText: 'Hannah Reed', fontStyle: 'script' },
+          esignConsentAccepted: true,
+          reviewAcknowledged: true,
+        },
+      },
+      'PATCH'
+    );
+    expect(blockedApprove.status).toBe(422);
+    expect(blockedApprove.data.code).toBe('MISSING_PARENT_SIGNATURE');
+
+    // 4. Parent opens signing link and signs remotely
+    const signPage = await new TestClient().req(`/sign/enrollment/${token}`);
+    expect(signPage.status).toBe(200);
+    expect(await signPage.text()).toContain('Ezra E2E Morales');
+
+    const parentSignRes = await new TestClient().json<{ ok: boolean; documentHashSha256: string }>(
+      '/api/public/sign-enrollment',
+      {
+        token,
+        emergencyTransportAuthorized: false,
+        emergencyTransportDeclinedAction: 'Call Elena Morales at 614-555-0444 immediately',
+        parentSignature: {
+          signedName: 'Elena Morales',
+          signerRelationship: 'Mother',
+          signatureMethod: 'drawn',
+          signatureData: {
+            width: 560,
+            height: 160,
+            strokes: [[[15, 90], [95, 70], [180, 95]]],
+          },
+          esignConsentAccepted: true,
+          handbookAcknowledged: true,
+        },
+      }
+    );
+    expect(parentSignRes.status).toBe(200);
+    expect(parentSignRes.data.documentHashSha256).toMatch(/^[0-9a-f]{64}$/);
+
+    // Replaying single-use token MUST fail (400)
+    const replaySign = await new TestClient().json('/api/public/sign-enrollment', {
+      token,
+      emergencyTransportAuthorized: true,
+      parentSignature: {
+        signedName: 'Elena Morales',
+        signerRelationship: 'Mother',
+        signatureMethod: 'typed',
+        signatureData: { typedText: 'Elena Morales', fontStyle: 'script' },
+        esignConsentAccepted: true,
+        handbookAcknowledged: true,
+      },
+    });
+    expect(replaySign.status).toBe(400);
+
+    // 5. Now Director counter-signs -> activates enrollment (200)
+    const finalApprove = await t1.json<{ ok: boolean; certificatePath: string }>(
+      '/api/enrollment',
+      {
+        action: 'approve_enrollment',
+        childId: remoteChildId,
+        adminSignature: {
+          signedName: 'Hannah Reed',
+          signerTitle: 'Center Director',
+          signatureMethod: 'typed',
+          signatureData: { typedText: 'Hannah Reed', fontStyle: 'script' },
+          esignConsentAccepted: true,
+          reviewAcknowledged: true,
+        },
+      },
+      'PATCH'
+    );
+    expect(finalApprove.status).toBe(200);
+
+    // 6. Both Director & Primary Parent can view verified certificates; Tenant 2 gets 404
+    const dirCert = await t1.req(`/enrollment/certificate/${remoteChildId}`);
+    expect(dirCert.status).toBe(200);
+    const dirCertHtml = await dirCert.text();
+    expect(dirCertHtml).toContain('Cryptographically Verified');
+    expect(dirCertHtml).toContain(parentSignRes.data.documentHashSha256);
+
+    const parentCert = await parentClient.req(`/portal/enrollment-certificate/${childId}`);
+    expect(parentCert.status).toBe(200);
+    expect(await parentCert.text()).toContain('Cryptographically Verified');
+
+    const t2Cert = await t2.req(`/enrollment/certificate/${remoteChildId}`);
+    expect(t2Cert.status).toBe(404);
   });
 });

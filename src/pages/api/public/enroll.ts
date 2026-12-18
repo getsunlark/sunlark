@@ -2,38 +2,86 @@ import type { APIRoute } from 'astro';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '@/db';
-import { attendanceAgreements, authorizedPickups, children, families, organization, tenantSettings } from '@/db/schema';
+import {
+  attendanceAgreements,
+  authorizedPickups,
+  children,
+  enrollmentEnvelopes,
+  enrollmentSignatureEvents,
+  enrollmentSignatures,
+  families,
+  organization,
+  tenantSettings,
+} from '@/db/schema';
+import { normalizeUsPhone } from '@/lib/auth';
 import { sendTransactionalEmail } from '@/lib/email';
-import { DEFAULT_WEEKLY_SCHEDULE, todayIsoDate, type WeeklyScheduleMap } from '@/lib/rules';
+import {
+  buildEnrollmentSnapshot,
+  ENROLLMENT_DOCUMENT_VERSION,
+  escapeHtml,
+  ESIGN_DISCLOSURE_VERSION,
+  extractRequestAuditContext,
+  ParentSignatureInputSchema,
+  sha256Hex,
+} from '@/lib/enrollment-esign';
+import {
+  buildExtendedDetailsPayload,
+  buildWeeklyScheduleAndHours,
+  computeEnrollmentDates,
+  createSignatureRecordValues,
+  ExtendedEnrollmentFieldsSchema,
+} from '@/lib/enrollment-workflow';
+import { todayIsoDate } from '@/lib/rules';
 
-const PublicEnrollSchema = z.object({
-  orgSlug: z.string().min(2),
-  primaryGuardianName: z.string().min(2),
-  primaryPhone: z.string().min(7),
-  primaryEmail: z.string().email().optional().or(z.literal('')),
-  address: z.string().optional(),
-  paymentSource: z.enum(['private_pay', 'pfcc']),
-  pfccCaseNumber: z.string().optional(),
-  fullLegalName: z.string().min(2),
-  dob: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  ageGroup: z.enum(['infant', 'toddler', 'preschool', 'school_age']),
-  classroom: z.string().min(1),
-  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  allergies: z.string().optional(),
-  emergencyContactName: z.string().min(2),
-  emergencyContactRel: z.string().min(2),
-  emergencyContactPhone: z.string().min(7),
-  earliestDropOff: z.string().default('07:30'),
-  latestPickUp: z.string().default('17:30'),
-  saturdayCare: z.boolean().default(false),
-  eveningCareNeeded: z.boolean().default(false),
-});
+const PublicEnrollSchema = z
+  .object({
+    orgSlug: z.string().min(2),
+    primaryGuardianName: z.string().min(2),
+    primaryPhone: z.string().min(7),
+    primaryEmail: z.string().email().optional().or(z.literal('')),
+    address: z.string().optional(),
+    paymentSource: z.enum(['private_pay', 'pfcc']),
+    pfccCaseNumber: z.string().optional(),
+    fullLegalName: z.string().min(2),
+    dob: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    ageGroup: z.enum(['infant', 'toddler', 'preschool', 'school_age']),
+    classroom: z.string().min(1),
+    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    allergies: z.string().optional(),
+    emergencyContactName: z.string().min(2),
+    emergencyContactRel: z.string().min(2),
+    emergencyContactPhone: z.string().min(7),
+    earliestDropOff: z.string().default('07:30'),
+    latestPickUp: z.string().default('17:30'),
+    saturdayCare: z.boolean().default(false),
+    eveningCareNeeded: z.boolean().default(false),
+    ...ExtendedEnrollmentFieldsSchema,
+    parentSignature: ParentSignatureInputSchema,
+  })
+  .superRefine((val, ctx) => {
+    if (
+      val.emergencyTransportAuthorized === false &&
+      (!val.emergencyTransportDeclinedAction || val.emergencyTransportDeclinedAction.trim().length < 3)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['emergencyTransportDeclinedAction'],
+        message: 'Please specify the alternative emergency action when declining emergency transportation.',
+      });
+    }
+  });
 
 export const POST: APIRoute = async ({ request, locals }) => {
   try {
     const parsed = PublicEnrollSchema.safeParse(await request.json());
     if (!parsed.success) {
-      return Response.json({ error: 'Please complete all required application fields.' }, { status: 400 });
+      return Response.json(
+        {
+          error: parsed.error.issues[0]?.message || 'Please complete all required application and e-signature fields.',
+          details: parsed.error.flatten(),
+        },
+        { status: 400 }
+      );
     }
 
     const d = parsed.data;
@@ -41,27 +89,46 @@ export const POST: APIRoute = async ({ request, locals }) => {
     const [org] = await db.select().from(organization).where(eq(organization.slug, d.orgSlug)).limit(1);
     if (!org) return Response.json({ error: 'Daycare center not found.' }, { status: 404 });
 
+    const [settings] = await db
+      .select()
+      .from(tenantSettings)
+      .where(eq(tenantSettings.organizationId, org.id))
+      .limit(1);
+
     const now = new Date().toISOString();
-    const today = todayIsoDate();
+    const today = todayIsoDate(settings?.timezone || 'America/New_York');
     const familyId = crypto.randomUUID();
     const childId = crypto.randomUUID();
+    const envelopeId = crypto.randomUUID();
+    const { ipAddress, userAgent } = extractRequestAuditContext(request);
 
     // Generate random 4-digit temporary PIN (admin can customize on approval)
     const pinBytes = new Uint16Array(1);
     crypto.getRandomValues(pinBytes);
     const randomPin = String(1000 + (pinBytes[0] % 9000));
 
-    const startDt = new Date(`${d.startDate}T00:00:00`);
-    startDt.setDate(startDt.getDate() + 30);
+    const { immunizationDueDate, annualReviewDate } = computeEnrollmentDates(d.startDate, 'pending_30d');
+    const extendedDetails = buildExtendedDetailsPayload(d);
+    const { schedule, weeklyScheduledHours } = buildWeeklyScheduleAndHours({
+      earliestDropOff: d.earliestDropOff,
+      latestPickUp: d.latestPickUp,
+      saturdayCare: d.saturdayCare,
+      weeklySchedule: d.weeklySchedule,
+    });
 
     await db.insert(families).values({
       id: familyId,
       organizationId: org.id,
       linkedUserId: null,
       primaryGuardianName: d.primaryGuardianName,
-      primaryRelationship: 'Parent / Guardian',
+      primaryRelationship: d.primaryRelationship || 'Parent / Guardian',
       primaryPhone: d.primaryPhone,
+      cellPhone: d.cellPhone || null,
       primaryEmail: d.primaryEmail || null,
+      normalizedPhone: normalizeUsPhone(d.primaryPhone),
+      normalizedEmail: d.primaryEmail ? d.primaryEmail.trim().toLowerCase() : null,
+      secondaryGuardianName: d.secondaryGuardianName || null,
+      secondaryPhone: d.secondaryPhone || null,
       address: d.address || null,
       paymentSource: d.paymentSource,
       billingFrequency: 'weekly',
@@ -77,28 +144,36 @@ export const POST: APIRoute = async ({ request, locals }) => {
       organizationId: org.id,
       familyId,
       fullLegalName: d.fullLegalName,
+      preferredName: d.preferredName || null,
       dob: d.dob,
       ageGroup: d.ageGroup,
       classroom: d.classroom,
       startDate: d.startDate,
       allergies: d.allergies || 'None known',
-      hasHealthPlan: false,
+      chronicConditions: d.chronicConditions || null,
+      hasHealthPlan: Boolean(d.hasHealthPlan),
       immunizationStatus: 'pending_30d',
-      immunizationDueDate: startDt.toISOString().slice(0, 10),
-      emergencyTransportAuthorized: true,
+      immunizationDueDate,
+      emergencyTransportAuthorized: d.emergencyTransportAuthorized,
+      emergencyTransportDeclinedAction:
+        d.emergencyTransportAuthorized ? null : d.emergencyTransportDeclinedAction?.trim() || null,
       eveningCareNeeded: d.eveningCareNeeded,
+      schoolName: d.schoolName || null,
+      schoolGrade: d.schoolGrade || null,
+      enrollmentDetailsJson: extendedDetails ? JSON.stringify(extendedDetails) : null,
+      annualReviewDate,
       late60MinStrikes: 0,
       status: 'pending_review',
       createdAt: now,
     });
 
-    await db.insert(authorizedPickups).values([
+    const pickupRows = [
       {
         id: crypto.randomUUID(),
         organizationId: org.id,
         childId,
         fullName: d.primaryGuardianName,
-        relationship: 'Parent / Guardian',
+        relationship: d.primaryRelationship || 'Parent / Guardian',
         phone: d.primaryPhone,
         isEmergencyContact: false,
         isRestricted: false,
@@ -115,15 +190,20 @@ export const POST: APIRoute = async ({ request, locals }) => {
         isRestricted: false,
         notes: 'Nonparent emergency contact',
       },
-    ]);
+      ...(d.additionalPickups ?? []).map((p) => ({
+        id: crypto.randomUUID(),
+        organizationId: org.id,
+        childId,
+        fullName: p.fullName,
+        relationship: p.relationship,
+        phone: p.phone,
+        isEmergencyContact: false,
+        isRestricted: false,
+        notes: 'Authorized pickup from enrollment application',
+      })),
+    ];
 
-    const schedule: WeeklyScheduleMap = structuredClone(DEFAULT_WEEKLY_SCHEDULE);
-    for (const day of ['mon', 'tue', 'wed', 'thu', 'fri'] as const) {
-      schedule[day] = { attending: true, earliest: d.earliestDropOff, latest: d.latestPickUp };
-    }
-    schedule.sat = d.saturdayCare
-      ? { attending: true, earliest: d.earliestDropOff, latest: d.latestPickUp }
-      : { attending: false, earliest: '', latest: '' };
+    await db.insert(authorizedPickups).values(pickupRows);
 
     await db.insert(attendanceAgreements).values({
       id: crypto.randomUUID(),
@@ -131,9 +211,9 @@ export const POST: APIRoute = async ({ request, locals }) => {
       childId,
       agreementType: 'initial',
       effectiveDate: d.startDate,
-      weeklyScheduledHours: d.saturdayCare ? 48 : 40,
+      weeklyScheduledHours,
       scheduleJson: JSON.stringify(schedule),
-      parentSignedName: d.primaryGuardianName,
+      parentSignedName: d.parentSignature.signedName.trim(),
       parentSignedAt: today,
       adminSignedName: null,
       adminSignedAt: null,
@@ -141,11 +221,166 @@ export const POST: APIRoute = async ({ request, locals }) => {
       createdAt: now,
     });
 
-    const [settings] = await db
-      .select()
-      .from(tenantSettings)
-      .where(eq(tenantSettings.organizationId, org.id))
-      .limit(1);
+    const documentSnapshotJson = buildEnrollmentSnapshot({
+      organization: {
+        id: org.id,
+        name: org.name,
+        legalName: settings?.legalName,
+        licenseNumber: settings?.licenseNumber,
+        stateCode: settings?.stateCode,
+        address: settings?.address,
+        phone: settings?.phone,
+      },
+      child: {
+        id: childId,
+        fullLegalName: d.fullLegalName,
+        preferredName: d.preferredName,
+        dob: d.dob,
+        ageGroup: d.ageGroup,
+        classroom: d.classroom,
+        startDate: d.startDate,
+        schoolName: d.schoolName,
+        schoolGrade: d.schoolGrade,
+        allergies: d.allergies || 'None known',
+        chronicConditions: d.chronicConditions,
+        hasHealthPlan: Boolean(d.hasHealthPlan),
+        immunizationStatus: 'pending_30d',
+        emergencyTransportAuthorized: d.emergencyTransportAuthorized,
+        emergencyTransportDeclinedAction:
+          d.emergencyTransportAuthorized ? null : d.emergencyTransportDeclinedAction?.trim() || null,
+        eveningCareNeeded: d.eveningCareNeeded,
+      },
+      family: {
+        id: familyId,
+        primaryGuardianName: d.primaryGuardianName,
+        primaryRelationship: d.primaryRelationship || 'Parent / Guardian',
+        primaryPhone: d.primaryPhone,
+        cellPhone: d.cellPhone,
+        primaryEmail: d.primaryEmail || null,
+        secondaryGuardianName: d.secondaryGuardianName,
+        secondaryPhone: d.secondaryPhone,
+        address: d.address,
+        paymentSource: d.paymentSource,
+        pfccCaseNumber: d.paymentSource === 'pfcc' ? d.pfccCaseNumber || null : null,
+        pfccWeeklyCopayCents: 0,
+      },
+      pickups: pickupRows,
+      schedule,
+      effectiveDate: d.startDate,
+      weeklyScheduledHours,
+      extendedDetails,
+    });
+    const documentHashSha256 = await sha256Hex(documentSnapshotJson);
+
+    await db.insert(enrollmentEnvelopes).values({
+      id: envelopeId,
+      organizationId: org.id,
+      childId,
+      familyId,
+      status: 'awaiting_admin',
+      documentVersion: ENROLLMENT_DOCUMENT_VERSION,
+      disclosureVersion: ESIGN_DISCLOSURE_VERSION,
+      documentSnapshotJson,
+      documentHashSha256,
+      parentSignTokenHash: null,
+      parentSignTokenExpiresAt: null,
+      sourceDocumentId: null,
+      extractionMethod: d.extractionMethod || null,
+      fileChecklistJson: null,
+      parentSignedAt: now,
+      adminSignedAt: null,
+      completedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const parentSigValues = await createSignatureRecordValues({
+      organizationId: org.id,
+      envelopeId,
+      childId,
+      signerRole: 'parent',
+      signerUserId: null,
+      signerEmail: d.primaryEmail || null,
+      signerPhone: d.primaryPhone,
+      documentHashSha256,
+      emergencyTransportAuthorized: d.emergencyTransportAuthorized,
+      ipAddress,
+      userAgent,
+      signedAt: now,
+      input: d.parentSignature,
+    });
+    await db.insert(enrollmentSignatures).values(parentSigValues);
+
+    const events = [
+      {
+        id: crypto.randomUUID(),
+        organizationId: org.id,
+        envelopeId,
+        childId,
+        eventType: 'envelope_created' as const,
+        actorRole: 'system' as const,
+        actorName: 'Online Intake Portal',
+        actorUserId: null,
+        ipAddress,
+        userAgent,
+        documentHashSha256,
+        metadataJson: null,
+        createdAt: now,
+      },
+      ...(d.extractionMethod
+        ? [
+            {
+              id: crypto.randomUUID(),
+              organizationId: org.id,
+              envelopeId,
+              childId,
+              eventType: 'document_extracted' as const,
+              actorRole: 'parent' as const,
+              actorName: d.primaryGuardianName,
+              actorUserId: null,
+              ipAddress,
+              userAgent,
+              documentHashSha256,
+              metadataJson: JSON.stringify({ extractionMethod: d.extractionMethod }),
+              createdAt: now,
+            },
+          ]
+        : []),
+      {
+        id: crypto.randomUUID(),
+        organizationId: org.id,
+        envelopeId,
+        childId,
+        eventType: 'esign_consent_accepted' as const,
+        actorRole: 'parent' as const,
+        actorName: d.parentSignature.signedName,
+        actorUserId: null,
+        ipAddress,
+        userAgent,
+        documentHashSha256,
+        metadataJson: JSON.stringify({ disclosureVersion: ESIGN_DISCLOSURE_VERSION }),
+        createdAt: now,
+      },
+      {
+        id: crypto.randomUUID(),
+        organizationId: org.id,
+        envelopeId,
+        childId,
+        eventType: 'parent_signed' as const,
+        actorRole: 'parent' as const,
+        actorName: d.parentSignature.signedName,
+        actorUserId: null,
+        ipAddress,
+        userAgent,
+        documentHashSha256,
+        metadataJson: JSON.stringify({
+          signatureId: parentSigValues.id,
+          signatureMethod: parentSigValues.signatureMethod,
+        }),
+        createdAt: now,
+      },
+    ];
+    await db.insert(enrollmentSignatureEvents).values(events);
 
     const centerName = settings?.legalName || org.name;
     if (d.primaryEmail) {
@@ -153,22 +388,27 @@ export const POST: APIRoute = async ({ request, locals }) => {
         to: d.primaryEmail,
         replyTo: settings?.email || undefined,
         fromName: centerName,
-        subject: `Enrollment Application Received — ${centerName}`,
-        text: `Hi ${d.primaryGuardianName}, we received your enrollment application for ${d.fullLegalName} (requested start ${d.startDate}). Our administrator will review and reach out shortly!`,
-        html: `<div style="font-family:system-ui,sans-serif;max-width:560px;margin:auto;color:#292238"><h2 style="color:#34104f">Enrollment Application Received</h2><p>Hi <strong>${d.primaryGuardianName}</strong>,</p><p>Thank you for applying to <strong>${centerName}</strong> for <strong>${d.fullLegalName}</strong> (requested start date: ${d.startDate}). Our administrator will review your application and contact you shortly.</p></div>`,
+        subject: `Signed Enrollment Application Received — ${centerName}`,
+        text: `Hi ${d.primaryGuardianName}, we received your e-signed enrollment application for ${d.fullLegalName} (requested start ${d.startDate}). Verification SHA-256: ${documentHashSha256}. Our administrator will counter-sign and reach out shortly.`,
+        html: `<div style="font-family:system-ui,sans-serif;max-width:560px;margin:auto;color:#14262B"><h2 style="color:#0F4C5C">Signed Enrollment Application Received</h2><p>Hi <strong>${escapeHtml(d.primaryGuardianName)}</strong>,</p><p>Thank you for applying to <strong>${escapeHtml(centerName)}</strong> for <strong>${escapeHtml(d.fullLegalName)}</strong> (requested start date: ${escapeHtml(d.startDate)}).</p><p style="font-size:12px;color:#4B6066">Your ESIGN / UETA electronic signature was recorded on ${escapeHtml(now)}.<br/>Document Verification SHA-256: <code>${escapeHtml(documentHashSha256)}</code></p><p>Our administrator will review, counter-sign, and activate enrollment shortly.</p></div>`,
       });
     }
     if (settings?.email) {
       await sendTransactionalEmail(locals.runtime.env, {
         to: settings.email,
         fromName: centerName,
-        subject: `New Online Enrollment: ${d.fullLegalName}`,
-        text: `A new online enrollment application was submitted by ${d.primaryGuardianName} (${d.primaryPhone}) for ${d.fullLegalName} (${d.classroom}). Review and approve it in your Enrollment dashboard.`,
-        html: `<p>New online enrollment submitted by <strong>${d.primaryGuardianName}</strong> (${d.primaryPhone}) for <strong>${d.fullLegalName}</strong> (${d.classroom}). Review and approve it on your Enrollment page.</p>`,
+        subject: `New E-Signed Enrollment Ready for Counter-Signature: ${d.fullLegalName}`,
+        text: `A new e-signed enrollment application was submitted by ${d.primaryGuardianName} (${d.primaryPhone}) for ${d.fullLegalName} (${d.classroom}). Review and counter-sign it in your Enrollment dashboard to activate.`,
+        html: `<p>New e-signed enrollment submitted by <strong>${escapeHtml(d.primaryGuardianName)}</strong> (${escapeHtml(d.primaryPhone)}) for <strong>${escapeHtml(d.fullLegalName)}</strong> (${escapeHtml(d.classroom)}). Review and counter-sign on your Enrollment page to activate care.</p>`,
       });
     }
 
-    return Response.json({ ok: true, applicationId: childId });
+    return Response.json({
+      ok: true,
+      applicationId: childId,
+      envelopeId,
+      documentHashSha256,
+    });
   } catch (err) {
     console.error('Public enrollment error:', err);
     return Response.json({ error: 'Unable to submit application.' }, { status: 500 });

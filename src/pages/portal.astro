@@ -10,6 +10,7 @@ import {
   careLogReactions,
   children,
   dailyCareLogs,
+  enrollmentEnvelopes,
   familyMembers,
   familyMessages,
   invoices,
@@ -61,6 +62,7 @@ const [
   recentCareLogs,
   invitedFamilyMembers,
   recentMessagesDesc,
+  familyEnvelopes,
 ] =
   family && parentScoped
     ? await Promise.all([
@@ -144,8 +146,21 @@ const [
               .orderBy(desc(familyMessages.createdAt))
               .limit(60)
           : Promise.resolve([]),
+        canManageFamily && childIds.length > 0
+          ? parentScoped
+              .read('enrollment_envelopes')
+              .select()
+              .from(enrollmentEnvelopes)
+              .where(
+                and(
+                  eq(enrollmentEnvelopes.organizationId, org.id),
+                  inArray(enrollmentEnvelopes.childId, childIds)
+                )
+              )
+              .orderBy(desc(enrollmentEnvelopes.createdAt))
+          : Promise.resolve([]),
       ])
-    : [[], [], [], [], [], [], [], [], []];
+    : [[], [], [], [], [], [], [], [], [], []];
 
 const recentMessages = [...recentMessagesDesc].reverse();
 
@@ -213,6 +228,12 @@ const careCategoryMeta: Record<
 };
 
 const agrMap = new Map(agreements.map((a) => [a.childId, a]));
+const envelopeByChild = new Map<string, (typeof familyEnvelopes)[number]>();
+for (const env of familyEnvelopes) {
+  if (!envelopeByChild.has(env.childId)) {
+    envelopeByChild.set(env.childId, env);
+  }
+}
 const childMap = new Map(familyChildren.map((c) => [c.id, c]));
 const openBalanceCents = familyInvoices.reduce((s, i) => s + Math.max(0, i.totalCents - i.paidCents), 0);
 
@@ -1036,11 +1057,22 @@ const strikeMins = settings?.lateStrikeMinutes ?? 60;
         {familyChildren.map((child) => {
           const agr = agrMap.get(child.id);
           const sched = agr ? (JSON.parse(agr.scheduleJson) as WeeklyScheduleMap) : null;
+          const env = envelopeByChild.get(child.id);
           return (
             <div class="sl-card p-5">
-              <div class="flex items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
                 <h2 class="text-lg font-extrabold text-sl-primary">{child.fullLegalName}</h2>
-                <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-sl-infant text-sl-primary">{child.classroom}</span>
+                <div class="flex items-center gap-2">
+                  <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-sl-infant text-sl-primary">{child.classroom}</span>
+                  {env && (env.status === 'completed' || env.status === 'awaiting_admin') && (
+                    <a
+                      href={`/portal/enrollment-certificate/${child.id}`}
+                      class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-900 hover:bg-emerald-100"
+                    >
+                      View Signed Enrollment Certificate
+                    </a>
+                  )}
+                </div>
               </div>
               <p class="text-xs text-sl-muted mt-1">Allergies on file: <strong>{child.allergies || 'None'}</strong></p>
 
@@ -1071,7 +1103,7 @@ const strikeMins = settings?.lateStrikeMinutes ?? 60;
                   entityType="child"
                   entityId={child.id}
                   title="Shot Records &amp; Child Documents"
-                  allowedCategories={['shot_record', 'health_plan_01236', 'custody_order', 'attendance_agreement', 'other']}
+                  allowedCategories={['enrollment_application', 'shot_record', 'health_plan_01236', 'custody_order', 'attendance_agreement', 'other']}
                   canDelete={false}
                 />
               </div>

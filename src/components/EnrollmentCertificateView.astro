@@ -1,0 +1,379 @@
+---
+import type {
+  EnrollmentEnvelopeRow,
+  EnrollmentSignatureEventRow,
+  EnrollmentSignatureRow,
+} from '@/db/enrollment-esign-schema';
+import {
+  AdminFileChecklistSchema,
+  type CertificateVerificationResult,
+  parseTypedSignatureText,
+  renderSignatureSvgPaths,
+} from '@/lib/enrollment-esign';
+import { formatTime12h, type WeeklyScheduleMap } from '@/lib/rules';
+
+export interface Props {
+  envelope: EnrollmentEnvelopeRow;
+  signatures: EnrollmentSignatureRow[];
+  events: EnrollmentSignatureEventRow[];
+  verification: CertificateVerificationResult;
+  backHref: string;
+  backLabel: string;
+}
+
+const { envelope, signatures, events, verification, backHref, backLabel } = Astro.props;
+
+interface SnapshotShape {
+  documentVersion?: string;
+  disclosureVersion?: string;
+  center?: {
+    name?: string;
+    licenseNumber?: string;
+    stateCode?: string;
+    address?: string;
+    phone?: string;
+  };
+  child?: {
+    fullLegalName?: string;
+    preferredName?: string | null;
+    dob?: string;
+    ageGroup?: string;
+    classroom?: string;
+    startDate?: string;
+    schoolName?: string | null;
+    schoolGrade?: string | null;
+    allergies?: string | null;
+    chronicConditions?: string | null;
+    hasHealthPlan?: boolean;
+    immunizationStatus?: string;
+    emergencyTransportAuthorized?: boolean;
+    emergencyTransportDeclinedAction?: string | null;
+    eveningCareNeeded?: boolean;
+  };
+  family?: {
+    primaryGuardianName?: string;
+    primaryRelationship?: string;
+    primaryPhone?: string;
+    cellPhone?: string | null;
+    primaryEmail?: string | null;
+    secondaryGuardianName?: string | null;
+    secondaryPhone?: string | null;
+    address?: string | null;
+    paymentSource?: string;
+    pfccCaseNumber?: string | null;
+    pfccWeeklyCopayCents?: number;
+  };
+  authorizedPickupsAndEmergencyContacts?: Array<{
+    fullName: string;
+    relationship: string;
+    phone: string;
+    isEmergencyContact: boolean;
+    isRestricted?: boolean;
+  }>;
+  attendanceAgreement?: {
+    effectiveDate?: string;
+    weeklyScheduledHours?: number;
+    schedule?: WeeklyScheduleMap;
+  };
+}
+
+let snapshot: SnapshotShape = {};
+try {
+  snapshot = JSON.parse(envelope.documentSnapshotJson) as SnapshotShape;
+} catch {
+  snapshot = {};
+}
+
+const parentSig = signatures.find((s) => s.signerRole === 'parent');
+const adminSig = signatures.find((s) => s.signerRole === 'administrator');
+const checklist = (() => {
+  if (!envelope.fileChecklistJson) return null;
+  try {
+    const parsed = AdminFileChecklistSchema.safeParse(JSON.parse(envelope.fileChecklistJson));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+})();
+
+const schedule = snapshot.attendanceAgreement?.schedule;
+---
+
+<div class="max-w-4xl mx-auto space-y-6">
+  <!-- Screen-only action bar -->
+  <div class="no-print flex flex-wrap items-center justify-between gap-3">
+    <a href={backHref} class="sl-btn-outline text-xs sm:text-sm px-3.5">← {backLabel}</a>
+    <button
+      type="button"
+      id="btn-print-certificate"
+      class="sl-btn-primary text-xs sm:text-sm px-4"
+    >
+      🖨 Print / Save Signed PDF
+    </button>
+  </div>
+
+  <!-- Certificate Header & Verification Banner -->
+  <section class="sl-card p-6 sm:p-8 border-2 border-sl-primary/30 space-y-5">
+    <div class="flex flex-wrap items-start justify-between gap-4 border-b border-sl-line pb-4">
+      <div>
+        <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">
+          Executed Enrollment Record &amp; ESIGN Audit Certificate
+        </p>
+        <h1 class="text-2xl sm:text-3xl font-extrabold text-sl-primary mt-0.5">
+          {snapshot.child?.fullLegalName || 'Child Enrollment'}
+        </h1>
+        <p class="text-xs text-sl-muted mt-1">
+          {snapshot.center?.name} · License #{snapshot.center?.licenseNumber || 'On File'} · Form {envelope.documentVersion} · Disclosure {envelope.disclosureVersion}
+        </p>
+      </div>
+
+      {verification.isLegallyExecuted ? (
+        <div class="px-3.5 py-2 rounded-xl bg-emerald-50 border-2 border-emerald-300 text-emerald-950 text-xs font-extrabold">
+          ✓ Cryptographically Verified · Legally Executed
+        </div>
+      ) : (
+        <div class="px-3.5 py-2 rounded-xl bg-amber-50 border-2 border-amber-300 text-amber-950 text-xs font-extrabold">
+          {envelope.status === 'awaiting_admin'
+            ? 'Pending Administrator Counter-Signature'
+            : envelope.status === 'awaiting_parent'
+              ? 'Pending Parent E-Signature'
+              : 'Verification Incomplete'}
+        </div>
+      )}
+    </div>
+
+    <!-- Cryptographic Hash & Envelope Metadata -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+      <div class="p-3 rounded-xl bg-sl-canvas border border-sl-line">
+        <div class="font-bold text-sl-muted uppercase text-[10px]">Document Snapshot SHA-256</div>
+        <div class="sl-mono text-[11px] text-sl-primary break-all mt-1">{envelope.documentHashSha256}</div>
+      </div>
+      <div class="p-3 rounded-xl bg-sl-canvas border border-sl-line space-y-1">
+        <div>
+          <span class="text-sl-muted">Envelope ID:</span>{' '}
+          <code class="sl-mono text-[11px] text-sl-primary">{envelope.id}</code>
+        </div>
+        <div>
+          <span class="text-sl-muted">Hash Integrity:</span>{' '}
+          <strong class={verification.isDocumentHashValid ? 'text-emerald-800' : 'text-red-700'}>
+            {verification.isDocumentHashValid ? 'Verified Match ✓' : 'Mismatch ✗'}
+          </strong>
+          {envelope.extractionMethod && (
+            <span class="ml-2 text-sl-muted">· Extracted via {envelope.extractionMethod}</span>
+          )}
+        </div>
+      </div>
+    </div>
+
+    <!-- Immutable Snapshot Summary -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+      <div class="p-4 rounded-xl bg-sl-canvas/70 border border-sl-line space-y-1.5">
+        <h2 class="text-xs font-extrabold uppercase tracking-wider text-sl-accent">1. Scholar &amp; Health Summary</h2>
+        <div><strong>Legal Name:</strong> {snapshot.child?.fullLegalName}</div>
+        {snapshot.child?.preferredName && <div><strong>Preferred Name:</strong> {snapshot.child.preferredName}</div>}
+        <div><strong>DOB:</strong> {snapshot.child?.dob} · <strong>Classroom:</strong> {snapshot.child?.classroom}</div>
+        <div><strong>Start Date:</strong> {snapshot.child?.startDate} · <strong>Immunizations:</strong> {snapshot.child?.immunizationStatus}</div>
+        {snapshot.child?.schoolName && (
+          <div><strong>School:</strong> {snapshot.child.schoolName} {snapshot.child.schoolGrade ? `(${snapshot.child.schoolGrade})` : ''}</div>
+        )}
+        <div><strong>Allergies:</strong> {snapshot.child?.allergies || 'None known'}</div>
+        {snapshot.child?.chronicConditions && (
+          <div><strong>Chronic Conditions:</strong> {snapshot.child.chronicConditions}</div>
+        )}
+        <div class="pt-1">
+          <strong>Emergency Transportation:</strong>{' '}
+          {snapshot.child?.emergencyTransportAuthorized ? (
+            <span class="text-emerald-800 font-bold">Authorized ✓</span>
+          ) : (
+            <span class="text-red-800 font-bold">
+              Declined — {snapshot.child?.emergencyTransportDeclinedAction || 'See instructions'}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div class="p-4 rounded-xl bg-sl-canvas/70 border border-sl-line space-y-1.5">
+        <h2 class="text-xs font-extrabold uppercase tracking-wider text-sl-accent">2. Family, Payment &amp; Pickups</h2>
+        <div>
+          <strong>Primary Guardian:</strong> {snapshot.family?.primaryGuardianName} ({snapshot.family?.primaryRelationship})
+        </div>
+        <div>
+          <strong>Phone:</strong> {snapshot.family?.primaryPhone}
+          {snapshot.family?.cellPhone && <> · <strong>Cell:</strong> {snapshot.family.cellPhone}</>}
+        </div>
+        {snapshot.family?.primaryEmail && <div><strong>Email:</strong> {snapshot.family.primaryEmail}</div>}
+        {snapshot.family?.address && <div><strong>Address:</strong> {snapshot.family.address}</div>}
+        {snapshot.family?.secondaryGuardianName && (
+          <div>
+            <strong>Second Guardian:</strong> {snapshot.family.secondaryGuardianName} ({snapshot.family.secondaryPhone || '—'})
+          </div>
+        )}
+        <div>
+          <strong>Payment Source:</strong>{' '}
+          {snapshot.family?.paymentSource === 'pfcc'
+            ? `PFCC / Subsidy ${snapshot.family.pfccCaseNumber ? `(Case #${snapshot.family.pfccCaseNumber})` : ''}`
+            : 'Private Pay'}
+        </div>
+        <div class="pt-1">
+          <strong>Authorized Pickups &amp; Emergency Contacts:</strong>
+          <ul class="list-disc pl-4 mt-0.5 space-y-0.5">
+            {(snapshot.authorizedPickupsAndEmergencyContacts ?? []).map((p) => (
+              <li>
+                {p.fullName} ({p.relationship}) — {p.phone}
+                {p.isEmergencyContact ? ' [Emergency Contact]' : ''}
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- Approved Weekly Schedule -->
+    {schedule && (
+      <div class="p-4 rounded-xl bg-sl-canvas/50 border border-sl-line">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs mb-2">
+          <strong class="text-sl-primary uppercase tracking-wider text-[11px]">
+            Signed Attendance Days &amp; Hours Agreement (Effective {snapshot.attendanceAgreement?.effectiveDate})
+          </strong>
+          <span class="text-sl-muted">{snapshot.attendanceAgreement?.weeklyScheduledHours ?? 40} hrs/wk</span>
+        </div>
+        <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5 text-[11px] text-center">
+          {(['mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const).map((day) => (
+            <div class:list={['rounded-lg p-1.5 border', schedule[day]?.attending ? 'bg-white border-sl-line' : 'bg-gray-50 border-gray-200 text-gray-400']}>
+              <div class="font-extrabold uppercase">{day}</div>
+              {schedule[day]?.attending ? (
+                <div class="mt-0.5 leading-tight">
+                  {formatTime12h(schedule[day].earliest).replace(' ', '')}
+                  <br />
+                  {formatTime12h(schedule[day].latest).replace(' ', '')}
+                </div>
+              ) : (
+                <div class="mt-1">Off</div>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    )}
+
+    <!-- Side-by-Side Signatures -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+      {[
+        { title: 'Parent / Legal Guardian Signature', sig: parentSig },
+        { title: 'Administrator / Designee Counter-Signature', sig: adminSig },
+      ].map(({ title, sig }) => {
+        const svg = sig && sig.signatureMethod === 'drawn' ? renderSignatureSvgPaths(sig.signatureData) : null;
+        const typedText = sig && sig.signatureMethod === 'typed' ? parseTypedSignatureText(sig.signatureData) : null;
+        return (
+          <div class="p-4 rounded-xl bg-white border-2 border-sl-line space-y-2.5 text-xs">
+            <div class="flex items-center justify-between gap-2 border-b border-sl-line pb-2">
+              <span class="font-extrabold text-sl-primary">{title}</span>
+              {sig ? (
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-900">
+                  Signed ✓
+                </span>
+              ) : (
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-900">
+                  Pending
+                </span>
+              )}
+            </div>
+
+            {sig ? (
+              <>
+                <div class="rounded-lg border border-dashed border-sl-line bg-sl-canvas/50 p-3 min-h-[76px] flex items-center justify-center">
+                  {svg ? (
+                    <svg
+                      viewBox={`0 0 ${svg.width} ${svg.height}`}
+                      class="w-full max-h-[84px]"
+                      aria-label={`Drawn signature for ${sig.signedName}`}
+                    >
+                      {svg.paths.map((d) => (
+                        <path d={d} fill="none" stroke="#0F4C5C" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+                      ))}
+                    </svg>
+                  ) : (
+                    <span
+                      class="text-2xl text-sl-primary"
+                      style="font-family: 'Brush Script MT', 'Segoe Script', 'Apple Chancery', cursive;"
+                    >
+                      {typedText || sig.signedName}
+                    </span>
+                  )}
+                </div>
+
+                <div class="space-y-1 text-[11px]">
+                  <div><strong>Signed Name:</strong> {sig.signedName} ({sig.signerRelationshipOrTitle})</div>
+                  <div><strong>Timestamp (UTC):</strong> <span class="sl-mono">{sig.signedAt}</span></div>
+                  <div><strong>IP Address:</strong> <span class="sl-mono">{sig.ipAddress}</span> · <strong>Method:</strong> {sig.signatureMethod}</div>
+                  <div><strong>ESIGN Consent:</strong> {sig.esignConsentAccepted ? `Accepted (${sig.esignConsentVersion})` : 'No'}</div>
+                  <div class="text-sl-muted"><strong>Attestation:</strong> {sig.attestationText}</div>
+                  <div>
+                    <strong>Signature Seal SHA-256:</strong>{' '}
+                    <code class="sl-mono text-[10px] break-all text-sl-primary">{sig.signatureSealSha256}</code>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <p class="text-sl-muted italic py-6 text-center">Awaiting signature.</p>
+            )}
+          </div>
+        );
+      })}
+    </div>
+
+    <!-- Section 12 File Checklist -->
+    {checklist && (
+      <div class="p-4 rounded-xl bg-sl-canvas/60 border border-sl-line text-xs">
+        <div class="font-extrabold text-sl-primary uppercase tracking-wider text-[11px] mb-2">
+          Section 12 Administrator File Checklist
+        </div>
+        <div class="flex flex-wrap gap-3">
+          <span>{checklist.attendanceAgreement ? '☑' : '☐'} Attendance agreement</span>
+          <span>{checklist.handbookNotice ? '☑' : '☐'} Handbook / notice</span>
+          <span>{checklist.healthPlanIfNeeded ? '☑' : '☐'} Health plan if needed</span>
+          <span>{checklist.approvedPickupsVerified ? '☑' : '☐'} Approved pickups verified</span>
+          <span>{checklist.feeAgreement ? '☑' : '☐'} Fee agreement</span>
+          {checklist.otherNotes && <span>Other: <strong>{checklist.otherNotes}</strong></span>}
+        </div>
+      </div>
+    )}
+
+    <!-- Chronological Audit Trail -->
+    <div class="pt-2">
+      <h2 class="text-xs font-extrabold uppercase tracking-wider text-sl-accent mb-2">
+        Chronological ESIGN Audit Trail ({events.length} Events)
+      </h2>
+      <div class="sl-table-wrap rounded-xl border border-sl-line">
+        <table class="w-full text-left text-[11px]">
+          <thead class="bg-sl-canvas border-b border-sl-line text-sl-primary">
+            <tr>
+              <th class="py-2 px-3 font-extrabold">UTC Timestamp</th>
+              <th class="py-2 px-3 font-extrabold">Event</th>
+              <th class="py-2 px-3 font-extrabold">Actor</th>
+              <th class="py-2 px-3 font-extrabold">IP Address</th>
+              <th class="py-2 px-3 font-extrabold">Document Hash</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-sl-line bg-white">
+            {events.map((ev) => (
+              <tr>
+                <td class="py-2 px-3 sl-mono whitespace-nowrap">{ev.createdAt}</td>
+                <td class="py-2 px-3 font-bold text-sl-primary">{ev.eventType}</td>
+                <td class="py-2 px-3">{ev.actorName} ({ev.actorRole})</td>
+                <td class="py-2 px-3 sl-mono">{ev.ipAddress}</td>
+                <td class="py-2 px-3 sl-mono text-sl-muted">{ev.documentHashSha256.slice(0, 16)}…</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+  document.getElementById('btn-print-certificate')?.addEventListener('click', () => {
+    window.print();
+  });
+</script>

@@ -1,10 +1,13 @@
 ---
 import { eq } from 'drizzle-orm';
 import AppLayout from '@/layouts/AppLayout.astro';
+import EnrollmentDocumentUpload from '@/components/EnrollmentDocumentUpload.astro';
+import SignaturePad from '@/components/SignaturePad.astro';
 import { getDb } from '@/db';
 import { organization, tenantSettings } from '@/db/schema';
 import { resolveTenantAccent } from '@/lib/brand';
 import { resolveTenantCompliance } from '@/lib/compliance';
+import { PARENT_ATTESTATION_TEXT } from '@/lib/enrollment-esign';
 import { todayIsoDate } from '@/lib/rules';
 
 const { slug } = Astro.params;
@@ -23,6 +26,7 @@ const compliance = resolveTenantCompliance(settings);
 const pack = compliance.pack;
 const classrooms = compliance.classrooms;
 const today = todayIsoDate(compliance.timezone);
+const centerName = settings?.legalName || org.name;
 ---
 
 <AppLayout title={`Enroll at ${org.name}`} fullScreen={true} pwaMode="none">
@@ -32,10 +36,16 @@ const today = todayIsoDate(compliance.timezone);
         <img src={settings?.logoUrl || '/assets/sunlark-icon.svg'} alt={org.name} class="h-16 w-auto rounded-xl object-contain" />
         <div>
           <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">Online Child Enrollment Application ({pack.forms.enrollment})</p>
-          <h1 style={`color: ${resolveTenantAccent(settings?.primaryColor)}`} class="text-2xl font-extrabold text-sl-primary">{settings?.legalName || org.name}</h1>
+          <h1 style={`color: ${resolveTenantAccent(settings?.primaryColor)}`} class="text-2xl font-extrabold text-sl-primary">{centerName}</h1>
           <p class="text-xs text-sl-muted">{settings?.address} {settings?.phone && `· ${settings.phone}`} · License #{settings?.licenseNumber}</p>
         </div>
       </div>
+
+      <EnrollmentDocumentUpload
+        endpoint="/api/public/extract-enrollment"
+        orgSlug={org.slug}
+        formSelector="#pub-enroll-form"
+      />
 
       <div id="pub-msg" class="hidden mb-5 p-4 rounded-xl text-sm font-bold"></div>
 
@@ -48,6 +58,10 @@ const today = todayIsoDate(compliance.timezone);
             <div>
               <label class="block text-xs font-bold text-sl-muted mb-1">Child's Full Legal Name *</label>
               <input name="fullLegalName" required class="sl-input" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Preferred Name (optional)</label>
+              <input name="preferredName" class="sl-input" />
             </div>
             <div>
               <label class="block text-xs font-bold text-sl-muted mb-1">Date of Birth *</label>
@@ -63,9 +77,28 @@ const today = todayIsoDate(compliance.timezone);
               <label class="block text-xs font-bold text-sl-muted mb-1">Requested Start Date *</label>
               <input name="startDate" type="date" value={today} required class="sl-input" />
             </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">School Name &amp; Grade (if school-age)</label>
+              <div class="grid grid-cols-2 gap-2">
+                <input name="schoolName" placeholder="School name" class="sl-input" />
+                <input name="schoolGrade" placeholder="Grade" class="sl-input" />
+              </div>
+            </div>
             <div class="sm:col-span-2">
-              <label class="block text-xs font-bold text-sl-muted mb-1">Allergies, Medical Conditions or Dietary Needs</label>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Allergies, Foods/Activities to Avoid &amp; Immediate Safety Needs</label>
               <input name="allergies" class="sl-input" placeholder="List any allergies or write None known" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Chronic Condition / Diagnosis Requiring Staff Action</label>
+              <input name="chronicConditions" class="sl-input" placeholder="None, or describe condition" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Medication / Medical Food Expected?</label>
+              <select name="medicationExpected" class="sl-input">
+                <option value="no">No</option>
+                <option value="yes">Yes (Requires separate written plan)</option>
+                <option value="unsure">Unsure — discuss with staff</option>
+              </select>
             </div>
           </div>
         </div>
@@ -75,18 +108,26 @@ const today = todayIsoDate(compliance.timezone);
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label class="block text-xs font-bold text-sl-muted mb-1">Parent / Legal Guardian Full Name *</label>
-              <input name="primaryGuardianName" required class="sl-input" />
+              <input name="primaryGuardianName" id="pub-guardian-name" required class="sl-input" />
             </div>
             <div>
-              <label class="block text-xs font-bold text-sl-muted mb-1">Phone Number *</label>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Relationship to Child *</label>
+              <input name="primaryRelationship" value="Parent / Guardian" required class="sl-input" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Primary Phone Number *</label>
               <input name="primaryPhone" required class="sl-input" />
             </div>
             <div>
-              <label class="block text-xs font-bold text-sl-muted mb-1">Email Address</label>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Cell Phone (if different)</label>
+              <input name="cellPhone" class="sl-input" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Email Address (for E-Signature Receipt)</label>
               <input name="primaryEmail" type="email" class="sl-input" />
             </div>
             <div>
-              <label class="block text-xs font-bold text-sl-muted mb-1">Home Address</label>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Child &amp; Guardian Home Address</label>
               <input name="address" class="sl-input" />
             </div>
             <div>
@@ -101,13 +142,31 @@ const today = todayIsoDate(compliance.timezone);
               <input name="pfccCaseNumber" class="sl-input" />
             </div>
           </div>
+
+          <details data-optional-guardian2 class="mt-4 rounded-xl border border-sl-line bg-sl-canvas/50 p-3.5 text-xs">
+            <summary class="font-bold text-sl-primary cursor-pointer">Optional: Second Parent / Guardian (#2)</summary>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
+              <div>
+                <label class="block text-xs font-bold text-sl-muted mb-1">Full Name</label>
+                <input name="secondaryGuardianName" class="sl-input text-xs" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-sl-muted mb-1">Relationship</label>
+                <input name="secondaryRelationship" class="sl-input text-xs" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-sl-muted mb-1">Phone Number</label>
+                <input name="secondaryPhone" class="sl-input text-xs" />
+              </div>
+            </div>
+          </details>
         </div>
 
         <div class="pt-4 border-t border-sl-line">
-          <h2 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent mb-3">3. Nonparent Emergency Contact &amp; Requested Schedule</h2>
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent mb-3">3. Emergency Contact, Pickups &amp; Requested Schedule</h2>
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
-              <label class="block text-xs font-bold text-sl-muted mb-1">Emergency Contact Name *</label>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Nonparent Emergency Contact Name *</label>
               <input name="emergencyContactName" required class="sl-input" />
             </div>
             <div>
@@ -127,14 +186,101 @@ const today = todayIsoDate(compliance.timezone);
               <input name="latestPickUp" type="time" value="17:30" class="sl-input" />
             </div>
             <div class="flex items-end gap-4 pb-2 text-xs font-bold">
-              <label class="flex items-center gap-1.5"><input name="saturdayCare" type="checkbox" class="accent-sl-primary" /> Saturday</label>
-              <label class="flex items-center gap-1.5"><input name="eveningCareNeeded" type="checkbox" class="accent-sl-primary" /> Evening (7p–12a)</label>
+              <label class="flex items-center gap-1.5"><input name="saturdayCare" type="checkbox" class="h-4 w-4 accent-sl-primary" /> Saturday</label>
+              <label class="flex items-center gap-1.5"><input name="eveningCareNeeded" type="checkbox" class="h-4 w-4 accent-sl-primary" /> Evening (7p–12a)</label>
             </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-3 mt-4">
+            <div class="sm:col-span-2">
+              <label class="block text-xs font-bold text-sl-muted mb-1">Additional Authorized Pickup (Optional)</label>
+              <input name="additionalPickupName" placeholder="Full name" class="sl-input text-xs" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Relationship</label>
+              <input name="additionalPickupRel" placeholder="e.g., Aunt" class="sl-input text-xs" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Phone</label>
+              <input name="additionalPickupPhone" placeholder="Phone #" class="sl-input text-xs" />
+            </div>
+          </div>
+
+          <div class="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Relevant Custody or Court Orders</label>
+              <select name="custodyOrderStatus" class="sl-input text-xs">
+                <option value="none_known">None known</option>
+                <option value="copies_attached">Copies attached / will upload</option>
+                <option value="will_provide_before_care">Will provide before care begins</option>
+              </select>
+            </div>
+            <div class="flex items-end pb-2">
+              <label class="flex items-center gap-2 text-xs font-bold text-sl-ink">
+                <input name="hasHealthPlan" type="checkbox" class="h-4 w-4 accent-sl-primary" />
+                Child has a written Health Care Plan ({pack.forms.healthCarePlan})
+              </label>
+            </div>
+          </div>
+
+          <details data-optional-support class="mt-3 rounded-xl border border-sl-line bg-sl-canvas/50 p-3.5 text-xs">
+            <summary class="font-bold text-sl-primary cursor-pointer">Optional: Child Routines, Accommodations &amp; Individualized Services</summary>
+            <div class="grid grid-cols-1 gap-3 mt-3">
+              <div>
+                <label class="block text-xs font-bold text-sl-muted mb-1">Routines, Communication, Interests &amp; Helpful Strategies</label>
+                <textarea name="childRoutines" rows="2" class="sl-input text-xs" placeholder="Or write N/A"></textarea>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-sl-muted mb-1">Accommodations to Help Your Child Participate Fully</label>
+                <textarea name="accommodations" rows="2" class="sl-input text-xs" placeholder="Or write N/A"></textarea>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-sl-muted mb-1">Individualized Service Provider(s), Service Type &amp; Frequency</label>
+                <input name="serviceProviderDetails" class="sl-input text-xs" placeholder="Or write N/A" />
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- Section 10: Emergency Transportation Authorization -->
+        <div class="pt-4 border-t border-sl-line space-y-3">
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent">4. Emergency Transportation Authorization</h2>
+          <p class="text-xs text-sl-muted">
+            Emergency personnel decide the destination when emergency transport is authorized. Staff will call 911 or take other steps required by law when a child faces an emergency.
+          </p>
+          <div class="space-y-2 text-xs">
+            <label class="flex items-start gap-2.5 p-3 rounded-xl bg-sl-canvas border border-sl-line cursor-pointer">
+              <input type="radio" name="emergencyTransportAuthorized" value="true" checked class="mt-0.5 accent-sl-primary" />
+              <span class="font-bold text-sl-ink">I give permission to secure emergency transportation for my child.</span>
+            </label>
+            <label class="flex items-start gap-2.5 p-3 rounded-xl bg-sl-canvas border border-sl-line cursor-pointer">
+              <input type="radio" name="emergencyTransportAuthorized" value="false" class="mt-0.5 accent-sl-primary" />
+              <span class="font-bold text-sl-ink">I do not give permission to secure emergency transportation for my child.</span>
+            </label>
+          </div>
+          <div id="pub-transport-declined-wrap" class="hidden">
+            <label class="block text-xs font-bold text-red-800 mb-1">
+              Required when declining emergency transport: Describe the action you want staff to take *
+            </label>
+            <textarea name="emergencyTransportDeclinedAction" rows="2" class="sl-input text-xs border-red-300" placeholder="Provide specific instructions for staff"></textarea>
           </div>
         </div>
 
+        <!-- Section 11: Parent / Guardian Legal E-Signature -->
+        <div class="pt-4 border-t border-sl-line">
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent mb-3">
+            5. Parent / Guardian Legal E-Signature
+          </h2>
+          <SignaturePad
+            idPrefix="pub-parent-sig"
+            signerRole="parent"
+            centerName={centerName}
+            attestationText={PARENT_ATTESTATION_TEXT}
+          />
+        </div>
+
         <button type="submit" class="sl-btn-primary w-full py-3.5 text-base">
-          Submit Enrollment Application for Administrator Review
+          Sign &amp; Submit Enrollment Application for Administrator Review
         </button>
       </form>
     </div>
@@ -144,17 +290,60 @@ const today = todayIsoDate(compliance.timezone);
     const form = document.getElementById('pub-enroll-form') as HTMLFormElement | null;
     const msg = document.getElementById('pub-msg');
     const ageSel = document.getElementById('pub-age') as HTMLSelectElement | null;
+    const guardianInput = document.getElementById('pub-guardian-name') as HTMLInputElement | null;
+    const declinedWrap = document.getElementById('pub-transport-declined-wrap');
+
+    const win = window as unknown as {
+      __sunlarkPrefillSignaturePad?: (idPrefix: string, name?: string, rel?: string) => void;
+      __sunlarkReadSignaturePad?: (idPrefix: string) =>
+        | { ok: true; signature: Record<string, unknown> }
+        | { ok: false; error: string };
+      __sunlarkExtractedUpload?: { extractionMethod: string | null } | null;
+    };
+
+    guardianInput?.addEventListener('blur', () => {
+      if (guardianInput.value.trim() && win.__sunlarkPrefillSignaturePad) {
+        win.__sunlarkPrefillSignaturePad('pub-parent-sig', guardianInput.value.trim());
+      }
+    });
+
+    form?.querySelectorAll<HTMLInputElement>('input[name="emergencyTransportAuthorized"]').forEach((radio) => {
+      radio.addEventListener('change', () => {
+        const declined = form.querySelector<HTMLInputElement>('input[name="emergencyTransportAuthorized"][value="false"]')?.checked;
+        declinedWrap?.classList.toggle('hidden', !declined);
+      });
+    });
 
     form?.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!form || !msg || !ageSel) return;
+
+      const sigResult = win.__sunlarkReadSignaturePad?.('pub-parent-sig');
+      if (!sigResult || !sigResult.ok) {
+        msg.textContent = sigResult?.error || 'Please complete your legal electronic signature before submitting.';
+        msg.className = 'mb-5 p-4 rounded-xl text-sm font-bold bg-red-50 border border-red-200 text-red-900';
+        msg.classList.remove('hidden');
+        msg.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+
       const fd = new FormData(form);
       const opt = ageSel.options[ageSel.selectedIndex];
-      const payload = {
+      const transportAuthorized = fd.get('emergencyTransportAuthorized') !== 'false';
+      const addName = String(fd.get('additionalPickupName') || '').trim();
+      const addPhone = String(fd.get('additionalPickupPhone') || '').trim();
+      const addRel = String(fd.get('additionalPickupRel') || 'Authorized Pickup').trim();
+
+      const payload: Record<string, unknown> = {
         ...Object.fromEntries(fd.entries()),
         classroom: opt?.getAttribute('data-room') || 'Infants',
         saturdayCare: fd.get('saturdayCare') === 'on',
         eveningCareNeeded: fd.get('eveningCareNeeded') === 'on',
+        hasHealthPlan: fd.get('hasHealthPlan') === 'on',
+        emergencyTransportAuthorized: transportAuthorized,
+        extractionMethod: win.__sunlarkExtractedUpload?.extractionMethod || undefined,
+        additionalPickups: addName && addPhone.length >= 7 ? [{ fullName: addName, relationship: addRel, phone: addPhone }] : undefined,
+        parentSignature: sigResult.signature,
       };
 
       const res = await fetch('/api/public/enroll', {
@@ -162,16 +351,19 @@ const today = todayIsoDate(compliance.timezone);
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const d = (await res.json()) as { error?: string };
+      const d = (await res.json()) as { error?: string; documentHashSha256?: string };
       if (res.ok) {
-        msg.textContent = 'Thank you! Your enrollment application has been submitted. The center administrator will review and contact you shortly.';
+        const hashNote = d.documentHashSha256 ? ` Verification SHA-256: ${d.documentHashSha256.slice(0, 16)}…` : '';
+        msg.textContent = `Thank you! Your legally e-signed enrollment application has been submitted.${hashNote} The center administrator will review, counter-sign, and activate enrollment shortly.`;
         msg.className = 'mb-5 p-4 rounded-xl text-sm font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
         msg.classList.remove('hidden');
+        msg.scrollIntoView({ behavior: 'smooth', block: 'center' });
         form.reset();
       } else {
         msg.textContent = d.error || 'Unable to submit application.';
         msg.className = 'mb-5 p-4 rounded-xl text-sm font-bold bg-red-50 border border-red-200 text-red-900';
         msg.classList.remove('hidden');
+        msg.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
     });
   </script>

@@ -198,7 +198,11 @@ export const children = sqliteTable(
       .default('pending_30d'),
     immunizationDueDate: text('immunization_due_date'),
     emergencyTransportAuthorized: integer('emergency_transport_authorized', { mode: 'boolean' }).notNull().default(true),
+    emergencyTransportDeclinedAction: text('emergency_transport_declined_action'),
     eveningCareNeeded: integer('evening_care_needed', { mode: 'boolean' }).notNull().default(false),
+    schoolName: text('school_name'),
+    schoolGrade: text('school_grade'),
+    enrollmentDetailsJson: text('enrollment_details_json'),
     annualReviewDate: text('annual_review_date'),
     late60MinStrikes: integer('late_60_min_strikes').notNull().default(0),
     photoConsentStatus: text('photo_consent_status', { enum: ['pending', 'granted', 'declined'] }).notNull().default('pending'),
@@ -697,3 +701,4 @@ export const careLogReactions = sqliteTable(
 
 export * from './vault-schema';
 export * from './hiring-schema';
+export * from './enrollment-esign-schema';

@@ -35,6 +35,7 @@ const PUBLIC_PREFIXES = [
   '/_astro/',
   '/enroll/',
   '/apply/',
+  '/sign/',
   '/join-family/',
   '/api/public/',
   // Kiosk PWA + Kiosk API are strictly isolated from user/admin auth!

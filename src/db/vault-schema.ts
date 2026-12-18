@@ -5,6 +5,7 @@ export const DOCUMENT_ENTITY_TYPES = ['child', 'employee', 'family'] as const;
 export type DocumentEntityType = (typeof DOCUMENT_ENTITY_TYPES)[number];
 
 export const DOCUMENT_CATEGORIES = [
+  'enrollment_application',
   'shot_record',
   'health_plan_01236',
   'custody_order',

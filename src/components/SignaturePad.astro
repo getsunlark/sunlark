@@ -1,0 +1,479 @@
+---
+import {
+  ESIGN_DISCLOSURE_FULL_TEXT,
+  ESIGN_DISCLOSURE_SUMMARY,
+  ESIGN_DISCLOSURE_VERSION,
+} from '@/lib/enrollment-esign';
+
+export interface Props {
+  idPrefix: string;
+  signerRole: 'parent' | 'administrator';
+  defaultName?: string;
+  defaultRelationshipOrTitle?: string;
+  centerName: string;
+  attestationText: string;
+}
+
+const {
+  idPrefix,
+  signerRole,
+  defaultName = '',
+  defaultRelationshipOrTitle = signerRole === 'parent' ? 'Parent / Legal Guardian' : 'Center Director / Administrator',
+  centerName,
+  attestationText,
+} = Astro.props;
+
+const isParent = signerRole === 'parent';
+const roleLabel = isParent ? 'Parent / Legal Guardian E-Signature' : 'Administrator / Designee Counter-Signature';
+const nameLabel = isParent ? 'Parent / Guardian Full Legal Name *' : 'Administrator Full Legal Name *';
+const relLabel = isParent ? 'Relationship to Child *' : 'Title / Role at Center *';
+---
+
+<div
+  class="rounded-2xl border-2 border-sl-primary/25 bg-sl-canvas/60 p-4 sm:p-5 space-y-4"
+  data-signature-pad={idPrefix}
+  data-signer-role={signerRole}
+  data-disclosure-version={ESIGN_DISCLOSURE_VERSION}
+>
+  <div class="flex flex-wrap items-center justify-between gap-2 border-b border-sl-line pb-2.5">
+    <div>
+      <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">
+        ESIGN Act · UETA · ORC Ch. 1306
+      </p>
+      <h3 class="text-base font-extrabold text-sl-primary">{roleLabel}</h3>
+    </div>
+    <span class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-white border border-sl-line text-sl-muted">
+      {centerName}
+    </span>
+  </div>
+
+  <!-- Legal Disclosure Box -->
+  <div class="rounded-xl bg-white border border-sl-line p-3 text-xs text-sl-ink space-y-2">
+    <p class="leading-relaxed text-sl-muted">{ESIGN_DISCLOSURE_SUMMARY}</p>
+    <details class="text-[11px]">
+      <summary class="font-bold text-sl-primary cursor-pointer hover:underline">
+        View Full Electronic Record &amp; Signature Disclosure ({ESIGN_DISCLOSURE_VERSION})
+      </summary>
+      <div class="mt-2 pt-2 border-t border-sl-line whitespace-pre-line text-sl-muted leading-relaxed">
+        {ESIGN_DISCLOSURE_FULL_TEXT}
+      </div>
+    </details>
+  </div>
+
+  <!-- Required Legal Checkboxes -->
+  <div class="space-y-2.5 text-xs">
+    <label class="flex items-start gap-2.5 p-2.5 rounded-xl bg-white border border-sl-line cursor-pointer min-h-[44px]">
+      <input
+        type="checkbox"
+        data-sig-consent
+        class="mt-0.5 h-4 w-4 accent-sl-primary shrink-0"
+      />
+      <span class="text-sl-ink leading-snug">
+        <strong>Electronic Signature Consent (Required):</strong> I agree to use electronic records and signatures for this enrollment agreement under the ESIGN Act, UETA, and Ohio ORC Chapter 1306, and I understand I may request a paper copy or withdraw consent prospectively.
+      </span>
+    </label>
+
+    <label class="flex items-start gap-2.5 p-2.5 rounded-xl bg-white border border-sl-line cursor-pointer min-h-[44px]">
+      <input
+        type="checkbox"
+        data-sig-attestation
+        class="mt-0.5 h-4 w-4 accent-sl-primary shrink-0"
+      />
+      <span class="text-sl-ink leading-snug">
+        <strong>{isParent ? 'Accuracy & Parent Handbook Acknowledgment (Required):' : 'Administrator Completeness Review (Required):'}</strong>{' '}
+        {attestationText}
+      </span>
+    </label>
+  </div>
+
+  <!-- Signer Identity Inputs -->
+  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+    <div>
+      <label class="block text-xs font-bold text-sl-muted mb-1">{nameLabel}</label>
+      <input
+        type="text"
+        data-sig-name
+        value={defaultName}
+        placeholder={isParent ? 'Type full legal name' : 'Administrator full name'}
+        class="sl-input text-sm"
+      />
+    </div>
+    <div>
+      <label class="block text-xs font-bold text-sl-muted mb-1">{relLabel}</label>
+      <input
+        type="text"
+        data-sig-rel
+        value={defaultRelationshipOrTitle}
+        placeholder={isParent ? 'e.g., Mother, Father, Legal Guardian' : 'Center Director / Administrator'}
+        class="sl-input text-sm"
+      />
+    </div>
+  </div>
+
+  <!-- Mode Switch: Type vs Draw -->
+  <div class="space-y-2.5">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="inline-flex rounded-xl border border-sl-line bg-white p-1" role="tablist">
+        <button
+          type="button"
+          data-sig-mode-btn="typed"
+          class="px-3 py-1.5 rounded-lg text-xs font-extrabold bg-sl-primary text-white cursor-pointer transition-colors"
+        >
+          Type Signature
+        </button>
+        <button
+          type="button"
+          data-sig-mode-btn="drawn"
+          class="px-3 py-1.5 rounded-lg text-xs font-extrabold text-sl-muted hover:text-sl-primary cursor-pointer transition-colors"
+        >
+          Draw Signature
+        </button>
+      </div>
+      <span class="text-[11px] text-sl-muted">Both typed and drawn signatures are legally binding.</span>
+    </div>
+
+    <!-- Typed Signature Panel -->
+    <div data-sig-panel="typed" class="rounded-xl border border-sl-line bg-white p-3.5 space-y-2">
+      <label class="block text-xs font-bold text-sl-muted">Type Your Legal Signature</label>
+      <input
+        type="text"
+        data-sig-typed-input
+        value={defaultName}
+        placeholder="Type full legal name to sign"
+        class="sl-input text-sm"
+      />
+      <div class="rounded-xl border border-dashed border-sl-line bg-sl-canvas/60 px-4 py-3 flex items-center justify-between gap-3 min-h-[68px]">
+        <span
+          data-sig-typed-preview
+          class="text-2xl sm:text-3xl text-sl-primary select-none break-all"
+          style="font-family: 'Brush Script MT', 'Segoe Script', 'Apple Chancery', cursive;"
+        >
+          {defaultName || 'Your signature preview'}
+        </span>
+        <span class="text-[10px] font-bold uppercase tracking-wider text-sl-muted shrink-0">
+          Electronic Mark
+        </span>
+      </div>
+    </div>
+
+    <!-- Drawn Signature Panel -->
+    <div data-sig-panel="drawn" class="hidden rounded-xl border border-sl-line bg-white p-3 space-y-2">
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-xs font-bold text-sl-muted">Sign inside the box with finger, stylus, or mouse</span>
+        <button
+          type="button"
+          data-sig-clear
+          class="px-3 py-1 rounded-lg border border-sl-line bg-sl-canvas text-xs font-bold text-sl-ink hover:bg-red-50 hover:text-red-700 cursor-pointer"
+        >
+          Clear Pad
+        </button>
+      </div>
+      <div class="rounded-xl border-2 border-dashed border-sl-primary/30 bg-sl-canvas/40 overflow-hidden">
+        <canvas
+          data-sig-canvas
+          width="560"
+          height="160"
+          class="w-full h-[150px] block cursor-crosshair"
+          style="touch-action: none;"
+        ></canvas>
+      </div>
+      <div class="flex items-center justify-between text-[11px] text-sl-muted">
+        <span>Sign above the baseline</span>
+        <span data-sig-stroke-status>No strokes captured yet</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  type Point = [number, number];
+
+  interface PadState {
+    mode: 'typed' | 'drawn';
+    strokes: Point[][];
+    activeStroke: Point[] | null;
+    width: number;
+    height: number;
+    role: 'parent' | 'administrator';
+  }
+
+  const padRegistry = ((window as unknown as { __sunlarkSigPads?: Map<string, HTMLElement> }).__sunlarkSigPads ??=
+    new Map<string, HTMLElement>());
+  const stateRegistry = ((window as unknown as { __sunlarkSigState?: Map<string, PadState> }).__sunlarkSigState ??=
+    new Map<string, PadState>());
+
+  function drawBaseline(ctx: CanvasRenderingContext2D, w: number, h: number) {
+    ctx.clearRect(0, 0, w, h);
+    ctx.save();
+    ctx.strokeStyle = '#DCE5E6';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(20, h - 32);
+    ctx.lineTo(w - 20, h - 32);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function redrawStrokes(ctx: CanvasRenderingContext2D, state: PadState) {
+    drawBaseline(ctx, state.width, state.height);
+    ctx.save();
+    ctx.strokeStyle = '#0F4C5C';
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    const all = state.activeStroke ? [...state.strokes, state.activeStroke] : state.strokes;
+    for (const stroke of all) {
+      if (stroke.length === 0) continue;
+      ctx.beginPath();
+      ctx.moveTo(stroke[0][0], stroke[0][1]);
+      if (stroke.length === 1) {
+        ctx.lineTo(stroke[0][0] + 0.5, stroke[0][1] + 0.5);
+      } else {
+        for (let i = 1; i < stroke.length; i++) {
+          ctx.lineTo(stroke[i][0], stroke[i][1]);
+        }
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function initSignaturePad(root: HTMLElement) {
+    const idPrefix = root.dataset.signaturePad || '';
+    if (!idPrefix || root.dataset.sigInitialized === 'true') return;
+    root.dataset.sigInitialized = 'true';
+
+    const role = (root.dataset.signerRole === 'administrator' ? 'administrator' : 'parent') as 'parent' | 'administrator';
+    const nameInput = root.querySelector<HTMLInputElement>('[data-sig-name]');
+    const typedInput = root.querySelector<HTMLInputElement>('[data-sig-typed-input]');
+    const typedPreview = root.querySelector<HTMLElement>('[data-sig-typed-preview]');
+    const canvas = root.querySelector<HTMLCanvasElement>('[data-sig-canvas]');
+    const clearBtn = root.querySelector<HTMLButtonElement>('[data-sig-clear]');
+    const strokeStatus = root.querySelector<HTMLElement>('[data-sig-stroke-status]');
+    const typedPanel = root.querySelector<HTMLElement>('[data-sig-panel="typed"]');
+    const drawnPanel = root.querySelector<HTMLElement>('[data-sig-panel="drawn"]');
+    const modeBtns = root.querySelectorAll<HTMLButtonElement>('[data-sig-mode-btn]');
+
+    const state: PadState = {
+      mode: 'typed',
+      strokes: [],
+      activeStroke: null,
+      width: canvas?.width || 560,
+      height: canvas?.height || 160,
+      role,
+    };
+
+    padRegistry.set(idPrefix, root);
+    stateRegistry.set(idPrefix, state);
+
+    const ctx = canvas?.getContext('2d') ?? null;
+    if (ctx) {
+      drawBaseline(ctx, state.width, state.height);
+    }
+
+    function updateStrokeStatus() {
+      if (!strokeStatus) return;
+      const pts = state.strokes.reduce((sum, s) => sum + s.length, 0);
+      strokeStatus.textContent =
+        state.strokes.length === 0
+          ? 'No strokes captured yet'
+          : `${state.strokes.length} stroke${state.strokes.length === 1 ? '' : 's'} · ${pts} pts ✓`;
+    }
+
+    function syncTypedPreview() {
+      const val = typedInput?.value.trim() || nameInput?.value.trim() || '';
+      if (typedPreview) {
+        typedPreview.textContent = val || 'Your signature preview';
+      }
+    }
+
+    let typedManuallyEdited = false;
+    nameInput?.addEventListener('input', () => {
+      if (!typedManuallyEdited && typedInput) {
+        typedInput.value = nameInput.value;
+      }
+      syncTypedPreview();
+    });
+    typedInput?.addEventListener('input', () => {
+      typedManuallyEdited = true;
+      syncTypedPreview();
+    });
+
+    modeBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextMode = btn.dataset.sigModeBtn === 'drawn' ? 'drawn' : 'typed';
+        state.mode = nextMode;
+        modeBtns.forEach((b) => {
+          const active = b.dataset.sigModeBtn === nextMode;
+          b.className = active
+            ? 'px-3 py-1.5 rounded-lg text-xs font-extrabold bg-sl-primary text-white cursor-pointer transition-colors'
+            : 'px-3 py-1.5 rounded-lg text-xs font-extrabold text-sl-muted hover:text-sl-primary cursor-pointer transition-colors';
+        });
+        typedPanel?.classList.toggle('hidden', nextMode !== 'typed');
+        drawnPanel?.classList.toggle('hidden', nextMode !== 'drawn');
+      });
+    });
+
+    if (canvas && ctx) {
+      const getCanvasPoint = (ev: PointerEvent): Point => {
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = rect.width > 0 ? canvas.width / rect.width : 1;
+        const scaleY = rect.height > 0 ? canvas.height / rect.height : 1;
+        const x = Math.max(0, Math.min(canvas.width, Number(((ev.clientX - rect.left) * scaleX).toFixed(1))));
+        const y = Math.max(0, Math.min(canvas.height, Number(((ev.clientY - rect.top) * scaleY).toFixed(1))));
+        return [x, y];
+      };
+
+      canvas.addEventListener('pointerdown', (ev) => {
+        ev.preventDefault();
+        canvas.setPointerCapture(ev.pointerId);
+        state.activeStroke = [getCanvasPoint(ev)];
+        redrawStrokes(ctx, state);
+      });
+
+      canvas.addEventListener('pointermove', (ev) => {
+        if (!state.activeStroke) return;
+        const pt = getCanvasPoint(ev);
+        const last = state.activeStroke[state.activeStroke.length - 1];
+        if (!last || Math.hypot(pt[0] - last[0], pt[1] - last[1]) >= 1.5) {
+          state.activeStroke.push(pt);
+          redrawStrokes(ctx, state);
+        }
+      });
+
+      const finishStroke = () => {
+        if (!state.activeStroke) return;
+        if (state.activeStroke.length === 1) {
+          const [x, y] = state.activeStroke[0];
+          state.activeStroke.push([Math.min(state.width, x + 0.5), Math.min(state.height, y + 0.5)]);
+        }
+        state.strokes.push(state.activeStroke);
+        state.activeStroke = null;
+        redrawStrokes(ctx, state);
+        updateStrokeStatus();
+      };
+
+      canvas.addEventListener('pointerup', finishStroke);
+      canvas.addEventListener('pointercancel', finishStroke);
+    }
+
+    clearBtn?.addEventListener('click', () => {
+      state.strokes = [];
+      state.activeStroke = null;
+      if (ctx) drawBaseline(ctx, state.width, state.height);
+      updateStrokeStatus();
+    });
+  }
+
+  document.querySelectorAll<HTMLElement>('[data-signature-pad]').forEach(initSignaturePad);
+
+  const win = window as unknown as {
+    __sunlarkPrefillSignaturePad?: (idPrefix: string, name?: string, rel?: string) => void;
+    __sunlarkReadSignaturePad?: (idPrefix: string) =>
+      | { ok: true; signature: Record<string, unknown> }
+      | { ok: false; error: string };
+  };
+
+  win.__sunlarkPrefillSignaturePad = (idPrefix: string, name?: string, rel?: string) => {
+    const root = padRegistry.get(idPrefix) || document.querySelector<HTMLElement>(`[data-signature-pad="${idPrefix}"]`);
+    if (!root) return;
+    const nameInput = root.querySelector<HTMLInputElement>('[data-sig-name]');
+    const typedInput = root.querySelector<HTMLInputElement>('[data-sig-typed-input]');
+    const typedPreview = root.querySelector<HTMLElement>('[data-sig-typed-preview]');
+    const relInput = root.querySelector<HTMLInputElement>('[data-sig-rel]');
+    if (name !== undefined && nameInput && !nameInput.value.trim()) {
+      nameInput.value = name;
+      if (typedInput && !typedInput.value.trim()) typedInput.value = name;
+      if (typedPreview && name.trim()) typedPreview.textContent = name.trim();
+    }
+    if (rel !== undefined && relInput && rel.trim()) {
+      relInput.value = rel;
+    }
+  };
+
+  win.__sunlarkReadSignaturePad = (idPrefix: string) => {
+    const root = padRegistry.get(idPrefix) || document.querySelector<HTMLElement>(`[data-signature-pad="${idPrefix}"]`);
+    const state = stateRegistry.get(idPrefix);
+    if (!root || !state) {
+      return { ok: false, error: 'Signature pad is not initialized.' };
+    }
+
+    const consent = root.querySelector<HTMLInputElement>('[data-sig-consent]')?.checked ?? false;
+    const attestation = root.querySelector<HTMLInputElement>('[data-sig-attestation]')?.checked ?? false;
+    const signedName = root.querySelector<HTMLInputElement>('[data-sig-name]')?.value.trim() ?? '';
+    const relOrTitle = root.querySelector<HTMLInputElement>('[data-sig-rel]')?.value.trim() ?? '';
+    const typedText = root.querySelector<HTMLInputElement>('[data-sig-typed-input]')?.value.trim() ?? '';
+
+    if (!consent) {
+      return { ok: false, error: 'Please accept the Electronic Signature Consent (ESIGN / UETA) checkbox.' };
+    }
+    if (!attestation) {
+      return {
+        ok: false,
+        error:
+          state.role === 'parent'
+            ? 'Please check the Accuracy & Parent Handbook acknowledgment box.'
+            : 'Please check the Administrator Completeness Review box.',
+      };
+    }
+    if (signedName.length < 2) {
+      return { ok: false, error: 'Please enter the signer’s full legal name.' };
+    }
+    if (relOrTitle.length < 2) {
+      return {
+        ok: false,
+        error: state.role === 'parent' ? 'Please enter the signer’s relationship to child.' : 'Please enter the administrator title.',
+      };
+    }
+
+    let signatureData: unknown;
+    if (state.mode === 'drawn') {
+      const totalPts = state.strokes.reduce((s, st) => s + st.length, 0);
+      if (state.strokes.length === 0 || totalPts < 2) {
+        return { ok: false, error: 'Please draw your signature inside the pad or switch to Type Signature.' };
+      }
+      signatureData = {
+        width: state.width,
+        height: state.height,
+        strokes: state.strokes,
+      };
+    } else {
+      const mark = typedText || signedName;
+      if (mark.length < 2) {
+        return { ok: false, error: 'Please type your legal signature.' };
+      }
+      signatureData = {
+        typedText: mark,
+        fontStyle: 'script',
+      };
+    }
+
+    if (state.role === 'parent') {
+      return {
+        ok: true,
+        signature: {
+          signedName,
+          signerRelationship: relOrTitle,
+          signatureMethod: state.mode,
+          signatureData,
+          esignConsentAccepted: true,
+          handbookAcknowledged: true,
+        },
+      };
+    }
+
+    return {
+      ok: true,
+      signature: {
+        signedName,
+        signerTitle: relOrTitle,
+        signatureMethod: state.mode,
+        signatureData,
+        esignConsentAccepted: true,
+        reviewAcknowledged: true,
+      },
+    };
+  };
+</script>
