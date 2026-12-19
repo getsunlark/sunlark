@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { getDb } from '@/db';
 import { children, families, invoiceItems, invoices } from '@/db/schema';
 import { postJournalEntry, receivableAccountForBillingType } from '@/lib/accounting';
-import { formatHours, hourlyRateForAge, roundQuarterHours } from '@/lib/billing-calc';
+import { formatHours, resolveChildEffectiveRates, roundQuarterHours } from '@/lib/billing-calc';
 import { TUITION_RATES_CENTS, formatMoney, todayIsoDate, type AgeGroup } from '@/lib/rules';
 
 const ExtraHoursSchema = z.object({
@@ -63,10 +63,21 @@ export const POST: APIRoute = async ({ request, locals }) => {
     }
 
     const ag = child.ageGroup as AgeGroup;
+    const effective = resolveChildEffectiveRates(
+      {
+        ageGroup: ag,
+        billingPlan: child.billingPlan,
+        customWeeklyCents: child.customWeeklyCents,
+        customHourlyCents: child.customHourlyCents,
+        weeklyIncludedHours: child.weeklyIncludedHours,
+      },
+      family.billingFrequency,
+      settings
+    );
     const hourlyRateCents =
       typeof d.hourlyRateDollars === 'number' && d.hourlyRateDollars > 0
         ? Math.round(d.hourlyRateDollars * 100)
-        : hourlyRateForAge(ag, settings);
+        : effective.hourlyCents;
 
     const amountCents = Math.round(roundedHours * hourlyRateCents);
     if (amountCents <= 0) {

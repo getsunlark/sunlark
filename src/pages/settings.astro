@@ -43,6 +43,7 @@ const [devices, orgMembers, orgFamilies] = await Promise.all([
 ]);
 
 const publicEnrollUrl = `${Astro.url.origin}/enroll/${org.slug}`;
+const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
 const publicApplyUrl = `${Astro.url.origin}/apply/${org.slug}`;
 const kioskUrl = `${Astro.url.origin}/kiosk/`;
 const currentLogoUrl = settings.logoUrl?.trim() || org.logo?.trim() || '';
@@ -77,13 +78,22 @@ const tenantAccent = resolveTenantAccent(settings.primaryColor);
   </nav>
 
   <!-- Quick Shareable Links -->
-  <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+  <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
     <div class="sl-card p-5 bg-sl-infant/40">
       <div class="text-xs font-extrabold uppercase tracking-wider text-sl-accent">Public Online Enrollment Link</div>
       <p class="text-xs text-sl-muted mt-1">Share with families. Submitted applications land in your Enrollment Review Queue.</p>
       <div class="mt-2 flex items-center gap-2">
         <input readonly value={publicEnrollUrl} class="sl-input text-xs font-mono bg-white" />
         <a href={`/enroll/${org.slug}`} target="_blank" class="sl-btn-primary text-xs whitespace-nowrap">Open ↗</a>
+      </div>
+    </div>
+
+    <div class="sl-card p-5 bg-sl-schoolage/50">
+      <div class="text-xs font-extrabold uppercase tracking-wider text-sl-primary">Public Tuition &amp; Invoice Estimator</div>
+      <p class="text-xs text-sl-muted mt-1">Share with prospective parents so they can simulate weekly, extra-hour, or drop-in pricing.</p>
+      <div class="mt-2 flex items-center gap-2">
+        <input readonly value={publicEstimateUrl} class="sl-input text-xs font-mono bg-white" />
+        <a href={`/estimate/${org.slug}`} target="_blank" rel="noopener noreferrer" class="sl-btn-primary text-xs whitespace-nowrap">Open ↗</a>
       </div>
     </div>
 
@@ -513,12 +523,16 @@ const tenantAccent = resolveTenantAccent(settings.primaryColor);
 
       <div class="pt-4 border-t border-sl-line space-y-2">
         <div>
-          <h3 class="text-xs font-extrabold uppercase tracking-wider text-sl-accent">Hourly Rates — Drop-In &amp; Extra Care Hours</h3>
+          <h3 class="text-xs font-extrabold uppercase tracking-wider text-sl-accent">Hourly Rates &amp; Standard Week Hours</h3>
           <p class="text-[11px] text-sl-muted">
-            Applied to Drop-In (Hourly Only) scholars and to Weekly scholars for attended hours beyond their signed weekly schedule (billed in 15-minute increments).
+            Applied to Drop-In (Hourly Only) scholars and to Weekly scholars for attended hours beyond the center's included weekly hours (or each scholar's custom hours/rates on Enrollment), billed in 15-minute increments.
           </p>
         </div>
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Standard Week (hrs)</label>
+            <input name="weeklyIncludedHours" type="number" min="1" max="168" step="1" value={settings.weeklyIncludedHours ?? 45} class="sl-input" />
+          </div>
           <div>
             <label class="block text-xs font-bold text-sl-muted mb-1">Infant ($/hr)</label>
             <input name="infantHourlyDollars" type="number" step="0.50" min="0" value={(settings.infantHourlyCents / 100).toFixed(2)} class="sl-input" />

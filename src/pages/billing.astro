@@ -2,10 +2,17 @@
 import { getWorkerEnv } from '@/lib/cf-env';
 import { and, desc, eq } from 'drizzle-orm';
 import AppLayout from '@/layouts/AppLayout.astro';
+import InvoiceSimulator, { type SimulatorFamilyPreset } from '@/components/InvoiceSimulator.astro';
 import { getDb } from '@/db';
 import { children, families, invoiceItems, invoices, payments } from '@/db/schema';
-import { hourlyRateForAge, resolveChildBillingPlan } from '@/lib/billing-calc';
-import { formatMoney, todayIsoDate, type AgeGroup } from '@/lib/rules';
+import { getOrgInitials, resolveTenantAccent } from '@/lib/brand';
+import {
+  DEFAULT_WEEKLY_INCLUDED_HOURS,
+  resolveChildBillingPlan,
+  resolveChildEffectiveRates,
+} from '@/lib/billing-calc';
+import { resolveTenantCompliance } from '@/lib/compliance';
+import { FEES_CENTS, TUITION_RATES_CENTS, formatMoney, todayIsoDate, type AgeGroup } from '@/lib/rules';
 
 const org = Astro.locals.organization!;
 const user = Astro.locals.user!;
@@ -30,6 +37,73 @@ for (const item of allItems) {
 }
 const openInvoices = allInvoices.filter((i) => i.status === 'open' || i.status === 'partial');
 const today = todayIsoDate();
+
+const billingCompliance = resolveTenantCompliance(settings);
+const billingSubsidyName =
+  billingCompliance.pack.id === 'ohio_dcy' ? 'Ohio PFCC' : billingCompliance.pack.subsidy.programName;
+const billingCenterName = settings?.legalName || org.name;
+const billingCenterLogoUrl = settings?.logoUrl?.trim() || org.logo?.trim() || '';
+const billingCenterAccent = resolveTenantAccent(settings?.primaryColor);
+const billingCenterInitials = getOrgInitials(billingCenterName);
+const standardWeekHours = settings?.weeklyIncludedHours ?? DEFAULT_WEEKLY_INCLUDED_HOURS;
+const simulatorRates = {
+  infantWeeklyCents: settings?.infantWeeklyCents ?? TUITION_RATES_CENTS.infant.weekly,
+  toddlerWeeklyCents: settings?.toddlerWeeklyCents ?? TUITION_RATES_CENTS.toddler.weekly,
+  preschoolWeeklyCents: settings?.preschoolWeeklyCents ?? TUITION_RATES_CENTS.preschool.weekly,
+  schoolAgeWeeklyCents: settings?.schoolAgeWeeklyCents ?? TUITION_RATES_CENTS.school_age.weekly,
+  infantHourlyCents: settings?.infantHourlyCents ?? TUITION_RATES_CENTS.infant.hourly,
+  toddlerHourlyCents: settings?.toddlerHourlyCents ?? TUITION_RATES_CENTS.toddler.hourly,
+  preschoolHourlyCents: settings?.preschoolHourlyCents ?? TUITION_RATES_CENTS.preschool.hourly,
+  schoolAgeHourlyCents: settings?.schoolAgeHourlyCents ?? TUITION_RATES_CENTS.school_age.hourly,
+  weeklyIncludedHours: standardWeekHours,
+  latePickupFeeCents: settings?.latePickupFeeCents ?? FEES_CENTS.latePickupPerOccurrence,
+  lateStrikeMinutes: settings?.lateStrikeMinutes ?? FEES_CENTS.lateStrikeThresholdMinutes,
+};
+
+const childrenByFamily = new Map<string, typeof allChildren>();
+for (const child of allChildren) {
+  const list = childrenByFamily.get(child.familyId) ?? [];
+  list.push(child);
+  childrenByFamily.set(child.familyId, list);
+}
+
+const directorFamilies: SimulatorFamilyPreset[] = allFamilies
+  .filter((f) => f.status === 'active' && (childrenByFamily.get(f.id)?.length ?? 0) > 0)
+  .map((f) => {
+    const fKids = childrenByFamily.get(f.id) ?? [];
+    return {
+      id: f.id,
+      label: `${f.primaryGuardianName} (${fKids.length} ${fKids.length === 1 ? 'child' : 'children'} · ${f.paymentSource === 'pfcc' ? billingSubsidyName : 'Private Pay'})`,
+      paymentSource: f.paymentSource === 'pfcc' ? 'pfcc' : 'private_pay',
+      pfccWeeklyCopayCents: f.pfccWeeklyCopayCents ?? 0,
+      children: fKids.map((c) => {
+        const plan = resolveChildBillingPlan(c.billingPlan, f.billingFrequency);
+        const eff = resolveChildEffectiveRates(
+          {
+            ageGroup: c.ageGroup as AgeGroup,
+            billingPlan: c.billingPlan,
+            customWeeklyCents: c.customWeeklyCents,
+            customHourlyCents: c.customHourlyCents,
+            weeklyIncludedHours: c.weeklyIncludedHours,
+          },
+          f.billingFrequency,
+          simulatorRates
+        );
+        return {
+          name: c.fullLegalName,
+          ageGroup: c.ageGroup as AgeGroup,
+          billingPlan: plan,
+          attendedHours: plan === 'hourly' ? 15 : eff.weeklyIncludedHours,
+          weeklyIncludedHours: c.weeklyIncludedHours,
+          customWeeklyCents: c.customWeeklyCents,
+          customHourlyCents: c.customHourlyCents,
+          latePickupCount: 0,
+        };
+      }),
+    };
+  });
+
+const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
 ---
 
 <AppLayout title="Billing, Invoices & Receipts" activeNav="billing">
@@ -38,14 +112,17 @@ const today = todayIsoDate();
       <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">Private-Pay Tuition · Ohio PFCC Copayments · Instant Receipts</p>
       <h1 class="text-2xl sm:text-3xl font-extrabold text-sl-primary mt-0.5">Billing, Invoicing &amp; Payment Receipts</h1>
     </div>
-    <a href="/books" class="sl-btn-outline text-sm w-full sm:w-auto">View Double-Entry Books →</a>
+    <div class="flex flex-wrap gap-2 w-full sm:w-auto">
+      <a href="#invoice-simulator" class="sl-btn-outline text-sm flex-1 sm:flex-initial">Invoice Simulator ↓</a>
+      <a href="/books" class="sl-btn-outline text-sm flex-1 sm:flex-initial">View Double-Entry Books →</a>
+    </div>
   </div>
 
   <!-- 1-Click Weekly Billing Run -->
   <section class="sl-card p-4 sm:p-6 mb-6 bg-gradient-to-r from-white to-sl-canvas">
     <h2 class="text-lg font-extrabold text-sl-primary">One-Click Weekly Billing Run</h2>
     <p class="text-xs text-sl-muted mt-0.5">
-      Bills Weekly scholars at your configured weekly rate + automatic hourly charges for attended hours beyond their signed weekly schedule (nearest 15 min), bills Drop-In scholars at hourly rates only, appends unbilled late-pickup fees, waives Ohio PFCC copays on 0-hour weeks (OAC 5180:6-1-09), and posts balanced double-entry journal entries.
+      Bills Weekly scholars at your configured weekly rate (or per-child override) + automatic hourly charges for attended hours beyond {standardWeekHours} hrs/wk (or per-child included hours, nearest 15 min), bills Drop-In scholars at hourly rates only, appends unbilled late-pickup fees, waives {billingSubsidyName} copays on 0-hour weeks (OAC 5180:6-1-09), and posts balanced double-entry journal entries.
     </p>
 
     <div id="run-msg" class="hidden mt-3 p-3 rounded-xl text-sm font-bold"></div>
@@ -93,7 +170,18 @@ const today = todayIsoDate();
             allChildren.map((child) => {
               const fam = famMap.get(child.familyId);
               const plan = resolveChildBillingPlan(child.billingPlan, fam?.billingFrequency);
-              const rateCents = hourlyRateForAge(child.ageGroup as AgeGroup, settings);
+              const eff = resolveChildEffectiveRates(
+                {
+                  ageGroup: child.ageGroup as AgeGroup,
+                  billingPlan: child.billingPlan,
+                  customWeeklyCents: child.customWeeklyCents,
+                  customHourlyCents: child.customHourlyCents,
+                  weeklyIncludedHours: child.weeklyIncludedHours,
+                },
+                fam?.billingFrequency,
+                simulatorRates
+              );
+              const rateCents = eff.hourlyCents;
               return (
                 <option
                   value={child.id}
@@ -112,7 +200,7 @@ const today = todayIsoDate();
       <div>
         <label for="eh-type" class="block text-xs font-bold text-sl-muted mb-1">Charge Type *</label>
         <select id="eh-type" name="chargeType" class="sl-input text-sm">
-          <option value="extra_hours">Extra Hours (Over Schedule)</option>
+          <option value="extra_hours">Extra Hours (Over Weekly Included)</option>
           <option value="drop_in">Drop-In Care (Hourly)</option>
         </select>
       </div>
@@ -124,7 +212,7 @@ const today = todayIsoDate();
 
       <div>
         <label for="eh-rate" class="block text-xs font-bold text-sl-muted mb-1">Hourly Rate ($/hr) *</label>
-        <input id="eh-rate" name="hourlyRateDollars" type="number" min="0.50" max="500" step="0.50" required class="sl-input" />
+        <input id="eh-rate" name="hourlyRateDollars" type="number" min="0.01" max="500" step="0.01" required class="sl-input" />
       </div>
 
       <div>
@@ -351,6 +439,25 @@ const today = todayIsoDate();
     </section>
   </div>
 
+  <!-- Simulated Invoice Estimator (Director Preview + Public Link) -->
+  <section id="invoice-simulator" class="mt-8 pt-6 border-t border-sl-line scroll-mt-20">
+    <InvoiceSimulator
+      mode="director"
+      centerName={billingCenterName}
+      centerAddress={settings?.address ?? ''}
+      centerPhone={settings?.phone ?? ''}
+      centerEmail={settings?.email ?? ''}
+      centerLogoUrl={billingCenterLogoUrl}
+      centerAccent={billingCenterAccent}
+      centerInitials={billingCenterInitials}
+      orgSlug={org.slug}
+      subsidyProgramName={billingSubsidyName}
+      rates={simulatorRates}
+      directorFamilies={directorFamilies}
+      publicEstimateUrl={publicEstimateUrl}
+    />
+  </section>
+
   <script>
     const invSel = document.getElementById('pay-invoice-select') as HTMLSelectElement | null;
     const amtInput = document.getElementById('pay-amount') as HTMLInputElement | null;
@@ -409,6 +516,7 @@ const today = todayIsoDate();
       const form = e.target as HTMLFormElement;
       const fd = new FormData(form);
       const msg = document.getElementById('extra-hours-msg');
+      const rawRate = String(fd.get('hourlyRateDollars') ?? '').trim();
       const res = await fetch('/api/billing/extra-hours', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -417,7 +525,7 @@ const today = todayIsoDate();
           chargeType: fd.get('chargeType'),
           hours: Number(fd.get('hours')),
           serviceDate: fd.get('serviceDate'),
-          hourlyRateDollars: Number(fd.get('hourlyRateDollars')),
+          ...(rawRate !== '' ? { hourlyRateDollars: Number(rawRate) } : {}),
           invoiceId: fd.get('invoiceId'),
           notes: fd.get('notes'),
         }),

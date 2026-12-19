@@ -91,6 +91,25 @@ export function hasReportedAllergies(allergies: string | null | undefined): bool
   return !NON_ALLERGY_VALUES.has(normalized);
 }
 
+function optionalNullableNumber(schema: z.ZodNumber) {
+  return z.preprocess((val) => {
+    if (val === undefined) return undefined;
+    if (val === null) return null;
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (trimmed === '') return null;
+      const num = Number(trimmed);
+      return Number.isFinite(num) ? num : val;
+    }
+    if (typeof val === 'boolean' || Array.isArray(val)) return val;
+    return val;
+  }, schema.nullable().optional());
+}
+
+export const OptionalCustomWeeklyDollarsSchema = optionalNullableNumber(z.number().finite().min(0).max(5000));
+export const OptionalCustomHourlyDollarsSchema = optionalNullableNumber(z.number().finite().min(0).max(500));
+export const OptionalWeeklyIncludedHoursSchema = optionalNullableNumber(z.number().int().min(1).max(168));
+
 /** Shared PATCH validation schema for `/api/enrollment` review & lifecycle actions. */
 export const EnrollmentPatchSchema = z.discriminatedUnion('action', [
   z.object({
@@ -104,6 +123,9 @@ export const EnrollmentPatchSchema = z.discriminatedUnion('action', [
     immunizationStatus: z.enum(['complete', 'pending_30d', 'exempt']).optional(),
     paymentSource: z.enum(['private_pay', 'pfcc']).optional(),
     billingPlan: z.enum(['weekly', 'hourly']).optional(),
+    weeklyIncludedHours: OptionalWeeklyIncludedHoursSchema,
+    customWeeklyDollars: OptionalCustomWeeklyDollarsSchema,
+    customHourlyDollars: OptionalCustomHourlyDollarsSchema,
     pfccCaseNumber: z.string().max(100).optional(),
     pfccWeeklyCopayDollars: z.coerce.number().min(0).optional(),
     kinderConnectId: z.string().max(100).optional(),
@@ -153,6 +175,14 @@ export const EnrollmentPatchSchema = z.discriminatedUnion('action', [
     action: z.literal('update_billing_plan'),
     childId: z.string().min(1),
     billingPlan: z.enum(['weekly', 'hourly']),
+  }),
+  z.object({
+    action: z.literal('update_billing_config'),
+    childId: z.string().min(1),
+    billingPlan: z.enum(['weekly', 'hourly']),
+    weeklyIncludedHours: OptionalWeeklyIncludedHoursSchema,
+    customWeeklyDollars: OptionalCustomWeeklyDollarsSchema,
+    customHourlyDollars: OptionalCustomHourlyDollarsSchema,
   }),
   z.object({
     action: z.literal('replace_agreement'),

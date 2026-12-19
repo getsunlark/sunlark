@@ -6,6 +6,7 @@
 
 - [ ] `bun run check` passes locally
 - [ ] `bunx --bun wrangler deploy --dry-run` passes (if applicable)
+- [ ] Recorded UX walkthrough proof video attached via `gh pr edit --attach` / `gh pr comment --attach` (required for UX-impacting PRs, or N/A)
 
 ## AI & Statutory Provenance
 

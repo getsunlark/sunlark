@@ -35,6 +35,7 @@ const PUBLIC_PREFIXES = [
   '/tutorials/',
   '/_astro/',
   '/enroll/',
+  '/estimate/',
   '/apply/',
   '/sign/',
   '/join-family/',

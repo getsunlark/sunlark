@@ -276,4 +276,84 @@ describe('Enrollment Application Review Helpers & Patch Schema', () => {
     };
     expect(computeWeeklyScheduledHours(eveningSchedule)).toBe(26);
   });
+
+  it('preserves null/empty/0/numeric values in update_billing_config and rejects booleans', () => {
+    const reset = EnrollmentPatchSchema.parse({
+      action: 'update_billing_config',
+      childId: 'child-1',
+      billingPlan: 'weekly',
+      weeklyIncludedHours: null,
+      customWeeklyDollars: null,
+      customHourlyDollars: null,
+    });
+    expect(reset).toEqual({
+      action: 'update_billing_config',
+      childId: 'child-1',
+      billingPlan: 'weekly',
+      weeklyIncludedHours: null,
+      customWeeklyDollars: null,
+      customHourlyDollars: null,
+    });
+
+    const blanks = EnrollmentPatchSchema.parse({
+      action: 'update_billing_config',
+      childId: 'child-1',
+      billingPlan: 'weekly',
+      weeklyIncludedHours: '',
+      customWeeklyDollars: '  ',
+      customHourlyDollars: '',
+    });
+    expect(blanks).toEqual({
+      action: 'update_billing_config',
+      childId: 'child-1',
+      billingPlan: 'weekly',
+      weeklyIncludedHours: null,
+      customWeeklyDollars: null,
+      customHourlyDollars: null,
+    });
+
+    const zeroAndDecimal = EnrollmentPatchSchema.parse({
+      action: 'update_billing_config',
+      childId: 'child-1',
+      billingPlan: 'hourly',
+      weeklyIncludedHours: '42',
+      customWeeklyDollars: 0,
+      customHourlyDollars: '12.25',
+    });
+    expect(zeroAndDecimal).toEqual({
+      action: 'update_billing_config',
+      childId: 'child-1',
+      billingPlan: 'hourly',
+      weeklyIncludedHours: 42,
+      customWeeklyDollars: 0,
+      customHourlyDollars: 12.25,
+    });
+
+    const omitted = EnrollmentPatchSchema.parse({
+      action: 'update_billing_config',
+      childId: 'child-1',
+      billingPlan: 'weekly',
+    });
+    expect(omitted.weeklyIncludedHours).toBeUndefined();
+    expect(omitted.customWeeklyDollars).toBeUndefined();
+    expect(omitted.customHourlyDollars).toBeUndefined();
+
+    expect(
+      EnrollmentPatchSchema.safeParse({
+        action: 'update_billing_config',
+        childId: 'child-1',
+        billingPlan: 'weekly',
+        customWeeklyDollars: false,
+      }).success
+    ).toBe(false);
+
+    expect(
+      EnrollmentPatchSchema.safeParse({
+        action: 'update_billing_config',
+        childId: 'child-1',
+        billingPlan: 'weekly',
+        weeklyIncludedHours: true,
+      }).success
+    ).toBe(false);
+  });
 });

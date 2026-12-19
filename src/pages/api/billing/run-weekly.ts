@@ -3,7 +3,7 @@ import type { APIRoute } from 'astro';
 import { and, eq, gte, lte } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '@/db';
-import { attendanceAgreements, attendanceLogs, children, families, invoiceItems, invoices } from '@/db/schema';
+import { attendanceLogs, children, families, invoiceItems, invoices } from '@/db/schema';
 import { postJournalEntry, receivableAccountForBillingType, revenueAccountForBillingType } from '@/lib/accounting';
 import { computeChildPeriodCharges, type ChildBillingPlan } from '@/lib/billing-calc';
 import { todayIsoDate, type AgeGroup } from '@/lib/rules';
@@ -33,19 +33,13 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
     const { periodStart, periodEnd, dueDate } = parsed.data;
     const db = getDb(getWorkerEnv(locals).DB);
-    const [activeFamilies, existingInvoices, activeAgreements] = await Promise.all([
+    const [activeFamilies, existingInvoices] = await Promise.all([
       db
         .select()
         .from(families)
         .where(and(eq(families.organizationId, orgId), eq(families.status, 'active'))),
       db.select().from(invoices).where(eq(invoices.organizationId, orgId)),
-      db
-        .select()
-        .from(attendanceAgreements)
-        .where(and(eq(attendanceAgreements.organizationId, orgId), eq(attendanceAgreements.isActive, true))),
     ]);
-
-    const activeAgrMap = new Map(activeAgreements.map((a) => [a.childId, a]));
 
     const prefix = locals.organization.slug.slice(0, 4).toUpperCase().replace(/[^A-Z0-9]/g, 'X');
     const year = new Date().getFullYear();
@@ -106,9 +100,11 @@ export const POST: APIRoute = async ({ request, locals }) => {
               fullLegalName: child.fullLegalName,
               ageGroup: child.ageGroup as AgeGroup,
               billingPlan: child.billingPlan,
+              customWeeklyCents: child.customWeeklyCents,
+              customHourlyCents: child.customHourlyCents,
+              weeklyIncludedHours: child.weeklyIncludedHours,
             },
             familyBillingFrequency: fam.billingFrequency,
-            weeklyScheduledHours: activeAgrMap.get(child.id)?.weeklyScheduledHours ?? null,
             logs,
             settings,
             periodStart,

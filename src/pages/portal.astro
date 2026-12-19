@@ -3,6 +3,7 @@ import { getWorkerEnv } from '@/lib/cf-env';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import AppLayout from '@/layouts/AppLayout.astro';
 import DocumentVaultCard from '@/components/DocumentVaultCard.astro';
+import InvoiceSimulator, { type SimulatorChildSeed } from '@/components/InvoiceSimulator.astro';
 import { getDb } from '@/db';
 import {
   attendanceAgreements,
@@ -18,8 +19,15 @@ import {
   payments,
 } from '@/db/schema';
 import { createScopedDb, normalizeScopedRole } from '@/db/scoped';
+import { getOrgInitials, resolveTenantAccent } from '@/lib/brand';
+import {
+  DEFAULT_WEEKLY_INCLUDED_HOURS,
+  resolveChildBillingPlan,
+  resolveChildEffectiveRates,
+} from '@/lib/billing-calc';
+import { resolveTenantCompliance } from '@/lib/compliance';
 import { resolveParentFamilyAccess } from '@/lib/family-access';
-import { formatMoney, formatTime12h, todayIsoDate, type WeeklyScheduleMap } from '@/lib/rules';
+import { FEES_CENTS, TUITION_RATES_CENTS, formatMoney, formatTime12h, todayIsoDate, type AgeGroup, type WeeklyScheduleMap } from '@/lib/rules';
 
 const org = Astro.locals.organization!;
 const settings = Astro.locals.tenantSettings!;
@@ -290,6 +298,53 @@ const strikeChildren = familyChildren.filter((c) => c.late60MinStrikes > 0);
 const pendingImmChildren = familyChildren.filter((c) => c.immunizationStatus === 'pending_30d');
 const lateFeeDollars = ((settings?.latePickupFeeCents ?? 5000) / 100).toFixed(0);
 const strikeMins = settings?.lateStrikeMinutes ?? 60;
+const portalCompliance = resolveTenantCompliance(settings);
+const portalSubsidyName =
+  portalCompliance.pack.id === 'ohio_dcy' ? 'Ohio PFCC' : portalCompliance.pack.subsidy.programName;
+const portalCenterName = settings?.legalName || org.name;
+const portalCenterLogoUrl = settings?.logoUrl?.trim() || org.logo?.trim() || '';
+const portalCenterAccent = resolveTenantAccent(settings?.primaryColor);
+const portalCenterInitials = getOrgInitials(portalCenterName);
+const portalRates = {
+  infantWeeklyCents: settings?.infantWeeklyCents ?? TUITION_RATES_CENTS.infant.weekly,
+  toddlerWeeklyCents: settings?.toddlerWeeklyCents ?? TUITION_RATES_CENTS.toddler.weekly,
+  preschoolWeeklyCents: settings?.preschoolWeeklyCents ?? TUITION_RATES_CENTS.preschool.weekly,
+  schoolAgeWeeklyCents: settings?.schoolAgeWeeklyCents ?? TUITION_RATES_CENTS.school_age.weekly,
+  infantHourlyCents: settings?.infantHourlyCents ?? TUITION_RATES_CENTS.infant.hourly,
+  toddlerHourlyCents: settings?.toddlerHourlyCents ?? TUITION_RATES_CENTS.toddler.hourly,
+  preschoolHourlyCents: settings?.preschoolHourlyCents ?? TUITION_RATES_CENTS.preschool.hourly,
+  schoolAgeHourlyCents: settings?.schoolAgeHourlyCents ?? TUITION_RATES_CENTS.school_age.hourly,
+  weeklyIncludedHours: settings?.weeklyIncludedHours ?? DEFAULT_WEEKLY_INCLUDED_HOURS,
+  latePickupFeeCents: settings?.latePickupFeeCents ?? FEES_CENTS.latePickupPerOccurrence,
+  lateStrikeMinutes: settings?.lateStrikeMinutes ?? FEES_CENTS.lateStrikeThresholdMinutes,
+};
+const simulatorInitialChildren: SimulatorChildSeed[] =
+  family && canManageFamily && familyChildren.length > 0
+    ? familyChildren.map((c) => {
+        const plan = resolveChildBillingPlan(c.billingPlan, family.billingFrequency);
+        const eff = resolveChildEffectiveRates(
+          {
+            ageGroup: c.ageGroup as AgeGroup,
+            billingPlan: c.billingPlan,
+            customWeeklyCents: c.customWeeklyCents,
+            customHourlyCents: c.customHourlyCents,
+            weeklyIncludedHours: c.weeklyIncludedHours,
+          },
+          family.billingFrequency,
+          portalRates
+        );
+        return {
+          name: c.preferredName || c.fullLegalName,
+          ageGroup: c.ageGroup as AgeGroup,
+          billingPlan: plan,
+          attendedHours: plan === 'hourly' ? 15 : eff.weeklyIncludedHours,
+          weeklyIncludedHours: c.weeklyIncludedHours,
+          customWeeklyCents: c.customWeeklyCents,
+          customHourlyCents: c.customHourlyCents,
+          latePickupCount: 0,
+        };
+      })
+    : [];
 ---
 
 <AppLayout title="Parent Portal" activeNav="portal" pwaMode="portal">
@@ -1116,7 +1171,15 @@ const strikeMins = settings?.lateStrikeMinutes ?? 60;
       <!-- Invoices & Receipts + Attendance History -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <section id="receipts" class="sl-card p-4 sm:p-5 scroll-mt-20">
-          <h2 class="text-base font-extrabold text-sl-primary mb-3">Invoices &amp; Payment Receipts</h2>
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <h2 class="text-base font-extrabold text-sl-primary">Invoices &amp; Payment Receipts</h2>
+            <a
+              href="#pricing-simulator"
+              class="text-[11px] font-extrabold text-sl-accent hover:underline whitespace-nowrap"
+            >
+              Simulate Pricing &amp; What-Ifs ↓
+            </a>
+          </div>
           <div class="space-y-2 mb-5">
             {familyInvoices.map((inv) => (
               <div class="flex items-center justify-between gap-2 p-3 rounded-xl bg-sl-canvas border border-sl-line text-xs">
@@ -1180,6 +1243,26 @@ const strikeMins = settings?.lateStrikeMinutes ?? 60;
           )}
         </section>
       </div>
+
+      <!-- Simulated Invoice / Pricing Explorer (Primary & Co-Parents ONLY) -->
+      <section id="pricing-simulator" class="mt-6 pt-6 border-t border-sl-line scroll-mt-20">
+        <InvoiceSimulator
+          mode="portal"
+          centerName={portalCenterName}
+          centerAddress={settings?.address ?? ''}
+          centerPhone={settings?.phone ?? ''}
+          centerEmail={settings?.email ?? ''}
+          centerLogoUrl={portalCenterLogoUrl}
+          centerAccent={portalCenterAccent}
+          centerInitials={portalCenterInitials}
+          orgSlug={org.slug}
+          subsidyProgramName={portalSubsidyName}
+          rates={portalRates}
+          initialPaymentSource={family.paymentSource === 'pfcc' ? 'pfcc' : 'private_pay'}
+          initialPfccCopayCents={family.pfccWeeklyCopayCents ?? 0}
+          initialChildren={simulatorInitialChildren}
+        />
+      </section>
     </>
   )}
 

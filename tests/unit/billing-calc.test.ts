@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  DEFAULT_WEEKLY_INCLUDED_HOURS,
   computeAttendedMinutes,
   computeChildPeriodCharges,
   formatHours,
   hourlyRateForAge,
   resolveChildBillingPlan,
+  resolveChildEffectiveRates,
   roundMinutesToQuarterHours,
   roundQuarterHours,
+  simulateFamilyInvoice,
   weeklyRateForAge,
 } from '@/lib/billing-calc';
 
@@ -103,7 +106,7 @@ describe('Billing Calculations — Private-Pay Weekly + Extra Hourly & Drop-In H
     expect(res.lines[0].amountCents).toBe(32500);
     expect(res.lines[1].kind).toBe('extra_hours');
     expect(res.lines[1].amountCents).toBe(Math.round(2.25 * hourlyRateForAge('preschool')));
-    expect(res.lines[1].description).toContain('Extra Care Hours over 40h Schedule');
+    expect(res.lines[1].description).toContain('Extra Care Hours over 40h Week');
     expect(res.lines[1].description).toContain('2.25 hrs');
   });
 
@@ -156,5 +159,217 @@ describe('Billing Calculations — Private-Pay Weekly + Extra Hourly & Drop-In H
     expect(res.plan).toBe('hourly');
     expect(res.attendedHours).toBe(0);
     expect(res.lines).toHaveLength(0);
+  });
+
+  it('defaults included weekly hours to 45 when neither child nor center overrides it', () => {
+    const res = computeChildPeriodCharges({
+      child: { id: 'c3', fullLegalName: 'Maya Patel', ageGroup: 'preschool', billingPlan: 'weekly' },
+      logs: [
+        { checkInAt: '2026-12-14T10:00:00Z', checkOutAt: '2026-12-14T20:00:00Z', absentType: null }, // 10h
+        { checkInAt: '2026-12-15T10:00:00Z', checkOutAt: '2026-12-15T20:00:00Z', absentType: null }, // 10h
+        { checkInAt: '2026-12-16T10:00:00Z', checkOutAt: '2026-12-16T20:00:00Z', absentType: null }, // 10h
+        { checkInAt: '2026-12-17T10:00:00Z', checkOutAt: '2026-12-17T20:00:00Z', absentType: null }, // 10h
+        { checkInAt: '2026-12-18T10:00:00Z', checkOutAt: '2026-12-18T17:30:00Z', absentType: null }, // 7.5h
+      ],
+      periodStart: '2026-12-14',
+      periodEnd: '2026-12-19',
+    });
+
+    expect(DEFAULT_WEEKLY_INCLUDED_HOURS).toBe(45);
+    expect(res.includedHours).toBe(45);
+    expect(res.scheduledHours).toBe(45);
+    expect(res.attendedHours).toBe(47.5);
+    expect(res.extraHours).toBe(2.5);
+    expect(res.lines[1].description).toContain('Extra Care Hours over 45h Week');
+    expect(res.lines[1].amountCents).toBe(Math.round(2.5 * 1300));
+  });
+
+  it('prefers per-child overrides over center settings including $0 scholarship rates', () => {
+    const settings = {
+      infantWeeklyCents: 42500,
+      toddlerWeeklyCents: 37500,
+      preschoolWeeklyCents: 32500,
+      schoolAgeWeeklyCents: 27500,
+      infantHourlyCents: 1600,
+      toddlerHourlyCents: 1600,
+      preschoolHourlyCents: 1300,
+      schoolAgeHourlyCents: 1100,
+      weeklyIncludedHours: 45,
+      latePickupFeeCents: 5000,
+    };
+
+    const staffChild = resolveChildEffectiveRates(
+      {
+        ageGroup: 'infant',
+        billingPlan: 'weekly',
+        customWeeklyCents: 0,
+        customHourlyCents: 0,
+        weeklyIncludedHours: 50,
+      },
+      'weekly',
+      settings
+    );
+    expect(staffChild.hasCustomWeekly).toBe(true);
+    expect(staffChild.hasCustomHourly).toBe(true);
+    expect(staffChild.hasCustomIncludedHours).toBe(true);
+    expect(staffChild.hasCustomRates).toBe(true);
+    expect(staffChild.weeklyCents).toBe(0);
+    expect(staffChild.hourlyCents).toBe(0);
+    expect(staffChild.weeklyIncludedHours).toBe(50);
+
+    const charged = computeChildPeriodCharges({
+      child: {
+        id: 'c4',
+        fullLegalName: 'Sibling Discount Kid',
+        ageGroup: 'toddler',
+        billingPlan: 'weekly',
+        customWeeklyCents: 30000,
+        customHourlyCents: 1200,
+        weeklyIncludedHours: 42,
+      },
+      weeklyScheduledHours: 50, // ignored because child override takes precedence
+      logs: [
+        { checkInAt: '2026-12-14T10:00:00Z', checkOutAt: '2026-12-14T20:00:00Z', absentType: null }, // 10h
+        { checkInAt: '2026-12-15T10:00:00Z', checkOutAt: '2026-12-15T20:00:00Z', absentType: null }, // 10h
+        { checkInAt: '2026-12-16T10:00:00Z', checkOutAt: '2026-12-16T20:00:00Z', absentType: null }, // 10h
+        { checkInAt: '2026-12-17T10:00:00Z', checkOutAt: '2026-12-17T20:00:00Z', absentType: null }, // 10h
+        { checkInAt: '2026-12-18T10:00:00Z', checkOutAt: '2026-12-18T15:00:00Z', absentType: null }, // 5h
+      ],
+      settings,
+      periodStart: '2026-12-14',
+      periodEnd: '2026-12-19',
+    });
+
+    expect(charged.includedHours).toBe(42);
+    expect(charged.extraHours).toBe(3);
+    expect(charged.lines[0].amountCents).toBe(30000);
+    expect(charged.lines[1].amountCents).toBe(3600);
+  });
+
+  it('uses center settings.weeklyIncludedHours over attendance agreement window', () => {
+    const settings = {
+      infantWeeklyCents: 42500,
+      toddlerWeeklyCents: 37500,
+      preschoolWeeklyCents: 32500,
+      schoolAgeWeeklyCents: 27500,
+      infantHourlyCents: 1600,
+      toddlerHourlyCents: 1600,
+      preschoolHourlyCents: 1300,
+      schoolAgeHourlyCents: 1100,
+      weeklyIncludedHours: 45,
+    };
+
+    const res = computeChildPeriodCharges({
+      child: { id: 'c5', fullLegalName: 'Liam Ray', ageGroup: 'preschool', billingPlan: 'weekly' },
+      weeklyScheduledHours: 50,
+      logs: [
+        { checkInAt: '2026-12-14T10:00:00Z', checkOutAt: '2026-12-14T20:00:00Z', absentType: null }, // 10h
+        { checkInAt: '2026-12-15T10:00:00Z', checkOutAt: '2026-12-15T20:00:00Z', absentType: null }, // 10h
+        { checkInAt: '2026-12-16T10:00:00Z', checkOutAt: '2026-12-16T20:00:00Z', absentType: null }, // 10h
+        { checkInAt: '2026-12-17T10:00:00Z', checkOutAt: '2026-12-17T20:00:00Z', absentType: null }, // 10h
+        { checkInAt: '2026-12-18T10:00:00Z', checkOutAt: '2026-12-18T18:00:00Z', absentType: null }, // 8h
+      ],
+      settings,
+      periodStart: '2026-12-14',
+      periodEnd: '2026-12-19',
+    });
+
+    expect(res.includedHours).toBe(45);
+    expect(res.extraHours).toBe(3);
+    expect(res.lines[1].amountCents).toBe(3900);
+  });
+});
+
+describe('Simulated Family Invoice Estimator', () => {
+  const settings = {
+    infantWeeklyCents: 42500,
+    toddlerWeeklyCents: 37500,
+    preschoolWeeklyCents: 32500,
+    schoolAgeWeeklyCents: 27500,
+    infantHourlyCents: 1600,
+    toddlerHourlyCents: 1600,
+    preschoolHourlyCents: 1300,
+    schoolAgeHourlyCents: 1100,
+    weeklyIncludedHours: 45,
+    latePickupFeeCents: 5000,
+  };
+
+  it('simulates multi-child mixed Weekly + Drop-In household with extra hours, overrides, and late fees', () => {
+    const sim = simulateFamilyInvoice({
+      paymentSource: 'private_pay',
+      settings,
+      children: [
+        {
+          name: 'Ava',
+          ageGroup: 'preschool',
+          billingPlan: 'weekly',
+          attendedHours: 47.5, // 2.5 extra hrs @ $13 = $32.50
+          latePickupCount: 1, // $50
+        },
+        {
+          name: 'Leo',
+          ageGroup: 'school_age',
+          billingPlan: 'hourly',
+          attendedHours: 10, // 10 hrs @ custom $10/hr = $100
+          customHourlyCents: 1000,
+        },
+      ],
+    });
+
+    expect(sim.billingType).toBe('private_weekly');
+    expect(sim.subtotalCents).toBe(32500 + 3250 + 10000);
+    expect(sim.feesCents).toBe(5000);
+    expect(sim.creditsCents).toBe(0);
+    expect(sim.totalCents).toBe(50750);
+    expect(sim.fourWeekEstimateCents).toBe(50750 * 4);
+    expect(sim.monthlyEstimateCents).toBe(Math.round(50750 * 4.33));
+    expect(sim.children[1].hasCustomRates).toBe(true);
+    expect(sim.children[1].alternatePlan).toBe('weekly');
+  });
+
+  it('computes alternate plan savings hint when Drop-In is cheaper than Weekly for low hours', () => {
+    const sim = simulateFamilyInvoice({
+      paymentSource: 'private_pay',
+      settings,
+      children: [
+        {
+          name: 'Part-Timer',
+          ageGroup: 'preschool',
+          billingPlan: 'weekly', // $325
+          attendedHours: 10, // Drop-In would be 10 * $13 = $130
+        },
+      ],
+    });
+
+    expect(sim.children[0].alternatePlan).toBe('hourly');
+    expect(sim.children[0].alternatePlanTotalCents).toBe(13000);
+    expect(sim.children[0].savingsWithAlternateCents).toBe(19500);
+  });
+
+  it('bills PFCC copay on active weeks and waives it on 0-hour weeks (OAC 5180:6-1-09)', () => {
+    const activeWeek = simulateFamilyInvoice({
+      paymentSource: 'pfcc',
+      pfccWeeklyCopayCents: 4500,
+      settings,
+      children: [
+        { name: 'Scholar', ageGroup: 'toddler', billingPlan: 'weekly', attendedHours: 32, latePickupCount: 0 },
+      ],
+    });
+    expect(activeWeek.billingType).toBe('pfcc_copay');
+    expect(activeWeek.pfccWaived).toBe(false);
+    expect(activeWeek.totalCents).toBe(4500);
+
+    const zeroWeek = simulateFamilyInvoice({
+      paymentSource: 'pfcc',
+      pfccWeeklyCopayCents: 4500,
+      settings,
+      children: [
+        { name: 'Scholar', ageGroup: 'toddler', billingPlan: 'weekly', attendedHours: 0, latePickupCount: 0 },
+      ],
+    });
+    expect(zeroWeek.pfccWaived).toBe(true);
+    expect(zeroWeek.creditsCents).toBe(4500);
+    expect(zeroWeek.totalCents).toBe(0);
+    expect(zeroWeek.pfccWaiverReason).toContain('OAC 5180:6-1-09');
   });
 });
