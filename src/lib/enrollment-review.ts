@@ -91,6 +91,10 @@ export function hasReportedAllergies(allergies: string | null | undefined): bool
   return !NON_ALLERGY_VALUES.has(normalized);
 }
 
+const OptionalCustomWeeklyDollarsSchema = z.union([z.coerce.number().min(0).max(5000), z.literal(''), z.null()]).optional();
+const OptionalCustomHourlyDollarsSchema = z.union([z.coerce.number().min(0).max(500), z.literal(''), z.null()]).optional();
+const OptionalWeeklyIncludedHoursSchema = z.union([z.coerce.number().int().min(1).max(168), z.literal(''), z.null()]).optional();
+
 /** Shared PATCH validation schema for `/api/enrollment` review & lifecycle actions. */
 export const EnrollmentPatchSchema = z.discriminatedUnion('action', [
   z.object({
@@ -104,6 +108,9 @@ export const EnrollmentPatchSchema = z.discriminatedUnion('action', [
     immunizationStatus: z.enum(['complete', 'pending_30d', 'exempt']).optional(),
     paymentSource: z.enum(['private_pay', 'pfcc']).optional(),
     billingPlan: z.enum(['weekly', 'hourly']).optional(),
+    weeklyIncludedHours: OptionalWeeklyIncludedHoursSchema,
+    customWeeklyDollars: OptionalCustomWeeklyDollarsSchema,
+    customHourlyDollars: OptionalCustomHourlyDollarsSchema,
     pfccCaseNumber: z.string().max(100).optional(),
     pfccWeeklyCopayDollars: z.coerce.number().min(0).optional(),
     kinderConnectId: z.string().max(100).optional(),
@@ -153,6 +160,14 @@ export const EnrollmentPatchSchema = z.discriminatedUnion('action', [
     action: z.literal('update_billing_plan'),
     childId: z.string().min(1),
     billingPlan: z.enum(['weekly', 'hourly']),
+  }),
+  z.object({
+    action: z.literal('update_billing_config'),
+    childId: z.string().min(1),
+    billingPlan: z.enum(['weekly', 'hourly']),
+    weeklyIncludedHours: OptionalWeeklyIncludedHoursSchema,
+    customWeeklyDollars: OptionalCustomWeeklyDollarsSchema,
+    customHourlyDollars: OptionalCustomHourlyDollarsSchema,
   }),
   z.object({
     action: z.literal('replace_agreement'),

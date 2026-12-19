@@ -30,6 +30,7 @@ export const SettingsSchema = z.object({
   toddlerHourlyDollars: z.coerce.number().min(0).optional(),
   preschoolHourlyDollars: z.coerce.number().min(0).optional(),
   schoolAgeHourlyDollars: z.coerce.number().min(0).optional(),
+  weeklyIncludedHours: z.coerce.number().int().min(1).max(168).optional(),
   latePickupFeeDollars: z.coerce.number().min(0),
   lateStrikeMinutes: z.coerce.number().int().min(15).max(180),
   kioskRequireSignature: z.boolean().optional(),
@@ -146,6 +147,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
         ...(d.schoolAgeHourlyDollars !== undefined
           ? { schoolAgeHourlyCents: Math.round(d.schoolAgeHourlyDollars * 100) }
           : {}),
+        ...(d.weeklyIncludedHours !== undefined ? { weeklyIncludedHours: d.weeklyIncludedHours } : {}),
         latePickupFeeCents: Math.round(d.latePickupFeeDollars * 100),
         lateStrikeMinutes: d.lateStrikeMinutes,
         ...(d.kioskRequireSignature !== undefined ? { kioskRequireSignature: d.kioskRequireSignature } : {}),

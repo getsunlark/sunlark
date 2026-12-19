@@ -67,7 +67,7 @@ const scheduleDays = [
       </div>
 
       <!-- Alignment & Pre-Care Notice -->
-      <div class="mb-6 rounded-xl border border-sl-line bg-sl-infant/70 p-4 text-xs sm:text-sm text-sl-ink space-y-1">
+      <div class="mb-4 rounded-xl border border-sl-line bg-sl-infant/70 p-4 text-xs sm:text-sm text-sl-ink space-y-1">
         <p class="font-extrabold text-sl-primary">
           One application per child. Complete before the first day of care and review whenever information changes.
         </p>
@@ -77,6 +77,18 @@ const scheduleDays = [
             : `${pack.agencyShortName}-aligned child enrollment record, plus center planning details. Completion does not reserve a space. The center must review and sign before care begins.`}
         </p>
       </div>
+
+      <!-- Tuition & Invoice Estimator Callout -->
+      <a
+        href={`/estimate/${org.slug}`}
+        target="_blank"
+        class="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sl-primary/20 bg-sl-schoolage/50 px-4 py-3 text-xs font-bold text-sl-primary hover:bg-sl-schoolage transition"
+      >
+        <span>Want to see how weekly, extra-hour, or drop-in pricing works first?</span>
+        <span class="font-extrabold text-sl-accent underline underline-offset-2 whitespace-nowrap">
+          Open the Tuition &amp; Invoice Simulator →
+        </span>
+      </a>
 
       <EnrollmentDocumentUpload
         endpoint="/api/public/extract-enrollment"

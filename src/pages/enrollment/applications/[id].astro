@@ -15,7 +15,7 @@ import {
 import { enrollmentEnvelopes, enrollmentSignatures } from '@/db/enrollment-esign-schema';
 import { attendanceAgreements, authorizedPickups, children, families } from '@/db/schema';
 import { getRatioForAgeMonths, resolveTenantCompliance } from '@/lib/compliance';
-import { resolveChildBillingPlan } from '@/lib/billing-calc';
+import { resolveChildBillingPlan, resolveChildEffectiveRates } from '@/lib/billing-calc';
 import {
   ADMIN_ATTESTATION_TEXT,
   parseTypedSignatureText,
@@ -27,7 +27,7 @@ import {
   parseScheduleJson,
   summarizeSchedule,
 } from '@/lib/enrollment-review';
-import { ageMonthsFromDob, formatMoney, formatTime12h, todayIsoDate } from '@/lib/rules';
+import { ageMonthsFromDob, formatMoney, formatTime12h, todayIsoDate, type AgeGroup } from '@/lib/rules';
 
 const { id } = Astro.params;
 const org = Astro.locals.organization;
@@ -195,6 +195,17 @@ const defaultReviewerName = appRow?.adminReviewerName || agr?.adminSignedName ||
 const defaultReviewedAt = appRow?.adminReviewedAt || agr?.adminSignedAt || today;
 const operatingHours = settings?.operatingHours || 'Monday–Saturday, 6:00 a.m.–12:00 midnight';
 const resolvedBillingPlan = resolveChildBillingPlan(child.billingPlan, fam?.billingFrequency);
+const effectiveRates = resolveChildEffectiveRates(
+  {
+    ageGroup: child.ageGroup as AgeGroup,
+    billingPlan: child.billingPlan,
+    customWeeklyCents: child.customWeeklyCents,
+    customHourlyCents: child.customHourlyCents,
+    weeklyIncludedHours: child.weeklyIncludedHours,
+  },
+  fam?.billingFrequency,
+  settings
+);
 ---
 
 <AppLayout title={`Application Review — ${child.fullLegalName}`} activeNav="enrollment">
@@ -1050,6 +1061,54 @@ const resolvedBillingPlan = resolveChildBillingPlan(child.billingPlan, fam?.bill
                 </option>
               </select>
             </div>
+            <div data-private-pay-field>
+              <label for="rev-weekly-hours" class="block text-xs font-bold text-sl-muted mb-1">
+                Included Hrs/Wk <span class="font-normal">(blank = {effectiveRates.centerWeeklyIncludedHours}h)</span>
+              </label>
+              <input
+                id="rev-weekly-hours"
+                name="weeklyIncludedHours"
+                type="number"
+                min="1"
+                max="168"
+                step="1"
+                value={child.weeklyIncludedHours ?? ''}
+                placeholder={String(effectiveRates.centerWeeklyIncludedHours)}
+                class="sl-input"
+              />
+            </div>
+            <div data-private-pay-field>
+              <label for="rev-custom-weekly" class="block text-xs font-bold text-sl-muted mb-1">
+                Custom $/Wk <span class="font-normal">(blank = {(effectiveRates.centerWeeklyCents / 100).toFixed(0)})</span>
+              </label>
+              <input
+                id="rev-custom-weekly"
+                name="customWeeklyDollars"
+                type="number"
+                min="0"
+                max="5000"
+                step="0.01"
+                value={child.customWeeklyCents !== null && child.customWeeklyCents !== undefined ? (child.customWeeklyCents / 100).toFixed(2) : ''}
+                placeholder={(effectiveRates.centerWeeklyCents / 100).toFixed(2)}
+                class="sl-input"
+              />
+            </div>
+            <div data-private-pay-field>
+              <label for="rev-custom-hourly" class="block text-xs font-bold text-sl-muted mb-1">
+                Custom $/Hr <span class="font-normal">(blank = {(effectiveRates.centerHourlyCents / 100).toFixed(2)})</span>
+              </label>
+              <input
+                id="rev-custom-hourly"
+                name="customHourlyDollars"
+                type="number"
+                min="0"
+                max="500"
+                step="0.01"
+                value={child.customHourlyCents !== null && child.customHourlyCents !== undefined ? (child.customHourlyCents / 100).toFixed(2) : ''}
+                placeholder={(effectiveRates.centerHourlyCents / 100).toFixed(2)}
+                class="sl-input"
+              />
+            </div>
             <div data-pfcc-field>
               <label for="rev-pfcc-case" class="block text-xs font-bold text-sl-muted mb-1">{subsidyLabel} Case #</label>
               <input id="rev-pfcc-case" name="pfccCaseNumber" value={fam?.pfccCaseNumber ?? ''} class="sl-input" placeholder="Case #" />
@@ -1488,6 +1547,15 @@ const resolvedBillingPlan = resolveChildBillingPlan(child.billingPlan, fam?.bill
             kioskPin: String(fd.get('kioskPin') || ''),
             paymentSource: String(fd.get('paymentSource') || 'private_pay'),
             billingPlan: String(fd.get('billingPlan') || 'weekly') as 'weekly' | 'hourly',
+            weeklyIncludedHours: String(fd.get('weeklyIncludedHours') ?? '').trim()
+              ? Number(fd.get('weeklyIncludedHours'))
+              : null,
+            customWeeklyDollars: String(fd.get('customWeeklyDollars') ?? '').trim()
+              ? Number(fd.get('customWeeklyDollars'))
+              : null,
+            customHourlyDollars: String(fd.get('customHourlyDollars') ?? '').trim()
+              ? Number(fd.get('customHourlyDollars'))
+              : null,
             pfccCaseNumber: String(fd.get('pfccCaseNumber') || ''),
             pfccWeeklyCopayDollars: Number(fd.get('pfccWeeklyCopayDollars') || 0),
             kinderConnectId: String(fd.get('kinderConnectId') || ''),

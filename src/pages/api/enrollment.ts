@@ -75,6 +75,9 @@ const EnrollmentSchema = z
     paymentSource: z.enum(['private_pay', 'pfcc']),
     billingFrequency: z.enum(['weekly', 'hourly']).default('weekly'),
     billingPlan: z.enum(['weekly', 'hourly']).optional(),
+    weeklyIncludedHours: z.union([z.coerce.number().int().min(1).max(168), z.literal(''), z.null()]).optional(),
+    customWeeklyDollars: z.union([z.coerce.number().min(0).max(5000), z.literal(''), z.null()]).optional(),
+    customHourlyDollars: z.union([z.coerce.number().min(0).max(500), z.literal(''), z.null()]).optional(),
     pfccCaseNumber: z.string().optional(),
     pfccWeeklyCopayDollars: z.coerce.number().min(0).default(0),
     kioskPin: z.string().regex(/^\d{4,6}$/, 'PIN must be 4-6 digits'),
@@ -175,6 +178,12 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
     const isDualActivate = d.activationMode === 'dual_sign_activate';
     const copayCents = d.paymentSource === 'pfcc' ? Math.round(d.pfccWeeklyCopayDollars * 100) : 0;
     const resolvedBillingPlan = d.billingPlan ?? d.billingFrequency;
+    const customWeeklyCents =
+      typeof d.customWeeklyDollars === 'number' ? Math.round(d.customWeeklyDollars * 100) : null;
+    const customHourlyCents =
+      typeof d.customHourlyDollars === 'number' ? Math.round(d.customHourlyDollars * 100) : null;
+    const childWeeklyIncludedHours =
+      typeof d.weeklyIncludedHours === 'number' ? Math.round(d.weeklyIncludedHours) : null;
 
     await db.insert(families).values({
       id: familyId,
@@ -208,6 +217,9 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
       dob: d.dob,
       ageGroup: d.ageGroup,
       billingPlan: resolvedBillingPlan,
+      customWeeklyCents,
+      customHourlyCents,
+      weeklyIncludedHours: childWeeklyIncludedHours,
       classroom: d.classroom,
       startDate: d.startDate,
       kinderConnectId: d.kinderConnectId || null,
@@ -834,6 +846,18 @@ export const PATCH: APIRoute = async ({ request, locals, url }) => {
     if (d.classroom !== undefined) childUpdates.classroom = d.classroom;
     if (d.ageGroup !== undefined) childUpdates.ageGroup = d.ageGroup;
     if (d.billingPlan !== undefined) childUpdates.billingPlan = d.billingPlan;
+    if (d.weeklyIncludedHours !== undefined) {
+      childUpdates.weeklyIncludedHours =
+        typeof d.weeklyIncludedHours === 'number' ? Math.round(d.weeklyIncludedHours) : null;
+    }
+    if (d.customWeeklyDollars !== undefined) {
+      childUpdates.customWeeklyCents =
+        typeof d.customWeeklyDollars === 'number' ? Math.round(d.customWeeklyDollars * 100) : null;
+    }
+    if (d.customHourlyDollars !== undefined) {
+      childUpdates.customHourlyCents =
+        typeof d.customHourlyDollars === 'number' ? Math.round(d.customHourlyDollars * 100) : null;
+    }
     if (d.startDate !== undefined) childUpdates.startDate = d.startDate;
     if (d.allergies !== undefined) {
       childUpdates.allergies = d.allergies.trim() || 'None known';
@@ -1027,7 +1051,7 @@ export const PATCH: APIRoute = async ({ request, locals, url }) => {
         pickups,
         schedule,
         effectiveDate: agreement?.effectiveDate || child.startDate,
-        weeklyScheduledHours: agreement?.weeklyScheduledHours ?? 40,
+        weeklyScheduledHours: agreement?.weeklyScheduledHours ?? 45,
       });
       documentHashSha256 = await sha256Hex(snapshot);
       envelopeId = crypto.randomUUID();
@@ -1167,7 +1191,7 @@ export const PATCH: APIRoute = async ({ request, locals, url }) => {
         pickups,
         schedule,
         effectiveDate: agreement?.effectiveDate || child.startDate,
-        weeklyScheduledHours: agreement?.weeklyScheduledHours ?? 40,
+        weeklyScheduledHours: agreement?.weeklyScheduledHours ?? 45,
       });
       documentHashSha256 = await sha256Hex(snapshot);
       envelopeId = crypto.randomUUID();
@@ -1469,6 +1493,37 @@ export const PATCH: APIRoute = async ({ request, locals, url }) => {
     return Response.json({ ok: true });
   }
 
+  if (d.action === 'update_billing_config') {
+    const [child] = await db
+      .select({ id: children.id })
+      .from(children)
+      .where(and(eq(children.id, d.childId), eq(children.organizationId, orgId)))
+      .limit(1);
+    if (!child) return Response.json({ error: 'Scholar not found.' }, { status: 404 });
+
+    const updates: Partial<typeof children.$inferInsert> = {
+      billingPlan: d.billingPlan,
+    };
+    if (d.weeklyIncludedHours !== undefined) {
+      updates.weeklyIncludedHours =
+        typeof d.weeklyIncludedHours === 'number' ? Math.round(d.weeklyIncludedHours) : null;
+    }
+    if (d.customWeeklyDollars !== undefined) {
+      updates.customWeeklyCents =
+        typeof d.customWeeklyDollars === 'number' ? Math.round(d.customWeeklyDollars * 100) : null;
+    }
+    if (d.customHourlyDollars !== undefined) {
+      updates.customHourlyCents =
+        typeof d.customHourlyDollars === 'number' ? Math.round(d.customHourlyDollars * 100) : null;
+    }
+
+    await db
+      .update(children)
+      .set(updates)
+      .where(and(eq(children.id, d.childId), eq(children.organizationId, orgId)));
+    return Response.json({ ok: true });
+  }
+
   if (d.action === 'replace_agreement') {
     await db
       .update(attendanceAgreements)
@@ -1481,13 +1536,11 @@ export const PATCH: APIRoute = async ({ request, locals, url }) => {
         )
       );
 
-    const schedule: WeeklyScheduleMap = structuredClone(DEFAULT_WEEKLY_SCHEDULE);
-    for (const day of ['mon', 'tue', 'wed', 'thu', 'fri'] as const) {
-      schedule[day] = { attending: true, earliest: d.earliestDropOff, latest: d.latestPickUp };
-    }
-    schedule.sat = d.saturdayCare
-      ? { attending: true, earliest: d.earliestDropOff, latest: d.latestPickUp }
-      : { attending: false, earliest: '', latest: '' };
+    const { schedule, weeklyScheduledHours } = buildWeeklyScheduleAndHours({
+      earliestDropOff: d.earliestDropOff,
+      latestPickUp: d.latestPickUp,
+      saturdayCare: d.saturdayCare,
+    });
 
     await db.insert(attendanceAgreements).values({
       id: crypto.randomUUID(),
@@ -1496,7 +1549,7 @@ export const PATCH: APIRoute = async ({ request, locals, url }) => {
       agreementType: 'replacement',
       effectiveDate: d.effectiveDate,
       endDate: null,
-      weeklyScheduledHours: d.saturdayCare ? 48 : 40,
+      weeklyScheduledHours,
       scheduleJson: JSON.stringify(schedule),
       parentSignedName: d.parentSignedName,
       parentSignedAt: today,

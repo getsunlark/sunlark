@@ -15,7 +15,7 @@ import {
   families,
 } from '@/db/schema';
 import { resolveTenantCompliance } from '@/lib/compliance';
-import { resolveChildBillingPlan } from '@/lib/billing-calc';
+import { resolveChildBillingPlan, resolveChildEffectiveRates } from '@/lib/billing-calc';
 import {
   ADMIN_ATTESTATION_TEXT,
   PARENT_ATTESTATION_TEXT,
@@ -23,7 +23,7 @@ import {
   renderSignatureSvgPaths,
 } from '@/lib/enrollment-esign';
 import { hasReportedAllergies, parseScheduleJson, summarizeSchedule } from '@/lib/enrollment-review';
-import { formatMoney, formatTime12h, todayIsoDate, type WeeklyScheduleMap } from '@/lib/rules';
+import { formatMoney, formatTime12h, todayIsoDate, type AgeGroup, type WeeklyScheduleMap } from '@/lib/rules';
 
 const org = Astro.locals.organization!;
 const settings = Astro.locals.tenantSettings;
@@ -353,6 +353,17 @@ const today = todayIsoDate(compliance.timezone);
         const sched = agr ? (JSON.parse(agr.scheduleJson) as WeeklyScheduleMap) : null;
         const pickups = allPickups.filter((p) => p.childId === child.id);
         const childPlan = resolveChildBillingPlan(child.billingPlan, fam?.billingFrequency);
+        const effectiveRates = resolveChildEffectiveRates(
+          {
+            ageGroup: child.ageGroup as AgeGroup,
+            billingPlan: child.billingPlan,
+            customWeeklyCents: child.customWeeklyCents,
+            customHourlyCents: child.customHourlyCents,
+            weeklyIncludedHours: child.weeklyIncludedHours,
+          },
+          fam?.billingFrequency,
+          settings
+        );
         const env = latestEnvelopeByChild.get(child.id);
 
         return (
@@ -435,17 +446,29 @@ const today = todayIsoDate(compliance.timezone);
                 </span>
               )}
               {fam?.paymentSource !== 'pfcc' && (
-                <label class="inline-flex items-center gap-1.5 text-[11px] font-bold text-sl-muted">
-                  <span>Plan:</span>
-                  <select
-                    data-billing-plan-child={child.id}
-                    aria-label={`Billing plan for ${child.fullLegalName}`}
-                    class="rounded-lg border border-sl-line bg-white px-2 py-1 text-[11px] font-bold text-sl-primary"
-                  >
-                    <option value="weekly" selected={childPlan === 'weekly'}>Weekly + Extra Hourly</option>
-                    <option value="hourly" selected={childPlan === 'hourly'}>Drop-In (Hourly)</option>
-                  </select>
-                </label>
+                <>
+                  <span class="px-2 py-1 rounded-lg bg-sl-canvas border border-sl-line font-semibold text-sl-primary sl-tabular">
+                    {childPlan === 'hourly'
+                      ? `Drop-In · ${formatMoney(effectiveRates.hourlyCents)}/hr`
+                      : `Weekly · ${formatMoney(effectiveRates.weeklyCents)}/wk (${effectiveRates.weeklyIncludedHours}h incl.) · ${formatMoney(effectiveRates.hourlyCents)}/hr extra`}
+                  </span>
+                  {effectiveRates.hasCustomRates && (
+                    <span class="px-2 py-0.5 rounded-full bg-sl-sun text-sl-ink font-extrabold text-[10px] uppercase tracking-wide">
+                      Custom Rate
+                    </span>
+                  )}
+                  <label class="inline-flex items-center gap-1.5 text-[11px] font-bold text-sl-muted">
+                    <span>Plan:</span>
+                    <select
+                      data-billing-plan-child={child.id}
+                      aria-label={`Billing plan for ${child.fullLegalName}`}
+                      class="rounded-lg border border-sl-line bg-white px-2 py-1 text-[11px] font-bold text-sl-primary"
+                    >
+                      <option value="weekly" selected={childPlan === 'weekly'}>Weekly + Extra Hourly</option>
+                      <option value="hourly" selected={childPlan === 'hourly'}>Drop-In (Hourly)</option>
+                    </select>
+                  </label>
+                </>
               )}
             </div>
 
@@ -499,6 +522,73 @@ const today = todayIsoDate(compliance.timezone);
                 />
               </div>
             </details>
+
+            {fam?.paymentSource !== 'pfcc' && (
+              <details class="mt-2 pt-2 border-t border-sl-line text-xs">
+                <summary class="font-bold text-sl-accent cursor-pointer py-1">Billing Plan &amp; Custom Rate Overrides</summary>
+                <form class="billing-config-form mt-3 space-y-2.5" data-child={child.id}>
+                  <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <div>
+                      <label class="block text-[10px] font-bold text-sl-muted mb-1">Plan</label>
+                      <select name="billingPlan" class="sl-input text-xs !min-h-[38px]">
+                        <option value="weekly" selected={childPlan === 'weekly'}>Weekly + Extra</option>
+                        <option value="hourly" selected={childPlan === 'hourly'}>Drop-In (Hourly)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-sl-muted mb-1">Included Hrs/Wk</label>
+                      <input
+                        name="weeklyIncludedHours"
+                        type="number"
+                        min="1"
+                        max="168"
+                        step="1"
+                        value={child.weeklyIncludedHours ?? ''}
+                        placeholder={String(effectiveRates.centerWeeklyIncludedHours)}
+                        class="sl-input text-xs !min-h-[38px]"
+                      />
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-sl-muted mb-1">Custom $/Wk</label>
+                      <input
+                        name="customWeeklyDollars"
+                        type="number"
+                        min="0"
+                        max="5000"
+                        step="0.01"
+                        value={child.customWeeklyCents !== null && child.customWeeklyCents !== undefined ? (child.customWeeklyCents / 100).toFixed(2) : ''}
+                        placeholder={(effectiveRates.centerWeeklyCents / 100).toFixed(2)}
+                        class="sl-input text-xs !min-h-[38px]"
+                      />
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-sl-muted mb-1">Custom $/Hr</label>
+                      <input
+                        name="customHourlyDollars"
+                        type="number"
+                        min="0"
+                        max="500"
+                        step="0.01"
+                        value={child.customHourlyCents !== null && child.customHourlyCents !== undefined ? (child.customHourlyCents / 100).toFixed(2) : ''}
+                        placeholder={(effectiveRates.centerHourlyCents / 100).toFixed(2)}
+                        class="sl-input text-xs !min-h-[38px]"
+                      />
+                    </div>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <button type="submit" class="sl-btn-primary text-xs !min-h-[36px] py-1.5 px-3">Save Rates</button>
+                    <button
+                      type="button"
+                      data-reset-rates={child.id}
+                      class="sl-btn-outline text-xs !min-h-[36px] py-1.5 px-3"
+                    >
+                      Reset to Center Defaults
+                    </button>
+                    <span class="text-[10px] text-sl-muted">Leave blank to inherit center age-group rates &amp; {effectiveRates.centerWeeklyIncludedHours}h week.</span>
+                  </div>
+                </form>
+              </details>
+            )}
 
             <details class="mt-2 pt-2 border-t border-sl-line text-xs">
               <summary class="font-bold text-sl-accent cursor-pointer py-1">Issue Replacement Signed Attendance Agreement</summary>
@@ -662,6 +752,14 @@ const today = todayIsoDate(compliance.timezone);
               <option value="weekly">Weekly Rate (+ Hourly for Extra Hours)</option>
               <option value="hourly">Drop-In (Hourly Only)</option>
             </select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Custom Rate Overrides (Optional)</label>
+            <div class="grid grid-cols-3 gap-2">
+              <input name="weeklyIncludedHours" type="number" min="1" max="168" step="1" class="sl-input text-xs" placeholder={`${settings?.weeklyIncludedHours ?? 45}h wk`} title="Included weekly hours override" />
+              <input name="customWeeklyDollars" type="number" min="0" max="5000" step="0.01" class="sl-input text-xs" placeholder="$/wk" title="Custom weekly rate override" />
+              <input name="customHourlyDollars" type="number" min="0" max="500" step="0.01" class="sl-input text-xs" placeholder="$/hr" title="Custom hourly rate override" />
+            </div>
           </div>
           <div>
             <label class="block text-xs font-bold text-sl-muted mb-1">
@@ -1056,6 +1154,55 @@ const today = todayIsoDate(compliance.timezone);
       });
     });
 
+    document.querySelectorAll('.billing-config-form').forEach((f) => {
+      f.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const form = e.target as HTMLFormElement;
+        const fd = new FormData(form);
+        const childId = form.getAttribute('data-child');
+        if (!childId) return;
+        const parseNullableNum = (val: FormDataEntryValue | null) => {
+          const s = String(val ?? '').trim();
+          return s === '' ? null : Number(s);
+        };
+        const res = await fetch('/api/enrollment', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'update_billing_config',
+            childId,
+            billingPlan: fd.get('billingPlan') || 'weekly',
+            weeklyIncludedHours: parseNullableNum(fd.get('weeklyIncludedHours')),
+            customWeeklyDollars: parseNullableNum(fd.get('customWeeklyDollars')),
+            customHourlyDollars: parseNullableNum(fd.get('customHourlyDollars')),
+          }),
+        });
+        if (res.ok) location.reload();
+      });
+    });
+
+    document.querySelectorAll('[data-reset-rates]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const childId = btn.getAttribute('data-reset-rates');
+        if (!childId) return;
+        const form = btn.closest('form') as HTMLFormElement | null;
+        const plan = form ? new FormData(form).get('billingPlan') || 'weekly' : 'weekly';
+        const res = await fetch('/api/enrollment', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'update_billing_config',
+            childId,
+            billingPlan: plan,
+            weeklyIncludedHours: null,
+            customWeeklyDollars: null,
+            customHourlyDollars: null,
+          }),
+        });
+        if (res.ok) location.reload();
+      });
+    });
+
     document.querySelectorAll('.replace-agr-form').forEach((f) => {
       f.addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -1171,6 +1318,15 @@ const today = todayIsoDate(compliance.timezone);
         secondaryPhone: fd.get('secondaryPhone') || undefined,
         paymentSource: fd.get('paymentSource'),
         billingPlan: fd.get('billingPlan') || 'weekly',
+        weeklyIncludedHours: String(fd.get('weeklyIncludedHours') ?? '').trim()
+          ? Number(fd.get('weeklyIncludedHours'))
+          : null,
+        customWeeklyDollars: String(fd.get('customWeeklyDollars') ?? '').trim()
+          ? Number(fd.get('customWeeklyDollars'))
+          : null,
+        customHourlyDollars: String(fd.get('customHourlyDollars') ?? '').trim()
+          ? Number(fd.get('customHourlyDollars'))
+          : null,
         pfccCaseNumber: fd.get('pfccCaseNumber'),
         kinderConnectId: fd.get('kinderConnectId'),
         pfccWeeklyCopayDollars: Number(fd.get('pfccWeeklyCopayDollars') || 0),

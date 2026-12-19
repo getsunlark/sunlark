@@ -117,7 +117,7 @@ export function buildWeeklyScheduleAndHours(input: {
     if (diff > 0) totalMinutes += diff;
   }
 
-  const weeklyScheduledHours = totalMinutes > 0 ? Math.round(totalMinutes / 60) : input.saturdayCare ? 48 : 40;
+  const weeklyScheduledHours = totalMinutes > 0 ? Math.round(totalMinutes / 60) : input.saturdayCare ? 48 : 45;
   return { schedule, weeklyScheduledHours };
 }
 
@@ -346,7 +346,7 @@ export async function completeParentEnrollmentSignature(params: {
     pickups,
     schedule,
     effectiveDate: agreement?.effectiveDate || child.startDate,
-    weeklyScheduledHours: agreement?.weeklyScheduledHours ?? 40,
+    weeklyScheduledHours: agreement?.weeklyScheduledHours ?? 45,
     extendedDetails,
   });
 

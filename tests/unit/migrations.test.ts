@@ -69,12 +69,18 @@ describe('D1 SQLite Migration Chain', () => {
     const childCols = db
       .query("PRAGMA table_info('children')")
       .all() as Array<{ name: string }>;
-    expect(childCols.some((c) => c.name === 'billing_plan')).toBe(true);
+    const childColNames = new Set(childCols.map((c) => c.name));
+    expect(childColNames.has('billing_plan')).toBe(true);
+    expect(childColNames.has('custom_weekly_cents')).toBe(true);
+    expect(childColNames.has('custom_hourly_cents')).toBe(true);
+    expect(childColNames.has('weekly_included_hours')).toBe(true);
 
     const settingsCols = db
       .query("PRAGMA table_info('tenant_settings')")
       .all() as Array<{ name: string }>;
-    expect(settingsCols.some((c) => c.name === 'kiosk_require_signature')).toBe(true);
+    const settingsColNames = new Set(settingsCols.map((c) => c.name));
+    expect(settingsColNames.has('kiosk_require_signature')).toBe(true);
+    expect(settingsColNames.has('weekly_included_hours')).toBe(true);
 
     const attCols = db
       .query("PRAGMA table_info('attendance_logs')")
