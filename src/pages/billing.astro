@@ -200,7 +200,7 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
       <div>
         <label for="eh-type" class="block text-xs font-bold text-sl-muted mb-1">Charge Type *</label>
         <select id="eh-type" name="chargeType" class="sl-input text-sm">
-          <option value="extra_hours">Extra Hours (Over Schedule)</option>
+          <option value="extra_hours">Extra Hours (Over Weekly Included)</option>
           <option value="drop_in">Drop-In Care (Hourly)</option>
         </select>
       </div>
@@ -212,7 +212,7 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
 
       <div>
         <label for="eh-rate" class="block text-xs font-bold text-sl-muted mb-1">Hourly Rate ($/hr) *</label>
-        <input id="eh-rate" name="hourlyRateDollars" type="number" min="0.50" max="500" step="0.50" required class="sl-input" />
+        <input id="eh-rate" name="hourlyRateDollars" type="number" min="0.01" max="500" step="0.01" required class="sl-input" />
       </div>
 
       <div>
@@ -516,6 +516,7 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
       const form = e.target as HTMLFormElement;
       const fd = new FormData(form);
       const msg = document.getElementById('extra-hours-msg');
+      const rawRate = String(fd.get('hourlyRateDollars') ?? '').trim();
       const res = await fetch('/api/billing/extra-hours', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -524,7 +525,7 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
           chargeType: fd.get('chargeType'),
           hours: Number(fd.get('hours')),
           serviceDate: fd.get('serviceDate'),
-          hourlyRateDollars: Number(fd.get('hourlyRateDollars')),
+          ...(rawRate !== '' ? { hourlyRateDollars: Number(rawRate) } : {}),
           invoiceId: fd.get('invoiceId'),
           notes: fd.get('notes'),
         }),

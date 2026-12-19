@@ -32,7 +32,12 @@ import {
   ParentSignatureInputSchema,
   sha256Hex,
 } from '@/lib/enrollment-esign';
-import { EnrollmentPatchSchema } from '@/lib/enrollment-review';
+import {
+  EnrollmentPatchSchema,
+  OptionalCustomHourlyDollarsSchema,
+  OptionalCustomWeeklyDollarsSchema,
+  OptionalWeeklyIncludedHoursSchema,
+} from '@/lib/enrollment-review';
 import {
   buildExtendedDetailsPayload,
   buildWeeklyScheduleAndHours,
@@ -75,9 +80,9 @@ const EnrollmentSchema = z
     paymentSource: z.enum(['private_pay', 'pfcc']),
     billingFrequency: z.enum(['weekly', 'hourly']).default('weekly'),
     billingPlan: z.enum(['weekly', 'hourly']).optional(),
-    weeklyIncludedHours: z.union([z.coerce.number().int().min(1).max(168), z.literal(''), z.null()]).optional(),
-    customWeeklyDollars: z.union([z.coerce.number().min(0).max(5000), z.literal(''), z.null()]).optional(),
-    customHourlyDollars: z.union([z.coerce.number().min(0).max(500), z.literal(''), z.null()]).optional(),
+    weeklyIncludedHours: OptionalWeeklyIncludedHoursSchema,
+    customWeeklyDollars: OptionalCustomWeeklyDollarsSchema,
+    customHourlyDollars: OptionalCustomHourlyDollarsSchema,
     pfccCaseNumber: z.string().optional(),
     pfccWeeklyCopayDollars: z.coerce.number().min(0).default(0),
     kioskPin: z.string().regex(/^\d{4,6}$/, 'PIN must be 4-6 digits'),
@@ -843,20 +848,23 @@ export const PATCH: APIRoute = async ({ request, locals, url }) => {
       immunizationDueDate,
       annualReviewDate,
     };
+    const effectivePaymentSource = d.paymentSource ?? family?.paymentSource ?? 'private_pay';
     if (d.classroom !== undefined) childUpdates.classroom = d.classroom;
     if (d.ageGroup !== undefined) childUpdates.ageGroup = d.ageGroup;
     if (d.billingPlan !== undefined) childUpdates.billingPlan = d.billingPlan;
-    if (d.weeklyIncludedHours !== undefined) {
-      childUpdates.weeklyIncludedHours =
-        typeof d.weeklyIncludedHours === 'number' ? Math.round(d.weeklyIncludedHours) : null;
-    }
-    if (d.customWeeklyDollars !== undefined) {
-      childUpdates.customWeeklyCents =
-        typeof d.customWeeklyDollars === 'number' ? Math.round(d.customWeeklyDollars * 100) : null;
-    }
-    if (d.customHourlyDollars !== undefined) {
-      childUpdates.customHourlyCents =
-        typeof d.customHourlyDollars === 'number' ? Math.round(d.customHourlyDollars * 100) : null;
+    if (effectivePaymentSource !== 'pfcc') {
+      if (d.weeklyIncludedHours !== undefined) {
+        childUpdates.weeklyIncludedHours =
+          typeof d.weeklyIncludedHours === 'number' ? Math.round(d.weeklyIncludedHours) : null;
+      }
+      if (d.customWeeklyDollars !== undefined) {
+        childUpdates.customWeeklyCents =
+          typeof d.customWeeklyDollars === 'number' ? Math.round(d.customWeeklyDollars * 100) : null;
+      }
+      if (d.customHourlyDollars !== undefined) {
+        childUpdates.customHourlyCents =
+          typeof d.customHourlyDollars === 'number' ? Math.round(d.customHourlyDollars * 100) : null;
+      }
     }
     if (d.startDate !== undefined) childUpdates.startDate = d.startDate;
     if (d.allergies !== undefined) {
@@ -1525,6 +1533,13 @@ export const PATCH: APIRoute = async ({ request, locals, url }) => {
   }
 
   if (d.action === 'replace_agreement') {
+    const [child] = await db
+      .select({ id: children.id })
+      .from(children)
+      .where(and(eq(children.id, d.childId), eq(children.organizationId, orgId)))
+      .limit(1);
+    if (!child) return Response.json({ error: 'Scholar not found.' }, { status: 404 });
+
     await db
       .update(attendanceAgreements)
       .set({ isActive: false, endDate: d.effectiveDate })

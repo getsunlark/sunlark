@@ -148,6 +148,7 @@ const simId = `inv-sim-${mode}`;
           <a
             href={publicEstimateUrl}
             target="_blank"
+            rel="noopener noreferrer"
             class="sl-btn-primary text-xs py-2 px-3"
           >
             Open Public Estimator ↗
@@ -592,8 +593,20 @@ const simId = `inv-sim-${mode}`;
       if (fourWeekEl) fourWeekEl.textContent = formatMoney(result.fourWeekEstimateCents);
       if (monthlyEl) monthlyEl.textContent = formatMoney(result.monthlyEstimateCents);
 
-      // Update per-child live breakdown pills & hints without rebuilding DOM (keeps sliders smooth)
+      // Update per-child live breakdown pills, option labels, summary & hints without rebuilding DOM
       result.children.forEach((breakdown, idx) => {
+        const weeklyOpt = childrenListEl?.querySelector<HTMLOptionElement>(`[data-child-weekly-opt="${idx}"]`);
+        if (weeklyOpt) {
+          weeklyOpt.textContent = `Weekly (${formatHours(breakdown.weeklyIncludedHours)}h incl. + Extra Hourly)`;
+        }
+
+        const overrideSummary = childrenListEl?.querySelector<HTMLElement>(`[data-child-override-summary="${idx}"]`);
+        if (overrideSummary) {
+          overrideSummary.textContent = breakdown.hasCustomRates
+            ? 'Custom Rate / Included Hours (Active)'
+            : 'Custom Rate / Included Hours (Optional)';
+        }
+
         const pill = childrenListEl?.querySelector<HTMLElement>(`[data-child-pill="${idx}"]`);
         if (pill) {
           if (paymentSource === 'pfcc') {
@@ -695,10 +708,13 @@ const simId = `inv-sim-${mode}`;
         metaGrid.className = 'grid grid-cols-1 sm:grid-cols-2 gap-3';
 
         const ageWrap = document.createElement('div');
+        const ageId = `${root.id}-c${idx}-age`;
         const ageLabel = document.createElement('label');
+        ageLabel.htmlFor = ageId;
         ageLabel.className = 'block text-[11px] font-bold text-sl-muted mb-1';
         ageLabel.textContent = 'Age Group';
         const ageSel = document.createElement('select');
+        ageSel.id = ageId;
         ageSel.className = 'sl-input !min-h-[40px] text-xs';
         AGE_GROUPS.forEach((ag) => {
           const opt = document.createElement('option');
@@ -717,13 +733,17 @@ const simId = `inv-sim-${mode}`;
         ageWrap.appendChild(ageSel);
 
         const planWrap = document.createElement('div');
+        const planId = `${root.id}-c${idx}-plan`;
         const planLabel = document.createElement('label');
+        planLabel.htmlFor = planId;
         planLabel.className = 'block text-[11px] font-bold text-sl-muted mb-1';
         planLabel.textContent = 'Billing Plan';
         const planSel = document.createElement('select');
+        planSel.id = planId;
         planSel.className = 'sl-input !min-h-[40px] text-xs';
         const optW = document.createElement('option');
         optW.value = 'weekly';
+        optW.setAttribute('data-child-weekly-opt', String(idx));
         optW.textContent = `Weekly (${eff.weeklyIncludedHours}h incl. + Extra Hourly)`;
         optW.selected = child.billingPlan === 'weekly';
         const optH = document.createElement('option');
@@ -747,16 +767,20 @@ const simId = `inv-sim-${mode}`;
         const hrsWrap = document.createElement('div');
         hrsWrap.className = 'space-y-1.5';
 
+        const sliderMax = Math.max(70, defaultWeekHrs + 15);
         const hrsTop = document.createElement('div');
         hrsTop.className = 'flex items-center justify-between gap-2';
+        const hrsId = `${root.id}-c${idx}-hrs`;
         const hrsLabel = document.createElement('label');
+        hrsLabel.htmlFor = hrsId;
         hrsLabel.className = 'text-[11px] font-bold text-sl-muted';
         hrsLabel.textContent = 'Estimated Hours Attended This Week (0.25 hr step)';
 
         const hrsNum = document.createElement('input');
+        hrsNum.id = hrsId;
         hrsNum.type = 'number';
         hrsNum.min = '0';
-        hrsNum.max = '70';
+        hrsNum.max = '168';
         hrsNum.step = '0.25';
         hrsNum.value = String(child.attendedHours);
         hrsNum.className = 'sl-input !min-h-[34px] !w-20 text-xs font-extrabold text-right sl-tabular py-1 px-2';
@@ -767,34 +791,48 @@ const simId = `inv-sim-${mode}`;
         const hrsSlider = document.createElement('input');
         hrsSlider.type = 'range';
         hrsSlider.min = '0';
-        hrsSlider.max = '70';
+        hrsSlider.max = String(sliderMax);
         hrsSlider.step = '0.25';
-        hrsSlider.value = String(Math.min(70, child.attendedHours));
+        hrsSlider.value = String(Math.min(sliderMax, child.attendedHours));
+        hrsSlider.setAttribute('aria-label', `Hours slider for ${child.name}`);
         hrsSlider.className = 'w-full accent-sl-primary cursor-pointer';
 
-        const syncHours = (val: number) => {
-          const clamped = Number.isFinite(val) ? Math.max(0, Math.min(168, Math.round(val * 4) / 4)) : 0;
+        const clampQuarterHours = (val: number) =>
+          Number.isFinite(val) ? Math.max(0, Math.min(168, Math.round(val * 4) / 4)) : 0;
+
+        const syncHours = (val: number, rewriteInput = true) => {
+          const clamped = clampQuarterHours(val);
           child.attendedHours = clamped;
-          hrsNum.value = String(clamped);
-          hrsSlider.value = String(Math.min(70, clamped));
+          if (rewriteInput) hrsNum.value = String(clamped);
+          hrsSlider.value = String(Math.min(sliderMax, clamped));
           updatePreviewOnly();
         };
 
-        hrsSlider.addEventListener('input', () => syncHours(Number(hrsSlider.value)));
-        hrsNum.addEventListener('input', () => syncHours(Number(hrsNum.value)));
+        hrsSlider.addEventListener('input', () => syncHours(Number(hrsSlider.value), true));
+        hrsNum.addEventListener('input', () => {
+          const rawStr = hrsNum.value.trim();
+          const parsed = rawStr === '' ? 0 : Number(rawStr);
+          syncHours(parsed, false);
+        });
+        hrsNum.addEventListener('change', () => {
+          const rawStr = hrsNum.value.trim();
+          syncHours(rawStr === '' ? 0 : Number(rawStr), true);
+        });
 
         const chipsRow = document.createElement('div');
         chipsRow.className = 'flex flex-wrap items-center justify-between gap-2 pt-0.5';
 
         const chipsGroup = document.createElement('div');
         chipsGroup.className = 'flex flex-wrap gap-1.5';
-        [0, 15, 30, defaultWeekHrs, defaultWeekHrs + 5].forEach((presetHrs) => {
-          const uniqueCheck = presetHrs === 0 ? '0h' : `${presetHrs}h`;
+        const hourChips = Array.from(new Set([0, 15, 30, defaultWeekHrs, defaultWeekHrs + 5])).sort(
+          (a, b) => a - b
+        );
+        hourChips.forEach((presetHrs) => {
           const chip = document.createElement('button');
           chip.type = 'button';
           chip.className = 'px-2 py-0.5 rounded-md border border-sl-line bg-sl-canvas text-[10px] font-bold text-sl-primary hover:bg-sl-infant cursor-pointer';
-          chip.textContent = uniqueCheck;
-          chip.addEventListener('click', () => syncHours(presetHrs));
+          chip.textContent = `${presetHrs}h`;
+          chip.addEventListener('click', () => syncHours(presetHrs, true));
           chipsGroup.appendChild(chip);
         });
 
@@ -805,6 +843,7 @@ const simId = `inv-sim-${mode}`;
         lateLabel.textContent = `Late Pickups (${formatMoney(config.rates.latePickupFeeCents)}):`;
         const lateDec = document.createElement('button');
         lateDec.type = 'button';
+        lateDec.setAttribute('aria-label', `Decrease late pickups for ${child.name}`);
         lateDec.className = 'h-6 w-6 rounded-md border border-sl-line bg-white font-extrabold text-sl-primary cursor-pointer';
         lateDec.textContent = '−';
         const lateVal = document.createElement('span');
@@ -812,6 +851,7 @@ const simId = `inv-sim-${mode}`;
         lateVal.textContent = String(child.latePickupCount);
         const lateInc = document.createElement('button');
         lateInc.type = 'button';
+        lateInc.setAttribute('aria-label', `Increase late pickups for ${child.name}`);
         lateInc.className = 'h-6 w-6 rounded-md border border-sl-line bg-white font-extrabold text-sl-primary cursor-pointer';
         lateInc.textContent = '+';
 
@@ -859,6 +899,7 @@ const simId = `inv-sim-${mode}`;
         });
 
         const summary = document.createElement('summary');
+        summary.setAttribute('data-child-override-summary', String(idx));
         summary.className = 'font-bold text-sl-accent cursor-pointer text-[11px] select-none';
         summary.textContent = eff.hasCustomRates
           ? 'Custom Rate / Included Hours (Active)'
@@ -869,21 +910,26 @@ const simId = `inv-sim-${mode}`;
         ovGrid.className = 'grid grid-cols-3 gap-2 mt-2';
 
         const makeOverrideInput = (
+          key: string,
           labelText: string,
           placeholder: string,
           initialVal: string,
+          minVal: number,
+          maxVal: number,
           step: string,
-          max: string,
           onChange: (num: number | null) => void
         ) => {
           const w = document.createElement('div');
+          const inpId = `${root.id}-c${idx}-${key}`;
           const lbl = document.createElement('label');
+          lbl.htmlFor = inpId;
           lbl.className = 'block text-[10px] font-bold text-sl-muted mb-0.5';
           lbl.textContent = labelText;
           const inp = document.createElement('input');
+          inp.id = inpId;
           inp.type = 'number';
-          inp.min = '0';
-          inp.max = max;
+          inp.min = String(minVal);
+          inp.max = String(maxVal);
           inp.step = step;
           inp.placeholder = placeholder;
           inp.value = initialVal;
@@ -894,7 +940,7 @@ const simId = `inv-sim-${mode}`;
               onChange(null);
             } else {
               const n = Number(rawStr);
-              onChange(Number.isFinite(n) && n >= 0 ? n : null);
+              onChange(Number.isFinite(n) && n >= minVal ? Math.min(maxVal, n) : null);
             }
             updatePreviewOnly();
           });
@@ -905,11 +951,13 @@ const simId = `inv-sim-${mode}`;
 
         ovGrid.appendChild(
           makeOverrideInput(
+            'incl-hrs',
             'Included Hrs/Wk',
             String(eff.centerWeeklyIncludedHours),
             child.weeklyIncludedHours != null ? String(child.weeklyIncludedHours) : '',
+            1,
+            168,
             '1',
-            '168',
             (n) => {
               child.weeklyIncludedHours = n !== null && n > 0 ? Math.round(n) : null;
             }
@@ -917,11 +965,13 @@ const simId = `inv-sim-${mode}`;
         );
         ovGrid.appendChild(
           makeOverrideInput(
+            'custom-wk',
             'Custom $/Wk',
             (eff.centerWeeklyCents / 100).toFixed(2),
             child.customWeeklyCents != null ? (child.customWeeklyCents / 100).toFixed(2) : '',
+            0,
+            5000,
             '0.01',
-            '5000',
             (n) => {
               child.customWeeklyCents = n !== null ? Math.round(n * 100) : null;
             }
@@ -929,11 +979,13 @@ const simId = `inv-sim-${mode}`;
         );
         ovGrid.appendChild(
           makeOverrideInput(
+            'custom-hr',
             'Custom $/Hr',
             (eff.centerHourlyCents / 100).toFixed(2),
             child.customHourlyCents != null ? (child.customHourlyCents / 100).toFixed(2) : '',
+            0,
+            500,
             '0.01',
-            '500',
             (n) => {
               child.customHourlyCents = n !== null ? Math.round(n * 100) : null;
             }
@@ -983,6 +1035,10 @@ const simId = `inv-sim-${mode}`;
     root.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const key = btn.getAttribute('data-preset');
+        if (key !== 'reset_family') {
+          if (familyPicker) familyPicker.value = '';
+          pfccWeeklyCopayCents = 0;
+        }
         if (key === 'standard_week') {
           paymentSource = 'private_pay';
           childrenState = [
@@ -1065,7 +1121,11 @@ const simId = `inv-sim-${mode}`;
           copyBtn.textContent = prev || 'Copy Public Link';
         }, 1800);
       } catch {
-        // Fallback ignore
+        const prev = copyBtn.textContent;
+        copyBtn.textContent = 'Copy Failed — Use Open ↗';
+        setTimeout(() => {
+          copyBtn.textContent = prev || 'Copy Public Link';
+        }, 2400);
       }
     });
 

@@ -91,9 +91,24 @@ export function hasReportedAllergies(allergies: string | null | undefined): bool
   return !NON_ALLERGY_VALUES.has(normalized);
 }
 
-const OptionalCustomWeeklyDollarsSchema = z.union([z.coerce.number().min(0).max(5000), z.literal(''), z.null()]).optional();
-const OptionalCustomHourlyDollarsSchema = z.union([z.coerce.number().min(0).max(500), z.literal(''), z.null()]).optional();
-const OptionalWeeklyIncludedHoursSchema = z.union([z.coerce.number().int().min(1).max(168), z.literal(''), z.null()]).optional();
+function optionalNullableNumber(schema: z.ZodNumber) {
+  return z.preprocess((val) => {
+    if (val === undefined) return undefined;
+    if (val === null) return null;
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (trimmed === '') return null;
+      const num = Number(trimmed);
+      return Number.isFinite(num) ? num : val;
+    }
+    if (typeof val === 'boolean' || Array.isArray(val)) return val;
+    return val;
+  }, schema.nullable().optional());
+}
+
+export const OptionalCustomWeeklyDollarsSchema = optionalNullableNumber(z.number().finite().min(0).max(5000));
+export const OptionalCustomHourlyDollarsSchema = optionalNullableNumber(z.number().finite().min(0).max(500));
+export const OptionalWeeklyIncludedHoursSchema = optionalNullableNumber(z.number().int().min(1).max(168));
 
 /** Shared PATCH validation schema for `/api/enrollment` review & lifecycle actions. */
 export const EnrollmentPatchSchema = z.discriminatedUnion('action', [

@@ -6,6 +6,7 @@ Before opening any PR, read [`AI_POLICY.md`](./AI_POLICY.md) (human-in-the-loop 
 - [`add-state-compliance-pack`](./.agents/skills/add-state-compliance-pack/SKILL.md) — adding/updating state packs with `.gov` `provenance`
 - [`add-d1-migration`](./.agents/skills/add-d1-migration/SKILL.md) — additive hand-authored `0003+` SQL migrations
 - [`security-tenant-review`](./.agents/skills/security-tenant-review/SKILL.md) — multi-tenant `ScopedDb`, Kiosk isolation, and Worker safety
+- [`recording-sunlark-walkthroughs`](./.agents/skills/recording-sunlark-walkthroughs/SKILL.md) — required MP4 proof walkthrough videos for UX-impacting PRs
 
 ## Stack & Runtime
 - **Runtime / Package Manager / Test Runner:** Bun (`bun install`, `bun test`, `bunx --bun astro ...`) targeting Cloudflare Workers (`workerd` via `@astrojs/cloudflare` v14).
@@ -67,4 +68,5 @@ bun run db:migrate:local        # Apply D1 migrations locally
 ## Git & PR Workflow
 - Work on focused branches off `main`; never commit secrets, `.env` / `.dev.vars`, or real center/child PII.
 - Run `bun run check` before opening or updating a PR.
+- For any PR that adds or changes user-facing UI/UX, record a headless MP4 proof walkthrough per [`recording-sunlark-walkthroughs`](./.agents/skills/recording-sunlark-walkthroughs/SKILL.md) and attach it via `gh pr edit --attach` or `gh pr comment --attach` with a claim block.
 - Keep Dependabot configuration in lockstep (group `github-actions` across all update types so multi-path actions like `github/codeql-action` never split versions).

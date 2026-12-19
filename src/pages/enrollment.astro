@@ -527,6 +527,7 @@ const today = todayIsoDate(compliance.timezone);
               <details class="mt-2 pt-2 border-t border-sl-line text-xs">
                 <summary class="font-bold text-sl-accent cursor-pointer py-1">Billing Plan &amp; Custom Rate Overrides</summary>
                 <form class="billing-config-form mt-3 space-y-2.5" data-child={child.id}>
+                  <div data-billing-config-err={child.id} role="alert" class="hidden p-2 rounded-lg bg-red-50 border border-red-200 text-red-900 text-[11px] font-bold"></div>
                   <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     <div>
                       <label class="block text-[10px] font-bold text-sl-muted mb-1">Plan</label>
@@ -1161,45 +1162,93 @@ const today = todayIsoDate(compliance.timezone);
         const fd = new FormData(form);
         const childId = form.getAttribute('data-child');
         if (!childId) return;
+        const errEl = form.querySelector<HTMLElement>(`[data-billing-config-err="${childId}"]`);
+        const submitBtn = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+        const resetBtn = form.querySelector<HTMLButtonElement>('[data-reset-rates]');
+        if (errEl) errEl.classList.add('hidden');
+        if (submitBtn) submitBtn.disabled = true;
+        if (resetBtn) resetBtn.disabled = true;
         const parseNullableNum = (val: FormDataEntryValue | null) => {
           const s = String(val ?? '').trim();
           return s === '' ? null : Number(s);
         };
-        const res = await fetch('/api/enrollment', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'update_billing_config',
-            childId,
-            billingPlan: fd.get('billingPlan') || 'weekly',
-            weeklyIncludedHours: parseNullableNum(fd.get('weeklyIncludedHours')),
-            customWeeklyDollars: parseNullableNum(fd.get('customWeeklyDollars')),
-            customHourlyDollars: parseNullableNum(fd.get('customHourlyDollars')),
-          }),
-        });
-        if (res.ok) location.reload();
+        try {
+          const res = await fetch('/api/enrollment', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'update_billing_config',
+              childId,
+              billingPlan: fd.get('billingPlan') || 'weekly',
+              weeklyIncludedHours: parseNullableNum(fd.get('weeklyIncludedHours')),
+              customWeeklyDollars: parseNullableNum(fd.get('customWeeklyDollars')),
+              customHourlyDollars: parseNullableNum(fd.get('customHourlyDollars')),
+            }),
+          });
+          if (res.ok) {
+            location.reload();
+            return;
+          }
+          const d = (await res.json().catch(() => ({}))) as { error?: string };
+          if (errEl) {
+            errEl.textContent = d.error || 'Unable to save billing rate overrides.';
+            errEl.classList.remove('hidden');
+          }
+        } catch {
+          if (errEl) {
+            errEl.textContent = 'Network error while saving billing rates.';
+            errEl.classList.remove('hidden');
+          }
+        } finally {
+          if (submitBtn) submitBtn.disabled = false;
+          if (resetBtn) resetBtn.disabled = false;
+        }
       });
     });
 
     document.querySelectorAll('[data-reset-rates]').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        const childId = btn.getAttribute('data-reset-rates');
+        const button = btn as HTMLButtonElement;
+        const childId = button.getAttribute('data-reset-rates');
         if (!childId) return;
-        const form = btn.closest('form') as HTMLFormElement | null;
+        const form = button.closest('form') as HTMLFormElement | null;
+        const errEl = form?.querySelector<HTMLElement>(`[data-billing-config-err="${childId}"]`);
+        const submitBtn = form?.querySelector<HTMLButtonElement>('button[type="submit"]');
         const plan = form ? new FormData(form).get('billingPlan') || 'weekly' : 'weekly';
-        const res = await fetch('/api/enrollment', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'update_billing_config',
-            childId,
-            billingPlan: plan,
-            weeklyIncludedHours: null,
-            customWeeklyDollars: null,
-            customHourlyDollars: null,
-          }),
-        });
-        if (res.ok) location.reload();
+        if (errEl) errEl.classList.add('hidden');
+        button.disabled = true;
+        if (submitBtn) submitBtn.disabled = true;
+        try {
+          const res = await fetch('/api/enrollment', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'update_billing_config',
+              childId,
+              billingPlan: plan,
+              weeklyIncludedHours: null,
+              customWeeklyDollars: null,
+              customHourlyDollars: null,
+            }),
+          });
+          if (res.ok) {
+            location.reload();
+            return;
+          }
+          const d = (await res.json().catch(() => ({}))) as { error?: string };
+          if (errEl) {
+            errEl.textContent = d.error || 'Unable to reset billing rates.';
+            errEl.classList.remove('hidden');
+          }
+        } catch {
+          if (errEl) {
+            errEl.textContent = 'Network error while resetting billing rates.';
+            errEl.classList.remove('hidden');
+          }
+        } finally {
+          button.disabled = false;
+          if (submitBtn) submitBtn.disabled = false;
+        }
       });
     });
 

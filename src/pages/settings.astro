@@ -93,7 +93,7 @@ const tenantAccent = resolveTenantAccent(settings.primaryColor);
       <p class="text-xs text-sl-muted mt-1">Share with prospective parents so they can simulate weekly, extra-hour, or drop-in pricing.</p>
       <div class="mt-2 flex items-center gap-2">
         <input readonly value={publicEstimateUrl} class="sl-input text-xs font-mono bg-white" />
-        <a href={`/estimate/${org.slug}`} target="_blank" class="sl-btn-primary text-xs whitespace-nowrap">Open ↗</a>
+        <a href={`/estimate/${org.slug}`} target="_blank" rel="noopener noreferrer" class="sl-btn-primary text-xs whitespace-nowrap">Open ↗</a>
       </div>
     </div>
 
