@@ -26,6 +26,7 @@
     "test:unit": "TZ=UTC bun test tests/unit",
     "test:e2e": "bun test tests/e2e --timeout 20000",
     "test:ui": "bun run tests/ui/browser.spec.mjs",
+    "test:ui:passkey": "bun run tests/ui/passkey-webauthn.spec.ts",
     "check:governance": "bun run scripts/check-skills.ts",
     "check:api-auth": "bun run scripts/check-api-auth.ts",
     "check:client-bundle": "bun run scripts/check-client-bundle.ts",
