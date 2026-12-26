@@ -1,0 +1,504 @@
+---
+export interface Props {
+  title?: string;
+  description?: string;
+  endpoint?: string;
+  swPath?: string;
+}
+
+const {
+  title = 'Push Alerts',
+  description = 'Instant alerts on iPhone, Android, and desktop for check-ins, messages, and important updates.',
+  endpoint = '/api/portal/push-subscription',
+  swPath = '/sw-portal.js',
+} = Astro.props;
+---
+
+<section
+  class="sl-card p-4 sm:p-5 space-y-4"
+  data-push-card
+  data-push-endpoint={endpoint}
+  data-push-sw={swPath}
+>
+  <div class="flex flex-wrap items-start justify-between gap-2 border-b border-sl-line pb-3">
+    <div class="min-w-0">
+      <h3 class="text-base sm:text-lg font-extrabold text-sl-primary flex items-center gap-2">
+        <span aria-hidden="true">🔔</span>
+        <span>{title}</span>
+      </h3>
+      <p class="text-xs text-sl-muted mt-0.5">{description}</p>
+    </div>
+    <span
+      data-push-badge
+      class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-sl-infant text-sl-primary whitespace-nowrap shrink-0"
+    >
+      Checking…
+    </span>
+  </div>
+
+  <!-- Unconfigured banner (shown when VAPID keys are not set on the Worker) -->
+  <div
+    data-push-unconfigured
+    class="hidden rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950"
+    role="status"
+  >
+    <strong>Push Alerts Not Configured Yet:</strong> Instant push notifications will become available once the center finishes enabling Web Push keys.
+  </div>
+
+  <!-- iOS Safari non-standalone guidance -->
+  <div
+    data-push-ios-guide
+    class="hidden rounded-xl border border-sl-accent/30 bg-sl-infant px-3.5 py-3 text-xs text-sl-ink space-y-1"
+    role="note"
+  >
+    <p class="font-extrabold text-sl-primary">
+      Tap Share → Add to Home Screen for iPhone alerts
+    </p>
+    <p class="text-sl-muted">
+      On iPhone and iPad, Safari delivers push alerts when Sunlark is opened from your Home Screen.
+    </p>
+  </div>
+
+  <!-- Browser unsupported notice -->
+  <div
+    data-push-unsupported
+    class="hidden rounded-xl border border-sl-line bg-sl-canvas px-3.5 py-2.5 text-xs text-sl-muted"
+    role="status"
+  >
+    This browser does not support Web Push notifications. Try Chrome, Edge, Firefox, or Safari on a supported device.
+  </div>
+
+  <!-- Permission denied guidance -->
+  <div
+    data-push-denied
+    class="hidden rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900"
+    role="alert"
+  >
+    <strong>Notifications are blocked:</strong> Open your browser or device settings for this site and set Notifications to Allow, then reload this page.
+  </div>
+
+  <!-- Status / feedback message -->
+  <div
+    data-push-status
+    class="hidden rounded-xl px-3.5 py-2.5 text-xs font-semibold"
+    role="status"
+    aria-live="polite"
+  ></div>
+
+  <!-- Actions -->
+  <div data-push-controls class="flex flex-wrap items-center gap-2.5">
+    <button
+      type="button"
+      data-push-enable
+      class="sl-btn-primary text-xs sm:text-sm hidden"
+    >
+      Enable Alerts
+    </button>
+    <button
+      type="button"
+      data-push-test
+      class="sl-btn-outline text-xs sm:text-sm hidden"
+    >
+      Send Test Alert
+    </button>
+    <button
+      type="button"
+      data-push-disable
+      class="inline-flex items-center justify-center min-h-[44px] px-3.5 py-2 rounded-lg border border-sl-line text-xs sm:text-sm font-bold text-sl-muted hover:text-red-700 hover:border-red-300 transition-colors hidden"
+    >
+      Disable on This Device
+    </button>
+  </div>
+
+  <!-- Enrolled devices list (safe metadata only — never shows key material) -->
+  <div data-push-devices-wrap class="hidden pt-3 border-t border-sl-line space-y-2">
+    <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-muted">
+      Enrolled Devices
+    </p>
+    <ul data-push-devices class="space-y-2"></ul>
+  </div>
+</section>
+
+<script is:inline>
+  (() => {
+    function base64UrlToUint8Array(base64Url) {
+      const normalized = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+      const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+      const binary = atob(padded);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return bytes;
+    }
+
+    function detectIosNonStandalone() {
+      const ua = navigator.userAgent || '';
+      const isIosDevice =
+        /iPhone|iPad|iPod/i.test(ua) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      const isStandalone =
+        Boolean(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+        navigator.standalone === true;
+      return isIosDevice && !isStandalone;
+    }
+
+    function detectDeclarativePushSupport() {
+      try {
+        return typeof window !== 'undefined' && 'pushManager' in window && window.pushManager != null;
+      } catch {
+        return false;
+      }
+    }
+
+    function formatPlatform(platform) {
+      switch (platform) {
+        case 'ios':
+          return 'iPhone / iPad';
+        case 'android':
+          return 'Android';
+        case 'desktop':
+          return 'Desktop';
+        default:
+          return 'Device';
+      }
+    }
+
+    function formatDateShort(iso) {
+      if (!iso) return 'Not sent yet';
+      try {
+        return new Date(iso).toLocaleDateString(undefined, {
+          month: 'short',
+          day: 'numeric',
+          hour: 'numeric',
+          minute: '2-digit',
+        });
+      } catch {
+        return iso;
+      }
+    }
+
+    document.querySelectorAll('[data-push-card]').forEach((card) => {
+      if (card.dataset.pushInitialized === 'true') return;
+      card.dataset.pushInitialized = 'true';
+
+      const endpoint = card.dataset.pushEndpoint || '/api/portal/push-subscription';
+      const swPath = card.dataset.pushSw || '/sw-portal.js';
+
+      const badge = card.querySelector('[data-push-badge]');
+      const unconfiguredEl = card.querySelector('[data-push-unconfigured]');
+      const iosGuideEl = card.querySelector('[data-push-ios-guide]');
+      const unsupportedEl = card.querySelector('[data-push-unsupported]');
+      const deniedEl = card.querySelector('[data-push-denied]');
+      const statusEl = card.querySelector('[data-push-status]');
+      const enableBtn = card.querySelector('[data-push-enable]');
+      const testBtn = card.querySelector('[data-push-test]');
+      const disableBtn = card.querySelector('[data-push-disable]');
+      const devicesWrap = card.querySelector('[data-push-devices-wrap]');
+      const devicesList = card.querySelector('[data-push-devices]');
+
+      let vapidPublicKey = null;
+      let isConfigured = false;
+      let currentSubscription = null;
+      let enrolledDevices = [];
+      const supportsDeclarative = detectDeclarativePushSupport();
+      const supportsPush =
+        typeof window !== 'undefined' &&
+        'Notification' in window &&
+        'serviceWorker' in navigator &&
+        'PushManager' in window;
+      const isIosNonStandalone = detectIosNonStandalone();
+
+      function showStatus(message, tone) {
+        if (!statusEl) return;
+        statusEl.textContent = message;
+        statusEl.className = 'rounded-xl px-3.5 py-2.5 text-xs font-semibold ';
+        if (tone === 'error') {
+          statusEl.className += 'bg-red-50 border border-red-200 text-red-900';
+        } else if (tone === 'success') {
+          statusEl.className += 'bg-sl-preschool border border-emerald-200 text-sl-primary';
+        } else {
+          statusEl.className += 'bg-sl-infant border border-sl-line text-sl-ink';
+        }
+      }
+
+      function clearStatus() {
+        if (!statusEl) return;
+        statusEl.textContent = '';
+        statusEl.className = 'hidden rounded-xl px-3.5 py-2.5 text-xs font-semibold';
+      }
+
+      function setBadge(text, style) {
+        if (!badge) return;
+        badge.textContent = text;
+        if (style === 'active') {
+          badge.className =
+            'inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-sl-preschool text-sl-primary whitespace-nowrap shrink-0';
+        } else if (style === 'warn') {
+          badge.className =
+            'inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-900 whitespace-nowrap shrink-0';
+        } else {
+          badge.className =
+            'inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-sl-infant text-sl-primary whitespace-nowrap shrink-0';
+        }
+      }
+
+      function renderDevices() {
+        if (!devicesWrap || !devicesList) return;
+        devicesList.innerHTML = '';
+        if (!enrolledDevices.length) {
+          devicesWrap.classList.add('hidden');
+          return;
+        }
+        devicesWrap.classList.remove('hidden');
+
+        enrolledDevices.forEach((device) => {
+          const li = document.createElement('li');
+          li.className =
+            'flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sl-line bg-sl-canvas px-3 py-2 text-xs';
+
+          const info = document.createElement('div');
+          info.className = 'min-w-0 space-y-0.5';
+
+          const topLine = document.createElement('div');
+          topLine.className = 'flex flex-wrap items-center gap-1.5 font-bold text-sl-ink';
+          topLine.textContent = formatPlatform(device.platform);
+
+          if (device.declarativeSupported) {
+            const dec = document.createElement('span');
+            dec.className =
+              'inline-flex items-center px-1.5 py-0.5 rounded bg-sl-schoolage text-sl-primary text-[10px] font-extrabold';
+            dec.textContent = 'Declarative';
+            topLine.appendChild(dec);
+          }
+
+          const meta = document.createElement('p');
+          meta.className = 'text-[11px] text-sl-muted';
+          meta.textContent = `${device.endpointHost || 'push service'} · Last sent: ${formatDateShort(device.lastUsedAt)}`;
+
+          info.appendChild(topLine);
+          info.appendChild(meta);
+
+          const removeBtn = document.createElement('button');
+          removeBtn.type = 'button';
+          removeBtn.className =
+            'min-h-[44px] px-2.5 text-xs font-bold text-sl-muted hover:text-red-700 transition-colors shrink-0';
+          removeBtn.textContent = 'Remove';
+          removeBtn.addEventListener('click', async () => {
+            removeBtn.disabled = true;
+            try {
+              const res = await fetch(endpoint, {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id: device.id }),
+              });
+              if (!res.ok) {
+                showStatus('Could not remove device. Please try again.', 'error');
+              } else {
+                enrolledDevices = enrolledDevices.filter((d) => d.id !== device.id);
+                renderDevices();
+                showStatus('Device removed from push alerts.', 'success');
+              }
+            } catch {
+              showStatus('Network error removing device.', 'error');
+            } finally {
+              removeBtn.disabled = false;
+            }
+          });
+
+          li.appendChild(info);
+          li.appendChild(removeBtn);
+          devicesList.appendChild(li);
+        });
+      }
+
+      function renderControls() {
+        const permission = typeof Notification !== 'undefined' ? Notification.permission : 'default';
+
+        if (unconfiguredEl) unconfiguredEl.classList.toggle('hidden', isConfigured);
+        if (iosGuideEl) iosGuideEl.classList.toggle('hidden', !isIosNonStandalone);
+        if (unsupportedEl) unsupportedEl.classList.toggle('hidden', isIosNonStandalone || supportsPush);
+        if (deniedEl) deniedEl.classList.toggle('hidden', !(supportsPush && permission === 'denied'));
+
+        if (!isConfigured) {
+          setBadge('Pending Setup', 'warn');
+          if (enableBtn) enableBtn.classList.add('hidden');
+          if (testBtn) testBtn.classList.add('hidden');
+          if (disableBtn) disableBtn.classList.add('hidden');
+          renderDevices();
+          return;
+        }
+
+        const hasAnyDevice = enrolledDevices.length > 0;
+        const isDeviceActive = Boolean(currentSubscription && permission === 'granted');
+
+        if (isIosNonStandalone) {
+          setBadge('Add to Home Screen', 'warn');
+        } else if (!supportsPush) {
+          setBadge('Unavailable', 'default');
+        } else if (permission === 'denied') {
+          setBadge('Blocked', 'warn');
+        } else if (isDeviceActive) {
+          setBadge(supportsDeclarative ? 'Active · Declarative' : 'Active', 'active');
+        } else if (hasAnyDevice) {
+          setBadge(`${enrolledDevices.length} Device${enrolledDevices.length === 1 ? '' : 's'}`, 'active');
+        } else {
+          setBadge('Off', 'default');
+        }
+
+        if (enableBtn) {
+          const showEnable = supportsPush && !isIosNonStandalone && permission !== 'denied' && !isDeviceActive;
+          enableBtn.classList.toggle('hidden', !showEnable);
+        }
+        if (testBtn) {
+          testBtn.classList.toggle('hidden', !hasAnyDevice && !isDeviceActive);
+        }
+        if (disableBtn) {
+          disableBtn.classList.toggle('hidden', !currentSubscription);
+        }
+
+        renderDevices();
+      }
+
+      async function getRegistration() {
+        const existing = await navigator.serviceWorker.getRegistration(swPath);
+        if (existing) return existing;
+        return navigator.serviceWorker.register(swPath, { scope: '/' });
+      }
+
+      async function loadState() {
+        try {
+          const res = await fetch(endpoint, { headers: { Accept: 'application/json' } });
+          if (!res.ok) {
+            setBadge('Unavailable', 'warn');
+            showStatus('Unable to check push alert status right now.', 'error');
+            return;
+          }
+          const data = await res.json();
+          isConfigured = Boolean(data.configured && data.publicKey);
+          vapidPublicKey = data.publicKey || null;
+          enrolledDevices = Array.isArray(data.subscriptions) ? data.subscriptions : [];
+
+          if (supportsPush) {
+            const reg = await navigator.serviceWorker.getRegistration(swPath);
+            currentSubscription = reg ? await reg.pushManager.getSubscription() : null;
+          }
+          renderControls();
+        } catch {
+          setBadge('Offline', 'warn');
+        }
+      }
+
+      if (enableBtn) {
+        enableBtn.addEventListener('click', async () => {
+          if (!vapidPublicKey) return;
+          clearStatus();
+          enableBtn.disabled = true;
+          try {
+            const permission = await Notification.requestPermission();
+            if (permission !== 'granted') {
+              renderControls();
+              showStatus('Notification permission was not granted.', 'error');
+              return;
+            }
+
+            const reg = await getRegistration();
+            await navigator.serviceWorker.ready;
+            let sub = await reg.pushManager.getSubscription();
+            if (!sub) {
+              sub = await reg.pushManager.subscribe({
+                userVisibleOnly: true,
+                applicationServerKey: base64UrlToUint8Array(vapidPublicKey),
+              });
+            }
+
+            const json = sub.toJSON();
+            const res = await fetch(endpoint, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                endpoint: json.endpoint,
+                keys: json.keys,
+                declarativeSupported: supportsDeclarative,
+              }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+              showStatus(data.error || 'Could not enable push alerts.', 'error');
+              return;
+            }
+
+            currentSubscription = sub;
+            showStatus('Push alerts enabled on this device.', 'success');
+            await loadState();
+          } catch (err) {
+            showStatus(
+              err && err.message ? `Could not enable alerts: ${err.message}` : 'Could not enable push alerts.',
+              'error'
+            );
+          } finally {
+            enableBtn.disabled = false;
+          }
+        });
+      }
+
+      if (testBtn) {
+        testBtn.addEventListener('click', async () => {
+          clearStatus();
+          testBtn.disabled = true;
+          try {
+            const res = await fetch(endpoint, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'test' }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+              showStatus(data.error || 'Test alert failed to send.', 'error');
+              return;
+            }
+            if (data.sent > 0) {
+              showStatus(`Test alert sent to ${data.sent} device${data.sent === 1 ? '' : 's'}.`, 'success');
+            } else if (data.pruned > 0) {
+              showStatus('Old subscription expired and was removed. Please enable alerts again.', 'error');
+            } else {
+              showStatus('No active devices accepted the test alert.', 'error');
+            }
+            await loadState();
+          } catch {
+            showStatus('Network error sending test alert.', 'error');
+          } finally {
+            testBtn.disabled = false;
+          }
+        });
+      }
+
+      if (disableBtn) {
+        disableBtn.addEventListener('click', async () => {
+          clearStatus();
+          disableBtn.disabled = true;
+          try {
+            const subEndpoint = currentSubscription ? currentSubscription.endpoint : null;
+            if (currentSubscription) {
+              await currentSubscription.unsubscribe().catch(() => {});
+            }
+            if (subEndpoint) {
+              await fetch(endpoint, {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ endpoint: subEndpoint }),
+              });
+            }
+            currentSubscription = null;
+            showStatus('Push alerts disabled on this device.', 'success');
+            await loadState();
+          } catch {
+            showStatus('Could not disable push alerts.', 'error');
+          } finally {
+            disableBtn.disabled = false;
+          }
+        });
+      }
+
+      loadState();
+    });
+  })();
+</script>
