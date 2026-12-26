@@ -54,3 +54,94 @@ jobs:
 
       - name: Wrangler deploy dry-run
         run: bunx --bun wrangler deploy --dry-run
+
+  e2e-ui:
+    name: E2E & Playwright UI Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.2"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        run: bunx playwright install chromium --with-deps
+
+      - name: Generate ephemeral .dev.vars
+        run: |
+          node <<'EOF'
+          const crypto = require("node:crypto");
+          const fs = require("node:fs");
+          const vapidPrivateKey = crypto
+            .generateKeyPairSync("ec", { namedCurve: "P-256" })
+            .privateKey.export({ format: "jwk" }).d;
+          const lines = [
+            `BETTER_AUTH_SECRET=${crypto.randomBytes(32).toString("base64")}`,
+            `DOCUMENT_ENCRYPTION_KEY=${crypto.randomBytes(32).toString("base64")}`,
+            `VAPID_PRIVATE_KEY=${vapidPrivateKey}`,
+            "VAPID_SUBJECT=mailto:notices@sunlarkdemo.example",
+          ];
+          fs.writeFileSync(".dev.vars", `${lines.join("\n")}\n`, { mode: 0o600 });
+          EOF
+
+      - name: Apply local D1 migrations
+        env:
+          CI: "true"
+        run: bunx wrangler d1 migrations apply sunlark-db --local
+
+      - name: Build application
+        run: bun run build
+
+      - name: Run E2E, Playwright UI, Passkey & walkthrough tests
+        run: |
+          set -euo pipefail
+          # Run Wrangler on Node.js (NOT --bun) to avoid oven-sh/bun#39247 503 responses.
+          bunx wrangler dev --port 8794 >/tmp/wrangler-ci.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true' EXIT
+
+          READY=0
+          for _ in $(seq 1 40); do
+            if curl -fsS http://localhost:8794/api/health >/dev/null 2>&1; then
+              READY=1
+              break
+            fi
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          if [ "$READY" -ne 1 ]; then
+            echo "::error::Wrangler dev server failed to become healthy within 40s"
+            cat /tmp/wrangler-ci.log || true
+            exit 1
+          fi
+
+          ERP_URL=http://localhost:8794 bun run bootstrap:demo
+          ERP_TEST_URL=http://localhost:8794 bun run test:e2e
+          ERP_TEST_URL=http://localhost:8794 bun run test:ui
+          ERP_TEST_URL=http://localhost:8794 bun run test:ui:passkey
+          WALKTHROUGH_BASE=http://localhost:8794 bun run tests/ui/walkthrough-simulated-invoice.ts
+          WALKTHROUGH_BASE=http://localhost:8794 bun run tests/ui/walkthrough-appflare-platform.ts
+
+      - name: Show Wrangler log tail on failure
+        if: failure()
+        run: |
+          if [ -f /tmp/wrangler-ci.log ]; then
+            echo "=== Last 80 lines of /tmp/wrangler-ci.log ==="
+            tail -n 80 /tmp/wrangler-ci.log
+          fi
