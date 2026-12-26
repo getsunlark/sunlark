@@ -1,0 +1,221 @@
+---
+interface Props {
+  emailInputId?: string;
+  label?: string;
+  className?: string;
+}
+
+const {
+  emailInputId = '',
+  label = 'Sign in with Passkey',
+  className = '',
+} = Astro.props;
+---
+
+<div
+  class:list={['w-full space-y-2', className]}
+  data-passkey-login-root
+  data-email-input-id={emailInputId}
+>
+  <button
+    type="button"
+    data-passkey-login-btn
+    class="sl-btn-outline w-full py-2.5 text-sm disabled:opacity-60 disabled:cursor-not-allowed"
+  >
+    <svg
+      class="w-4 h-4 shrink-0"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="8" cy="15" r="4" />
+      <path d="m10.85 12.15 9.15-9.15" />
+      <path d="m18 5 3 3" />
+      <path d="m15 8 2 2" />
+    </svg>
+    <span data-passkey-login-label>{label}</span>
+  </button>
+
+  <p
+    data-passkey-login-unsupported
+    class="hidden text-center text-xs text-sl-muted"
+  >
+    Passkeys aren’t supported in this browser. Use phone code, email link, or password instead.
+  </p>
+
+  <div
+    data-passkey-login-error
+    role="alert"
+    aria-live="assertive"
+    class="hidden p-3 rounded-xl bg-red-50 border border-red-200 text-red-900 text-xs font-bold"
+  ></div>
+</div>
+
+<script>
+  function b64UrlToBytes(b64url: string): Uint8Array<ArrayBuffer> {
+    const padded =
+      b64url.replace(/-/g, '+').replace(/_/g, '/') +
+      '='.repeat((4 - (b64url.length % 4)) % 4);
+    const binary = atob(padded);
+    const out = new Uint8Array(new ArrayBuffer(binary.length));
+    for (let i = 0; i < binary.length; i++) {
+      out[i] = binary.charCodeAt(i);
+    }
+    return out;
+  }
+
+  function bufferToB64Url(buffer: ArrayBuffer): string {
+    const bytes = new Uint8Array(buffer);
+    let binary = '';
+    for (let i = 0; i < bytes.length; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  }
+
+  function initPasskeyLoginButtons() {
+    const supported =
+      typeof window !== 'undefined' &&
+      typeof window.PublicKeyCredential !== 'undefined' &&
+      Boolean(navigator.credentials && typeof navigator.credentials.get === 'function');
+
+    document.querySelectorAll<HTMLElement>('[data-passkey-login-root]').forEach((root) => {
+      if (root.dataset.passkeyBound === '1') return;
+      root.dataset.passkeyBound = '1';
+
+      const btn = root.querySelector<HTMLButtonElement>('[data-passkey-login-btn]');
+      const labelEl = root.querySelector<HTMLElement>('[data-passkey-login-label]');
+      const errEl = root.querySelector<HTMLElement>('[data-passkey-login-error]');
+      const unsupportedEl = root.querySelector<HTMLElement>('[data-passkey-login-unsupported]');
+      const emailInputId = root.dataset.emailInputId || '';
+      const defaultLabel = labelEl?.textContent || 'Sign in with Passkey';
+
+      const showError = (msg: string) => {
+        if (!errEl) return;
+        errEl.textContent = msg;
+        errEl.classList.remove('hidden');
+      };
+      const clearError = () => {
+        if (!errEl) return;
+        errEl.textContent = '';
+        errEl.classList.add('hidden');
+      };
+
+      if (!supported) {
+        if (btn) btn.disabled = true;
+        unsupportedEl?.classList.remove('hidden');
+        return;
+      }
+
+      btn?.addEventListener('click', async () => {
+        clearError();
+        if (btn) btn.disabled = true;
+        if (labelEl) labelEl.textContent = 'Waiting for passkey…';
+
+        try {
+          let email = '';
+          if (emailInputId) {
+            const input = document.getElementById(emailInputId) as HTMLInputElement | null;
+            const val = input?.value?.trim().toLowerCase() || '';
+            if (val && val.includes('@')) email = val;
+          }
+
+          const optRes = await fetch('/api/auth/passkey/login-options', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(email ? { email } : {}),
+          });
+          const options = (await optRes.json().catch(() => ({}))) as {
+            challenge?: string;
+            rpId?: string;
+            timeout?: number;
+            userVerification?: UserVerificationRequirement;
+            allowCredentials?: Array<{ id: string; transports?: AuthenticatorTransport[] }>;
+            error?: string;
+          };
+          if (!optRes.ok || !options.challenge) {
+            showError(options.error || 'Could not start passkey sign-in. Please try again.');
+            return;
+          }
+
+          const allowCredentials: PublicKeyCredentialDescriptor[] = Array.isArray(options.allowCredentials)
+            ? options.allowCredentials.map((cred: { id: string; transports?: AuthenticatorTransport[] }) => ({
+                id: b64UrlToBytes(cred.id),
+                type: 'public-key' as const,
+                ...(Array.isArray(cred.transports) && cred.transports.length > 0
+                  ? { transports: cred.transports }
+                  : {}),
+              }))
+            : [];
+
+          const publicKey: PublicKeyCredentialRequestOptions = {
+            challenge: b64UrlToBytes(options.challenge),
+            rpId: options.rpId,
+            timeout: typeof options.timeout === 'number' ? options.timeout : 60000,
+            userVerification: options.userVerification || 'preferred',
+            ...(allowCredentials.length > 0 ? { allowCredentials } : {}),
+          };
+
+          const credential = (await navigator.credentials.get({ publicKey })) as PublicKeyCredential | null;
+          if (!credential) {
+            showError('No passkey was selected.');
+            return;
+          }
+
+          const response = credential.response as AuthenticatorAssertionResponse;
+          const verifyRes = await fetch('/api/auth/passkey/login-verify', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              id: credential.id,
+              rawId: bufferToB64Url(credential.rawId),
+              type: credential.type,
+              response: {
+                clientDataJSON: bufferToB64Url(response.clientDataJSON),
+                authenticatorData: bufferToB64Url(response.authenticatorData),
+                signature: bufferToB64Url(response.signature),
+                userHandle: response.userHandle ? bufferToB64Url(response.userHandle) : null,
+              },
+            }),
+          });
+          const result = (await verifyRes.json().catch(() => ({}))) as {
+            ok?: boolean;
+            redirectTo?: string;
+            error?: string;
+          };
+          if (!verifyRes.ok) {
+            showError(result.error || 'Passkey sign-in failed. Please try again.');
+            return;
+          }
+
+          const dest =
+            typeof result.redirectTo === 'string' && result.redirectTo.startsWith('/') && !result.redirectTo.startsWith('//')
+              ? result.redirectTo
+              : '/dashboard';
+          window.location.href = dest;
+        } catch (err) {
+          const name = err instanceof Error ? err.name : '';
+          if (name === 'NotAllowedError') {
+            showError('Passkey sign-in was cancelled or timed out.');
+          } else if (name === 'SecurityError') {
+            showError('Passkeys require a secure (HTTPS) connection on this device.');
+          } else if (name === 'InvalidStateError') {
+            showError('No matching passkey is available on this device.');
+          } else {
+            showError('Could not complete passkey sign-in. Please try another method.');
+          }
+        } finally {
+          if (btn) btn.disabled = false;
+          if (labelEl) labelEl.textContent = defaultLabel;
+        }
+      });
+    });
+  }
+
+  initPasskeyLoginButtons();
+  document.addEventListener('astro:page-load', initPasskeyLoginButtons);
+</script>
