@@ -3,7 +3,8 @@ import type { APIRoute } from 'astro';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '@/db';
-import { authorizedPickups, children, families } from '@/db/schema';
+import { authorizedPickups, children } from '@/db/schema';
+import { resolveParentFamilyAccess } from '@/lib/family-access';
 
 const AddPickupSchema = z.object({
   childId: z.string().min(1),
@@ -41,12 +42,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
   if (!child) return Response.json({ error: 'Scholar not found.' }, { status: 404 });
 
   if (locals.memberRole === 'parent') {
-    const [fam] = await db
-      .select()
-      .from(families)
-      .where(and(eq(families.id, child.familyId), eq(families.organizationId, orgId), eq(families.linkedUserId, locals.user.id)))
-      .limit(1);
-    if (!fam) {
+    const access = await resolveParentFamilyAccess(db, orgId, locals.user.id);
+    if (!access || !access.canManageFamily || access.family.id !== child.familyId) {
       return Response.json({ error: 'Forbidden' }, { status: 403 });
     }
   }
@@ -101,12 +98,10 @@ export const DELETE: APIRoute = async ({ request, locals }) => {
       .limit(1);
     if (!child) return Response.json({ error: 'Not found.' }, { status: 404 });
 
-    const [fam] = await db
-      .select()
-      .from(families)
-      .where(and(eq(families.id, child.familyId), eq(families.organizationId, orgId), eq(families.linkedUserId, locals.user.id)))
-      .limit(1);
-    if (!fam) return Response.json({ error: 'Forbidden' }, { status: 403 });
+    const access = await resolveParentFamilyAccess(db, orgId, locals.user.id);
+    if (!access || !access.canManageFamily || access.family.id !== child.familyId) {
+      return Response.json({ error: 'Forbidden' }, { status: 403 });
+    }
   }
 
   await db

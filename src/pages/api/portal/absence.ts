@@ -3,8 +3,9 @@ import type { APIRoute } from 'astro';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '@/db';
-import { attendanceLogs, children, families } from '@/db/schema';
+import { attendanceLogs, children } from '@/db/schema';
 import { sendTransactionalEmail } from '@/lib/email';
+import { resolveParentFamilyAccess } from '@/lib/family-access';
 
 const AbsenceSchema = z.object({
   childId: z.string().min(1),
@@ -38,12 +39,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
   }
 
   if (locals.memberRole === 'parent') {
-    const [fam] = await db
-      .select()
-      .from(families)
-      .where(and(eq(families.id, child.familyId), eq(families.organizationId, orgId), eq(families.linkedUserId, locals.user.id)))
-      .limit(1);
-    if (!fam) {
+    const access = await resolveParentFamilyAccess(db, orgId, locals.user.id);
+    if (!access || !access.canManageFamily || access.family.id !== child.familyId) {
       return Response.json({ error: 'Forbidden: you can only report absences for your own scholar.' }, { status: 403 });
     }
   }
