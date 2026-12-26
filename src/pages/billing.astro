@@ -348,13 +348,13 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
             <table class="w-full text-sm text-left">
               <thead>
                 <tr class="border-b border-sl-line text-xs uppercase text-sl-muted">
-                  <th class="pb-2 font-bold">Invoice #</th>
-                  <th class="pb-2 font-bold">Family</th>
-                  <th class="pb-2 font-bold">Period</th>
-                  <th class="pb-2 font-bold">Total</th>
-                  <th class="pb-2 font-bold">Balance</th>
-                  <th class="pb-2 font-bold">Status</th>
-                  <th class="pb-2 font-bold text-right">Online Pay</th>
+                  <th class="pb-2 px-2.5 first:pl-0 font-bold whitespace-nowrap">Invoice #</th>
+                  <th class="pb-2 px-2.5 font-bold whitespace-nowrap">Family</th>
+                  <th class="pb-2 px-2.5 font-bold whitespace-nowrap">Period</th>
+                  <th class="pb-2 px-2.5 font-bold whitespace-nowrap">Total</th>
+                  <th class="pb-2 px-2.5 font-bold whitespace-nowrap">Balance</th>
+                  <th class="pb-2 px-2.5 font-bold whitespace-nowrap">Status</th>
+                  <th class="pb-2 px-2.5 last:pr-0 font-bold text-right whitespace-nowrap">Online Pay</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-sl-line/60">
@@ -364,8 +364,8 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
                   const canSendPayLink = (inv.status === 'open' || inv.status === 'partial') && balance > 0;
                   return (
                     <tr>
-                      <td class="py-3 font-bold text-sl-primary whitespace-nowrap">{inv.invoiceNumber}</td>
-                      <td class="py-3">
+                      <td class="py-3 px-2.5 first:pl-0 font-bold text-sl-primary whitespace-nowrap">{inv.invoiceNumber}</td>
+                      <td class="py-3 px-2.5">
                         <div class="font-bold text-sl-ink">{fam?.primaryGuardianName ?? 'Family'}</div>
                         <div class="text-[11px] text-sl-muted">{inv.billingType.replace(/_/g, ' ')}</div>
                         {(() => {
@@ -379,10 +379,10 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
                           );
                         })()}
                       </td>
-                      <td class="py-3 text-xs text-sl-muted whitespace-nowrap">{inv.periodStart} → {inv.periodEnd}</td>
-                      <td class="py-3 font-bold tabular-nums">{formatMoney(inv.totalCents)}</td>
-                      <td class="py-3 font-bold text-sl-primary tabular-nums">{formatMoney(balance)}</td>
-                      <td class="py-3">
+                      <td class="py-3 px-2.5 text-xs text-sl-muted whitespace-nowrap">{inv.periodStart} → {inv.periodEnd}</td>
+                      <td class="py-3 px-2.5 font-bold tabular-nums whitespace-nowrap">{formatMoney(inv.totalCents)}</td>
+                      <td class="py-3 px-2.5 font-bold text-sl-primary tabular-nums whitespace-nowrap">{formatMoney(balance)}</td>
+                      <td class="py-3 px-2.5 whitespace-nowrap">
                         <span
                           class:list={[
                             'text-[11px] font-extrabold px-2 py-0.5 rounded-full uppercase',
@@ -396,7 +396,7 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
                           {inv.status}
                         </span>
                       </td>
-                      <td class="py-3 text-right whitespace-nowrap">
+                      <td class="py-3 px-2.5 last:pr-0 text-right whitespace-nowrap">
                         {canSendPayLink ? (
                           <div class="inline-flex items-center gap-1.5">
                             <button

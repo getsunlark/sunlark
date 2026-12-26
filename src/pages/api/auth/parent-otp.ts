@@ -2,8 +2,8 @@ import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { getDb } from '@/db';
-import { families, member, session, user } from '@/db/schema';
+import { getDb, type AppDb } from '@/db';
+import { families, familyMembers, member, session, user } from '@/db/schema';
 import { createAuth, normalizeUsPhone } from '@/lib/auth';
 
 const ActionSchema = z.discriminatedUnion('action', [
@@ -20,6 +20,116 @@ const ActionSchema = z.discriminatedUnion('action', [
 
 function digitsOnly(v: string | null | undefined): string {
   return (v ?? '').replace(/\D/g, '').slice(-10);
+}
+
+/**
+ * Links a phone-OTP-verified user to the matched family within its organization.
+ * - Always ensures a `member` row (role: 'parent') if the user has no org membership yet.
+ * - Always confirms `cellPhone`, `smsOptIn`, and `contactConfirmedAt` on the family.
+ * - Preserves an existing `families.linkedUserId` belonging to a different user (e.g., an
+ *   email/passkey primary parent) and grants idempotent `co_parent` access via `family_members`.
+ */
+export async function linkVerifiedPhoneParent(
+  db: AppDb,
+  matchedFamily: typeof families.$inferSelect,
+  userId: string,
+  normalizedPhone: string,
+  now = new Date()
+): Promise<{ accessLevel: 'primary_parent' | 'co_parent'; preservedPrimaryUserId: string | null }> {
+  const nowIso = now.toISOString();
+
+  // Ensure parent membership in the family's organization (never overwrites existing staff/admin/owner roles)
+  const [existingMember] = await db
+    .select()
+    .from(member)
+    .where(and(eq(member.organizationId, matchedFamily.organizationId), eq(member.userId, userId)))
+    .limit(1);
+
+  if (!existingMember) {
+    await db.insert(member).values({
+      id: crypto.randomUUID(),
+      organizationId: matchedFamily.organizationId,
+      userId,
+      role: 'parent',
+      createdAt: now,
+    });
+  }
+
+  if (!matchedFamily.linkedUserId || matchedFamily.linkedUserId === userId) {
+    await db
+      .update(families)
+      .set({
+        linkedUserId: userId,
+        cellPhone: normalizedPhone,
+        smsOptIn: true,
+        contactConfirmedAt: nowIso,
+      })
+      .where(and(eq(families.organizationId, matchedFamily.organizationId), eq(families.id, matchedFamily.id)));
+
+    return { accessLevel: 'primary_parent', preservedPrimaryUserId: null };
+  }
+
+  // Existing primary parent linked to a different user — preserve linkedUserId and grant co_parent access
+  await db
+    .update(families)
+    .set({
+      cellPhone: normalizedPhone,
+      smsOptIn: true,
+      contactConfirmedAt: nowIso,
+    })
+    .where(and(eq(families.organizationId, matchedFamily.organizationId), eq(families.id, matchedFamily.id)));
+
+  const [existingFamilyMember] = await db
+    .select()
+    .from(familyMembers)
+    .where(
+      and(
+        eq(familyMembers.organizationId, matchedFamily.organizationId),
+        eq(familyMembers.familyId, matchedFamily.id),
+        eq(familyMembers.userId, userId)
+      )
+    )
+    .limit(1);
+
+  if (existingFamilyMember) {
+    await db
+      .update(familyMembers)
+      .set({
+        accessLevel: 'co_parent',
+        status: 'active',
+        phone: normalizedPhone,
+        normalizedPhone,
+        acceptedAt: existingFamilyMember.acceptedAt ?? nowIso,
+      })
+      .where(
+        and(
+          eq(familyMembers.id, existingFamilyMember.id),
+          eq(familyMembers.organizationId, matchedFamily.organizationId),
+          eq(familyMembers.familyId, matchedFamily.id)
+        )
+      );
+  } else {
+    await db.insert(familyMembers).values({
+      id: crypto.randomUUID(),
+      organizationId: matchedFamily.organizationId,
+      familyId: matchedFamily.id,
+      userId,
+      fullName: matchedFamily.secondaryGuardianName?.trim() || matchedFamily.primaryGuardianName,
+      relationship: 'Co-Parent',
+      email: null,
+      phone: normalizedPhone,
+      normalizedPhone,
+      normalizedEmail: null,
+      accessLevel: 'co_parent',
+      inviteToken: `otp-${crypto.randomUUID()}`,
+      status: 'active',
+      invitedBy: 'phone_otp',
+      createdAt: nowIso,
+      acceptedAt: nowIso,
+    });
+  }
+
+  return { accessLevel: 'co_parent', preservedPrimaryUserId: matchedFamily.linkedUserId };
 }
 
 export const POST: APIRoute = async ({ request, locals, url }) => {
@@ -111,33 +221,7 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
         .set({ name: matchedFamily.primaryGuardianName, updatedAt: new Date() })
         .where(eq(user.id, userId));
 
-      // Ensure parent membership in the family's organization
-      const [existingMember] = await db
-        .select()
-        .from(member)
-        .where(and(eq(member.organizationId, matchedFamily.organizationId), eq(member.userId, userId)))
-        .limit(1);
-
-      if (!existingMember) {
-        await db.insert(member).values({
-          id: crypto.randomUUID(),
-          organizationId: matchedFamily.organizationId,
-          userId,
-          role: 'parent',
-          createdAt: new Date(),
-        });
-      }
-
-      // Link family record + confirm cell phone & SMS opt-in automatically on OTP verification
-      await db
-        .update(families)
-        .set({
-          linkedUserId: userId,
-          cellPhone: normalized,
-          smsOptIn: true,
-          contactConfirmedAt: new Date().toISOString(),
-        })
-        .where(eq(families.id, matchedFamily.id));
+      await linkVerifiedPhoneParent(db, matchedFamily, userId, normalized);
 
       // Set activeOrganizationId on the newly created session
       await db
