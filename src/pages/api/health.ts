@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { getWorkerEnv } from '@/lib/cf-env';
 
 export const prerender = false;
 
@@ -19,7 +20,7 @@ const JSON_HEADERS = {
 };
 
 export const GET: APIRoute = async ({ locals }) => {
-  const env = locals.runtime?.env;
+  const env = getWorkerEnv(locals);
   const db = env?.DB;
 
   if (!db || typeof db.prepare !== 'function') {

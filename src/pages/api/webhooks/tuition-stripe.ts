@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { eq } from 'drizzle-orm';
 import { getDb, type AppDb } from '@/db';
 import { tuitionPayLinks } from '@/db/pay-links-schema';
+import { getWorkerEnv } from '@/lib/cf-env';
 import {
   IntegrationDecryptError,
   MissingEncryptionKeyError,
@@ -204,10 +205,11 @@ export const POST: APIRoute = async ({ request, locals }) => {
   try {
     const rawBody = await request.text();
     const signatureHeader = request.headers.get('stripe-signature');
-    const db = getDb(locals.runtime.env.DB);
+    const env = getWorkerEnv(locals);
+    const db = getDb(env.DB);
 
     const result = await handleTuitionStripeWebhook({
-      env: locals.runtime.env,
+      env,
       db,
       rawBody,
       signatureHeader,

@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -23,7 +24,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     return Response.json({ error: 'Please provide a tablet/device name.' }, { status: 400 });
   }
 
-  const db = getDb(locals.runtime.env.DB);
+  const db = getDb(getWorkerEnv(locals).DB);
   const pairingCode = generatePairingCode();
   const pairingCodeHash = await sha256Hex(pairingCode.replace(/-/g, '').toUpperCase());
   const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString(); // 15-minute window
@@ -63,7 +64,7 @@ export const DELETE: APIRoute = async ({ request, locals }) => {
     return Response.json({ error: 'Invalid device ID.' }, { status: 400 });
   }
 
-  const db = getDb(locals.runtime.env.DB);
+  const db = getDb(getWorkerEnv(locals).DB);
   await db
     .update(kioskDevices)
     .set({ isRevoked: true, tokenHash: null, pairingCodeHash: null })

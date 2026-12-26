@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, mock } from 'bun:test';
+import * as webPushActual from '@/lib/web-push';
 import {
   base64UrlDecode,
   base64UrlEncode,
@@ -390,7 +391,7 @@ describe('Push endpoint SSRF validation & sendWebPush', () => {
     const uaPub = new Uint8Array(await crypto.subtle.exportKey('raw', receiverKp.publicKey));
     const auth = crypto.getRandomValues(new Uint8Array(new ArrayBuffer(16)));
 
-    const fetchMock = vi.fn().mockResolvedValue(new Response('', { status: 201 }));
+    const fetchMock = mock().mockResolvedValue(new Response('', { status: 201 }));
     const env = { VAPID_PRIVATE_KEY: vapid.privateKeyB64u, EMAIL_FROM: 'alerts@getsunlark.com' } as unknown as Env;
 
     const result = await sendWebPush(
@@ -489,7 +490,7 @@ describe('notifyUserPush scoping and 404/410 auto-pruning', () => {
       },
     ]);
 
-    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+    const fetchMock = mock().mockImplementation(async (url: string) => {
       if (url.endsWith('/gone-410')) return new Response('', { status: 410 });
       if (url.endsWith('/gone-404')) return new Response('', { status: 404 });
       return new Response('', { status: 201 });
@@ -514,13 +515,10 @@ describe('notifyUserPush scoping and 404/410 auto-pruning', () => {
   });
 });
 
-vi.mock('@/lib/web-push', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/lib/web-push')>();
-  return {
-    ...actual,
-    getPushDb: vi.fn((d1: unknown) => d1),
-  };
-});
+mock.module('@/lib/web-push', () => ({
+  ...webPushActual,
+  getPushDb: mock((d1: unknown) => d1),
+}));
 
 describe('/api/portal/push-subscription API route', () => {
   it('returns 401 for unauthenticated GET, POST, and DELETE requests', async () => {

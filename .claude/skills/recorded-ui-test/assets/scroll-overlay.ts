@@ -20,7 +20,7 @@
  *
  * Copy this file next to your spec and import from it.
  */
-import type { BrowserContext, Page } from '@playwright/test';
+import type { BrowserContext, Page } from 'playwright';
 
 const OVERLAY = () => {
   const ID = '__pw_scroll_layer';

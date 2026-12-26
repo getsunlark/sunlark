@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { and, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { pushSubscriptions, type PushSubscriptionRow } from '@/db/push-schema';
+import { getWorkerEnv } from '@/lib/cf-env';
 import {
   buildPushPayload,
   detectPushPlatform,
@@ -60,7 +61,7 @@ export const GET: APIRoute = async ({ locals }) => {
     return Response.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const env = locals.runtime.env;
+  const env = getWorkerEnv(locals);
   let publicKey: string | null = null;
   let configError: string | null = null;
   try {
@@ -105,7 +106,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     return Response.json({ error: 'Invalid JSON body.' }, { status: 400 });
   }
 
-  const env = locals.runtime.env;
+  const env = getWorkerEnv(locals);
   const db = getPushDb(env.DB);
   const orgId = locals.organization.id;
   const userId = locals.user.id;
@@ -236,7 +237,7 @@ export const DELETE: APIRoute = async ({ request, url, locals }) => {
     }
   }
 
-  const db = getPushDb(locals.runtime.env.DB);
+  const db = getPushDb(getWorkerEnv(locals).DB);
   const orgId = locals.organization.id;
   const userId = locals.user.id;
 

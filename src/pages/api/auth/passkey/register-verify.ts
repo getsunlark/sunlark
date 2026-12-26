@@ -2,11 +2,12 @@ import type { APIRoute } from 'astro';
 import { z } from 'zod';
 import { getDb } from '@/db';
 import { passkeyCredentials } from '@/db/passkey-schema';
-import { createAuth } from '@/lib/auth';
+import { getWorkerEnv } from '@/lib/cf-env';
 import {
   consumePasskeyChallenge,
   PasskeyError,
   peekChallengeFromClientData,
+  requireSession,
   resolveRpConfig,
   sanitizeDeviceName,
   verifyRegistrationResponse,
@@ -27,10 +28,9 @@ const RegisterVerifySchema = z.object({
 export const POST: APIRoute = async ({ request, locals, url }) => {
   try {
     // /api/auth/* is in PUBLIC_PREFIXES; middleware skips populating locals.user.
-    const auth = createAuth(locals.runtime.env, url.origin);
-    const sessionData = await auth.api.getSession({ headers: request.headers });
-    if (!sessionData?.user || !sessionData?.session) {
-      return Response.json({ error: 'Unauthorized. Please sign in.' }, { status: 401 });
+    const authRes = await requireSession(locals, request, url.origin);
+    if (!authRes.ok) {
+      return authRes.response;
     }
 
     const parsed = RegisterVerifySchema.safeParse(await request.json().catch(() => null));
@@ -38,8 +38,9 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
       return Response.json({ error: 'Invalid passkey registration payload.' }, { status: 400 });
     }
 
-    const db = getDb(locals.runtime.env.DB);
-    const rp = resolveRpConfig(locals.runtime.env, url);
+    const env = getWorkerEnv(locals);
+    const db = getDb(env.DB);
+    const rp = resolveRpConfig(env, url);
 
     let claimedChallenge: string;
     try {
@@ -55,7 +56,7 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
     const challengeRow = await consumePasskeyChallenge(db, {
       challenge: claimedChallenge,
       purpose: 'register',
-      userId: sessionData.user.id,
+      userId: authRes.user.id,
     });
     if (!challengeRow) {
       return Response.json(
@@ -78,7 +79,7 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
     try {
       await db.insert(passkeyCredentials).values({
         id,
-        userId: sessionData.user.id,
+        userId: authRes.user.id,
         credentialId: verified.credentialId,
         publicKeySpkiB64: verified.publicKeySpkiB64,
         algorithm: verified.algorithm,

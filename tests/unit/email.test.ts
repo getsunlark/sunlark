@@ -1,13 +1,13 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { sendTransactionalEmail } from '@/lib/email';
 
 afterEach(() => {
-  vi.restoreAllMocks();
+  mock.restore();
 });
 
 describe('Transactional email helper (Cloudflare Email Service primary)', () => {
   it('sends via native Cloudflare EMAIL binding with Sunlark defaults and replyTo', async () => {
-    const sendMock = vi.fn().mockResolvedValue({ messageId: 'cf-msg-123' });
+    const sendMock = mock().mockResolvedValue({ messageId: 'cf-msg-123' });
     const env = {
       EMAIL: { send: sendMock },
       EMAIL_FROM: 'notices@getsunlark.com',
@@ -40,7 +40,7 @@ describe('Transactional email helper (Cloudflare Email Service primary)', () => 
 
   it('surfaces Cloudflare EMAIL error codes cleanly when RESEND_API_KEY is unset', async () => {
     const cfError = Object.assign(new Error('Domain not verified'), { code: 'ERR_DOMAIN_NOT_VERIFIED' });
-    const sendMock = vi.fn().mockRejectedValue(cfError);
+    const sendMock = mock().mockRejectedValue(cfError);
     const env = {
       EMAIL: { send: sendMock },
     } as unknown as Env;
@@ -62,8 +62,8 @@ describe('Transactional email helper (Cloudflare Email Service primary)', () => 
 
   it('falls back to Resend when env.EMAIL.send() fails and RESEND_API_KEY is configured', async () => {
     const cfError = Object.assign(new Error('Sending not permitted on Free plan'), { code: 'ERR_PLAN_REQUIRED' });
-    const sendMock = vi.fn().mockRejectedValue(cfError);
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+    const sendMock = mock().mockRejectedValue(cfError);
+    const fetchMock = spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ id: 're_msg_456' }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
@@ -112,8 +112,8 @@ describe('Transactional email helper (Cloudflare Email Service primary)', () => 
   });
 
   it('returns Resend HTTP error reason if both Cloudflare EMAIL and Resend fallback fail', async () => {
-    const sendMock = vi.fn().mockRejectedValue(new Error('send failed'));
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+    const sendMock = mock().mockRejectedValue(new Error('send failed'));
+    spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response('upstream error', { status: 502 })
     );
     const env = {

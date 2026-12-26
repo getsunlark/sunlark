@@ -6,6 +6,8 @@ import {
   type PasskeyChallengePurpose,
   type PasskeyChallengeRow,
 } from '@/db/passkey-schema';
+import { createAuth } from '@/lib/auth';
+import { getWorkerEnv, type WorkerLocals } from '@/lib/cf-env';
 
 // ============================================================================
 // CONSTANTS & ERROR TYPE
@@ -1000,4 +1002,35 @@ export async function mintBetterAuthSessionCookie(params: {
   const setCookie = `${cookieName}=${signedCookieValue}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${PASSKEY_SESSION_TTL_SECONDS}${isSecure ? '; Secure' : ''}`;
 
   return { setCookie, sessionId };
+}
+
+/**
+ * Resolve Better Auth session for `/api/auth/passkey/*` authenticated routes
+ * (`/api/auth/*` is in PUBLIC_PREFIXES so middleware skips populating `locals.user`).
+ */
+export async function requireSession(
+  locals: WorkerLocals,
+  request: Request,
+  origin: string
+): Promise<
+  | { ok: true; user: { id: string; email: string; name: string | null }; sessionId: string }
+  | { ok: false; response: Response }
+> {
+  const auth = createAuth(getWorkerEnv(locals), origin);
+  const sessionData = await auth.api.getSession({ headers: request.headers });
+  if (!sessionData?.user || !sessionData?.session) {
+    return {
+      ok: false,
+      response: Response.json({ error: 'Unauthorized. Please sign in.' }, { status: 401 }),
+    };
+  }
+  return {
+    ok: true,
+    user: {
+      id: sessionData.user.id,
+      email: sessionData.user.email,
+      name: sessionData.user.name ?? null,
+    },
+    sessionId: sessionData.session.id,
+  };
 }

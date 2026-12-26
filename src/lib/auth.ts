@@ -3,6 +3,7 @@ import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { organization, phoneNumber } from 'better-auth/plugins';
 import { getDb } from '@/db';
 import * as schema from '@/db/schema';
+import { fetchWithTimeout } from '@/lib/http';
 
 export function normalizeUsPhone(raw: string): string {
   const digits = raw.replace(/\D/g, '');
@@ -24,14 +25,18 @@ export async function sendSmsViaTwilio(
 
   const authHeader = btoa(`${sid}:${token}`);
   const params = new URLSearchParams({ To: toPhone, From: from, Body: body });
-  const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Basic ${authHeader}`,
-      'Content-Type': 'application/x-www-form-urlencoded',
+  const res = await fetchWithTimeout(
+    `https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${authHeader}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: params.toString(),
     },
-    body: params.toString(),
-  });
+    15_000
+  );
   return res.ok;
 }
 

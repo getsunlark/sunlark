@@ -1,0 +1,365 @@
+---
+import { getWorkerEnv } from '@/lib/cf-env';
+
+const env = getWorkerEnv(Astro.locals) as unknown as Record<string, string | undefined>;
+const posthogKey = env.POSTHOG_KEY?.trim() || '';
+const posthogHost = env.POSTHOG_HOST?.trim() || 'https://us.i.posthog.com';
+const posthogProjectId = env.POSTHOG_PROJECT_ID?.trim() || '';
+
+const user = Astro.locals.user;
+const org = Astro.locals.organization;
+const memberRole = Astro.locals.memberRole ?? '';
+const docsHref = memberRole === 'parent' ? '/docs#parents' : memberRole === 'staff' ? '/docs#staff' : '/docs';
+---
+
+<div
+  id="sl-support-root"
+  class="no-print"
+  data-ph-key={posthogKey}
+  data-ph-host={posthogHost}
+  data-ph-project-id={posthogProjectId}
+  data-user-id={user?.id ?? ''}
+  data-user-email={user?.email ?? ''}
+  data-user-name={user?.name ?? ''}
+  data-member-role={memberRole}
+  data-org-id={org?.id ?? ''}
+  data-org-name={org?.name ?? ''}
+  data-org-slug={org?.slug ?? ''}
+>
+  <button
+    id="btn-open-support"
+    type="button"
+    aria-haspopup="dialog"
+    aria-controls="sl-support-modal"
+    aria-expanded="false"
+    class="fixed bottom-20 right-4 lg:bottom-5 lg:right-5 z-40 inline-flex items-center gap-2 min-h-[44px] px-4 py-2.5 rounded-full bg-sl-primary text-white text-xs font-extrabold shadow-lg hover:bg-sl-primary/90 focus:outline-none focus:ring-2 focus:ring-sl-sun cursor-pointer transition-colors"
+  >
+    <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="10" />
+      <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+      <path d="M12 17h.01" />
+    </svg>
+    <span>Help &amp; Support</span>
+  </button>
+
+  <div
+    id="sl-support-modal"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="sl-support-title"
+    class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+  >
+    <div id="sl-support-backdrop" class="fixed inset-0 bg-sl-primary/40 backdrop-blur-[2px]"></div>
+
+    <div class="relative w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-2xl border border-sl-line shadow-2xl p-5 sm:p-6 max-h-[90dvh] overflow-y-auto">
+      <div class="flex items-start justify-between gap-3 pb-3 border-b border-sl-line">
+        <div>
+          <p class="text-[11px] font-extrabold uppercase tracking-widest text-sl-accent">Sunlark Support</p>
+          <h2 id="sl-support-title" class="text-xl font-extrabold text-sl-primary mt-0.5">Help &amp; Contact Support</h2>
+        </div>
+        <button
+          id="btn-close-support"
+          type="button"
+          aria-label="Close Help & Support"
+          class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded-xl text-sl-muted hover:text-sl-primary hover:bg-sl-canvas cursor-pointer"
+        >
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18" />
+            <path d="m6 6 12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="mt-4 p-3.5 rounded-xl bg-sl-canvas border border-sl-line flex items-center justify-between gap-3">
+        <div class="min-w-0">
+          <div class="text-xs font-extrabold text-sl-primary">Need a quick walkthrough?</div>
+          <div class="text-[11px] text-sl-muted">Step-by-step guides for attendance, enrollment, billing, and kiosk.</div>
+        </div>
+        <a
+          href={docsHref}
+          class="sl-btn-outline !min-h-[44px] text-xs px-3 py-2 shrink-0 whitespace-nowrap"
+        >
+          Help Docs →
+        </a>
+      </div>
+
+      <div id="sl-support-status" role="status" aria-live="polite" class="hidden mt-4 p-3 rounded-xl text-xs font-bold"></div>
+
+      <form id="sl-support-form" class="mt-4 space-y-3.5">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div class="sm:col-span-2">
+            <label for="support-title" class="block text-xs font-bold text-sl-muted mb-1">Subject *</label>
+            <input
+              id="support-title"
+              name="title"
+              type="text"
+              required
+              maxlength="200"
+              class="sl-input text-sm"
+              placeholder="e.g., Question about drop-in billing rate"
+            />
+          </div>
+          <div>
+            <label for="support-severity" class="block text-xs font-bold text-sl-muted mb-1">Priority</label>
+            <select id="support-severity" name="severity" class="sl-input text-sm">
+              <option value="low">Low</option>
+              <option value="medium" selected>Medium</option>
+              <option value="high">High</option>
+              <option value="critical">Critical</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label for="support-description" class="block text-xs font-bold text-sl-muted mb-1">How can we help? *</label>
+          <textarea
+            id="support-description"
+            name="description"
+            rows="4"
+            required
+            minlength="10"
+            maxlength="2000"
+            class="sl-input text-sm"
+            placeholder="Describe what happened or what you need help with (at least 10 characters)..."
+          ></textarea>
+        </div>
+
+        <p class="text-[11px] text-sl-muted">
+          Includes current page context (<code id="sl-support-path" class="font-bold text-sl-primary">/</code>) with child and family form fields masked.
+        </p>
+
+        <div class="flex items-center justify-between gap-2 pt-2">
+          <span class="text-[11px] text-sl-muted hidden sm:inline">Tip: press <kbd class="px-1.5 py-0.5 rounded bg-sl-canvas border border-sl-line font-bold">?</kbd> anytime</span>
+          <div class="flex items-center gap-2 ml-auto">
+            <button id="btn-cancel-support" type="button" class="sl-btn-outline !min-h-[44px] text-xs px-4">
+              Cancel
+            </button>
+            <button id="btn-submit-support" type="submit" class="sl-btn-primary !min-h-[44px] text-xs px-5">
+              Send Message
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<script>
+  import {
+    captureSupportEvent,
+    getBrowserSessionReplayUrl,
+    initBrowserPostHog,
+    sendBrowserSupportMessage,
+  } from '@/lib/posthog-browser';
+  import { formatSupportMessage } from '@/lib/support-tickets';
+
+  const root = document.getElementById('sl-support-root');
+  if (root) {
+    const phKey = root.getAttribute('data-ph-key') || '';
+    const phHost = root.getAttribute('data-ph-host') || 'https://us.i.posthog.com';
+    const phProjectId = root.getAttribute('data-ph-project-id') || '';
+    const userId = root.getAttribute('data-user-id') || '';
+    const userEmail = root.getAttribute('data-user-email') || '';
+    const userName = root.getAttribute('data-user-name') || '';
+    const memberRole = root.getAttribute('data-member-role') || '';
+    const orgId = root.getAttribute('data-org-id') || '';
+    const orgName = root.getAttribute('data-org-name') || '';
+    const orgSlug = root.getAttribute('data-org-slug') || '';
+
+    const recentErrors: string[] = [];
+    function pushRecentError(msg: string) {
+      const clean = msg.trim().slice(0, 300);
+      if (!clean) return;
+      recentErrors.push(clean);
+      if (recentErrors.length > 5) recentErrors.shift();
+    }
+    window.addEventListener('error', (event) => {
+      if (event.message) pushRecentError(event.message);
+    });
+    window.addEventListener('unhandledrejection', (event) => {
+      const reason = event.reason instanceof Error ? event.reason.message : String(event.reason ?? '');
+      if (reason) pushRecentError(reason);
+    });
+
+    let posthogReady = false;
+    if (phKey) {
+      initBrowserPostHog({
+        apiKey: phKey,
+        apiHost: phHost,
+        distinctId: userId,
+        userEmail,
+        userName,
+        memberRole,
+        orgId,
+        orgName,
+        orgSlug,
+      }).then((ok) => {
+        posthogReady = ok;
+      });
+    }
+
+    const openBtn = document.getElementById('btn-open-support') as HTMLButtonElement | null;
+    const modal = document.getElementById('sl-support-modal');
+    const backdrop = document.getElementById('sl-support-backdrop');
+    const closeBtn = document.getElementById('btn-close-support') as HTMLButtonElement | null;
+    const cancelBtn = document.getElementById('btn-cancel-support') as HTMLButtonElement | null;
+    const form = document.getElementById('sl-support-form') as HTMLFormElement | null;
+    const titleInput = document.getElementById('support-title') as HTMLInputElement | null;
+    const statusBox = document.getElementById('sl-support-status');
+    const submitBtn = document.getElementById('btn-submit-support') as HTMLButtonElement | null;
+    const pathEl = document.getElementById('sl-support-path');
+
+    let lastFocused: HTMLElement | null = null;
+
+    function showStatus(text: string, isError = false) {
+      if (!statusBox) return;
+      statusBox.textContent = text;
+      statusBox.className = isError
+        ? 'mt-4 p-3 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900'
+        : 'mt-4 p-3 rounded-xl text-xs font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+      statusBox.classList.remove('hidden');
+    }
+
+    function openSupportModal() {
+      if (!modal) return;
+      lastFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      if (pathEl) pathEl.textContent = window.location.pathname;
+      statusBox?.classList.add('hidden');
+      modal.classList.remove('hidden');
+      openBtn?.setAttribute('aria-expanded', 'true');
+      document.body.style.overflow = 'hidden';
+      requestAnimationFrame(() => titleInput?.focus());
+    }
+
+    function closeSupportModal() {
+      if (!modal) return;
+      modal.classList.add('hidden');
+      openBtn?.setAttribute('aria-expanded', 'false');
+      document.body.style.overflow = '';
+      (lastFocused ?? openBtn)?.focus();
+      lastFocused = null;
+    }
+
+    openBtn?.addEventListener('click', openSupportModal);
+    closeBtn?.addEventListener('click', closeSupportModal);
+    cancelBtn?.addEventListener('click', closeSupportModal);
+    backdrop?.addEventListener('click', closeSupportModal);
+
+    document.addEventListener('keydown', (e) => {
+      const target = e.target as HTMLElement | null;
+      const isEditing =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if (e.key === '?' && !isEditing && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (modal?.classList.contains('hidden')) {
+          e.preventDefault();
+          openSupportModal();
+        }
+        return;
+      }
+
+      if (e.key === 'Escape' && modal && !modal.classList.contains('hidden')) {
+        e.preventDefault();
+        closeSupportModal();
+      }
+    });
+
+    form?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!form) return;
+
+      const fd = new FormData(form);
+      const title = String(fd.get('title') || '').trim();
+      const severity = String(fd.get('severity') || 'medium');
+      const description = String(fd.get('description') || '').trim();
+
+      if (title.length < 1 || description.length < 10) {
+        showStatus('Please enter a subject and at least 10 characters in your message.', true);
+        return;
+      }
+
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Sending…';
+      }
+
+      const currentPage = window.location.pathname;
+      const pageUrl = window.location.href;
+      const sessionReplayUrl = posthogReady ? getBrowserSessionReplayUrl(phProjectId, phHost) : undefined;
+
+      try {
+        if (posthogReady) {
+          const formatted = formatSupportMessage({
+            title,
+            severity,
+            description,
+            currentPage,
+            pageUrl,
+            orgName,
+            memberRole,
+            sessionReplayUrl,
+            recentErrors,
+          });
+          const phRes = await sendBrowserSupportMessage({
+            message: formatted,
+            userTraits: { name: userName || undefined, email: userEmail || undefined },
+            newTicket: true,
+          });
+          if (phRes.ok) {
+            captureSupportEvent('support_ticket_submitted', {
+              channel: 'posthog_conversations',
+              severity,
+              currentPage,
+            });
+            showStatus('Message sent to Sunlark Support! We will follow up by email shortly.');
+            form.reset();
+            return;
+          }
+        }
+
+        const res = await fetch('/api/support/tickets', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title,
+            severity,
+            description,
+            currentPage,
+            pageUrl,
+            ...(sessionReplayUrl ? { sessionReplayUrl } : {}),
+            ...(recentErrors.length > 0 ? { recentErrors } : {}),
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          ticketId?: string;
+          error?: string;
+        };
+        if (res.ok && data.ok) {
+          captureSupportEvent('support_ticket_submitted', {
+            channel: 'email_fallback',
+            severity,
+            currentPage,
+          });
+          showStatus(
+            `Support ticket ${data.ticketId ?? ''} submitted! Our team will follow up at ${userEmail || 'your email'}.`
+          );
+          form.reset();
+        } else {
+          showStatus(data.error || 'Unable to submit your support request.', true);
+        }
+      } catch {
+        showStatus('Network error while sending support request. Please try again.', true);
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Send Message';
+        }
+      }
+    });
+  }
+</script>

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import {
   canRoleAccessTable,
   normalizeScopedRole,
@@ -44,6 +44,9 @@ describe('ScopedDb — Application-Level RLS Policy Matrix', () => {
       'document_audit_logs',
       'kiosk_devices',
       'attendance_agreements',
+      'enrollment_envelopes',
+      'enrollment_signatures',
+      'enrollment_signature_events',
     ];
 
     for (const table of forbiddenForStaff) {
@@ -115,6 +118,9 @@ describe('ScopedDb — Application-Level RLS Policy Matrix', () => {
       'journal_lines',
       'documents',
       'document_audit_logs',
+      'enrollment_envelopes',
+      'enrollment_signatures',
+      'enrollment_signature_events',
       'job_applications',
       'staff_compliance_logs',
     ];

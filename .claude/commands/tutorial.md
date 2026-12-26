@@ -3,7 +3,7 @@ description: Build a polished, studio-narrated 1920x1080 tutorial MP4 for a Sunl
 argument-hint: '<feature description or route, e.g. "parent online enrollment /enroll/sunlark-demo">'
 ---
 
-Build a customer-facing, studio-narrated, cursor-following **1920×1080 @ 30fps MP4** tutorial video for Sunlark (`Astro 5 + Cloudflare Workers + D1 + Better Auth`).
+Build a customer-facing, studio-narrated, cursor-following **1920×1080 @ 30fps MP4** tutorial video for Sunlark (`Astro 7 + Cloudflare Workers + D1 + Better Auth`).
 
 ## Workflow
 
@@ -13,7 +13,7 @@ Build a customer-facing, studio-narrated, cursor-following **1920×1080 @ 30fps 
 2. **Storyboard & Zero-Jargon Script**:
    - Plan 4–6 scenes (30–60s total) in warm, parent- or staff-friendly language with zero engineering jargon.
 3. **Start Local ERP Server**:
-   - Ensure the local Wrangler dev server is running (`npx wrangler dev --port 8790`) against local D1 with seeded demo data.
+   - Ensure the local Wrangler dev server is running (`bunx wrangler dev --port 8790`) against local D1 with seeded demo data.
 4. **Capture 4K CDP Screencast & Render Cursor-Follow Master**:
    - Drive the real UI in headless Chromium (`channel: 'chromium'`, `1536×864`, `--force-device-scale-factor=2.5`) using `.claude/skills/recorded-ui-test/assets/zoom-recorder.ts` and `cursor-overlay.ts`.
    - Render with `node .claude/skills/recorded-ui-test/assets/render-zoom.mjs <raw-zoom-dir> <raw-cursor-follow.mp4>`.

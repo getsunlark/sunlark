@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { getDb } from '@/db';
 import { getOrgEntitlements, getSunlarkEdition, SAAS_ADDONS, SAAS_PLANS } from '@/lib/entitlements';
@@ -11,10 +12,10 @@ export const GET: APIRoute = async ({ locals }) => {
     return Response.json({ error: 'Forbidden: Director / Administrator access required.' }, { status: 403 });
   }
 
-  const db = getDb(locals.runtime.env.DB);
-  const envMap = locals.runtime.env as unknown as EnvRecord;
-  const edition = getSunlarkEdition(locals.runtime.env);
-  const entitlements = await getOrgEntitlements(db, locals.organization.id, locals.runtime.env);
+  const db = getDb(getWorkerEnv(locals).DB);
+  const envMap = getWorkerEnv(locals) as unknown as EnvRecord;
+  const edition = getSunlarkEdition(getWorkerEnv(locals));
+  const entitlements = await getOrgEntitlements(db, locals.organization.id, getWorkerEnv(locals));
 
   return Response.json({
     ok: true,

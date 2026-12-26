@@ -1,4 +1,5 @@
 ---
+import { getWorkerEnv } from '@/lib/cf-env';
 import { desc, eq } from 'drizzle-orm';
 import AppLayout from '@/layouts/AppLayout.astro';
 import {
@@ -13,6 +14,7 @@ import {
 import { createScopedDb, normalizeScopedRole } from '@/db/scoped';
 import { computeComplianceReadiness, resolveTenantCompliance } from '@/lib/compliance';
 import { getKinderBridgeStatus } from '@/lib/kinderbridge';
+import { renderSignatureSvgPaths } from '@/lib/enrollment-esign';
 import { formatTime12h, todayIsoDate } from '@/lib/rules';
 
 const org = Astro.locals.organization!;
@@ -22,12 +24,12 @@ const pack = compliance.pack;
 const timeZone = compliance.timezone;
 const isOhio = pack.id === 'ohio_dcy';
 const isDirector = Astro.locals.memberRole === 'owner' || Astro.locals.memberRole === 'admin';
-const scoped = createScopedDb(Astro.locals.runtime.env.DB, {
+const scoped = createScopedDb(getWorkerEnv(Astro.locals).DB, {
   organizationId: org.id,
   role: normalizeScopedRole(Astro.locals.memberRole),
   userId: Astro.locals.user?.id,
 });
-const kbStatus = getKinderBridgeStatus(Astro.locals.runtime.env as unknown as Record<string, string>);
+const kbStatus = getKinderBridgeStatus(getWorkerEnv(Astro.locals) as unknown as Record<string, string>);
 const today = todayIsoDate(timeZone);
 
 const [logs, orgChildren, incidents, careLogs, allPickups, recentDrills, recentMessages] = await Promise.all([
@@ -283,40 +285,81 @@ const careCategoryLabels: Record<string, string> = {
         <>
           <!-- Mobile Attendance Cards -->
           <div class="md:hidden space-y-2.5">
-            {logs.map(({ log, child }) => (
-              <div class="sl-mobile-card text-xs">
-                <div class="flex items-start justify-between gap-2">
-                  <div class="min-w-0">
-                    <div class="font-extrabold text-sm text-sl-primary">{child.fullLegalName}</div>
-                    <div class="text-[11px] text-sl-muted">{log.serviceDate} · {child.classroom}</div>
+            {logs.map(({ log, child }) => {
+              const inSig = log.checkInSignatureJson ? renderSignatureSvgPaths(log.checkInSignatureJson) : null;
+              const outSig = log.checkOutSignatureJson ? renderSignatureSvgPaths(log.checkOutSignatureJson) : null;
+              return (
+                <div class="sl-mobile-card text-xs">
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0">
+                      <div class="font-extrabold text-sm text-sl-primary">{child.fullLegalName}</div>
+                      <div class="text-[11px] text-sl-muted">{log.serviceDate} · {child.classroom}</div>
+                    </div>
+                    <span class="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-sl-line text-sl-muted">
+                      {log.source === 'kinderconnect_csv' ? 'KinderConnect' : log.source}
+                    </span>
                   </div>
-                  <span class="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-sl-line text-sl-muted">
-                    {log.source === 'kinderconnect_csv' ? 'KinderConnect' : log.source}
-                  </span>
+                  <div class="mt-2 pt-2 border-t border-sl-line/80 flex flex-wrap items-center justify-between gap-2">
+                    <div class="space-y-1">
+                      {log.absentType ? (
+                        <span class="text-amber-700 font-bold uppercase">{log.absentType}</span>
+                      ) : (
+                        <>
+                          <div>
+                            <strong>{formatTime12h(log.checkInAt)}</strong> →{' '}
+                            {log.checkOutAt ? <strong>{formatTime12h(log.checkOutAt)}</strong> : <span class="text-emerald-700 font-bold">In Building</span>}
+                          </div>
+                          {(log.dropOffBy || log.pickUpBy) && (
+                            <div class="text-[11px] text-sl-muted">
+                              {log.dropOffBy && <>In: {log.dropOffBy}</>}
+                              {log.dropOffBy && log.pickUpBy && ' · '}
+                              {log.pickUpBy && <>Out: {log.pickUpBy}</>}
+                            </div>
+                          )}
+                          {(inSig || outSig) && (
+                            <div class="flex flex-wrap items-center gap-2 pt-0.5">
+                              {inSig && (
+                                <svg
+                                  viewBox={`0 0 ${inSig.width} ${inSig.height}`}
+                                  class="h-7 w-auto bg-white border border-sl-line rounded px-1"
+                                  role="img"
+                                  aria-label={`Check-in signature by ${log.dropOffBy || 'parent'}`}
+                                >
+                                  {inSig.paths.map((d) => (
+                                    <path d={d} fill="none" stroke="#0F4C5C" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+                                  ))}
+                                </svg>
+                              )}
+                              {outSig && (
+                                <svg
+                                  viewBox={`0 0 ${outSig.width} ${outSig.height}`}
+                                  class="h-7 w-auto bg-white border border-sl-line rounded px-1"
+                                  role="img"
+                                  aria-label={`Check-out signature by ${log.pickUpBy || 'parent'}`}
+                                >
+                                  {outSig.paths.map((d) => (
+                                    <path d={d} fill="none" stroke="#0F4C5C" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+                                  ))}
+                                </svg>
+                              )}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                    <div>
+                      {log.late60MinStrike ? (
+                        <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-red-100 text-red-900">60m+ STRIKE ({log.lateMinutes}m)</span>
+                      ) : log.lateFeeApplied ? (
+                        <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">Late ({log.lateMinutes}m)</span>
+                      ) : (
+                        <span class="text-[11px] font-bold text-emerald-700">On Schedule</span>
+                      )}
+                    </div>
+                  </div>
                 </div>
-                <div class="mt-2 pt-2 border-t border-sl-line/80 flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    {log.absentType ? (
-                      <span class="text-amber-700 font-bold uppercase">{log.absentType}</span>
-                    ) : (
-                      <span>
-                        <strong>{formatTime12h(log.checkInAt)}</strong> →{' '}
-                        {log.checkOutAt ? <strong>{formatTime12h(log.checkOutAt)}</strong> : <span class="text-emerald-700 font-bold">In Building</span>}
-                      </span>
-                    )}
-                  </div>
-                  <div>
-                    {log.late60MinStrike ? (
-                      <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-red-100 text-red-900">60m+ STRIKE ({log.lateMinutes}m)</span>
-                    ) : log.lateFeeApplied ? (
-                      <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">Late ({log.lateMinutes}m)</span>
-                    ) : (
-                      <span class="text-[11px] font-bold text-emerald-700">On Schedule</span>
-                    )}
-                  </div>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <!-- Desktop Attendance Table -->
@@ -333,31 +376,79 @@ const careCategoryLabels: Record<string, string> = {
                 </tr>
               </thead>
               <tbody class="divide-y divide-sl-line/60">
-                {logs.map(({ log, child }) => (
-                  <tr>
-                    <td class="py-3 font-semibold text-sl-ink whitespace-nowrap">{log.serviceDate}</td>
-                    <td class="py-3 font-bold text-sl-primary">
-                      {child.fullLegalName}
-                      <div class="text-[11px] font-normal text-sl-muted">{child.classroom}</div>
-                    </td>
-                    <td class="py-3">{log.absentType ? <span class="text-amber-700 font-bold uppercase text-xs">{log.absentType}</span> : formatTime12h(log.checkInAt)}</td>
-                    <td class="py-3">{log.checkOutAt ? formatTime12h(log.checkOutAt) : log.absentType ? '—' : <span class="text-emerald-700 font-bold text-xs">In Building</span>}</td>
-                    <td class="py-3">
-                      {log.late60MinStrike ? (
-                        <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-red-100 text-red-900">60m+ STRIKE ({log.lateMinutes}m)</span>
-                      ) : log.lateFeeApplied ? (
-                        <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">Late ({log.lateMinutes}m)</span>
-                      ) : (
-                        <span class="text-[11px] font-bold text-emerald-700">On Schedule</span>
-                      )}
-                    </td>
-                    <td class="py-3">
-                      <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sl-canvas border border-sl-line text-sl-muted">
-                        {log.source === 'kinderconnect_csv' ? 'KinderConnect' : log.source}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
+                {logs.map(({ log, child }) => {
+                  const inSig = log.checkInSignatureJson ? renderSignatureSvgPaths(log.checkInSignatureJson) : null;
+                  const outSig = log.checkOutSignatureJson ? renderSignatureSvgPaths(log.checkOutSignatureJson) : null;
+                  return (
+                    <tr>
+                      <td class="py-3 font-semibold text-sl-ink whitespace-nowrap">{log.serviceDate}</td>
+                      <td class="py-3 font-bold text-sl-primary">
+                        {child.fullLegalName}
+                        <div class="text-[11px] font-normal text-sl-muted">{child.classroom}</div>
+                      </td>
+                      <td class="py-3">
+                        {log.absentType ? (
+                          <span class="text-amber-700 font-bold uppercase text-xs">{log.absentType}</span>
+                        ) : (
+                          <div class="space-y-1">
+                            <div>{formatTime12h(log.checkInAt)}</div>
+                            {log.dropOffBy && <div class="text-[11px] text-sl-muted">{log.dropOffBy}</div>}
+                            {inSig && (
+                              <svg
+                                viewBox={`0 0 ${inSig.width} ${inSig.height}`}
+                                class="h-7 w-auto bg-white border border-sl-line rounded px-1"
+                                role="img"
+                                aria-label={`Check-in signature by ${log.dropOffBy || 'parent'}`}
+                              >
+                                {inSig.paths.map((d) => (
+                                  <path d={d} fill="none" stroke="#0F4C5C" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+                                ))}
+                              </svg>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                      <td class="py-3">
+                        {log.checkOutAt ? (
+                          <div class="space-y-1">
+                            <div>{formatTime12h(log.checkOutAt)}</div>
+                            {log.pickUpBy && <div class="text-[11px] text-sl-muted">{log.pickUpBy}</div>}
+                            {outSig && (
+                              <svg
+                                viewBox={`0 0 ${outSig.width} ${outSig.height}`}
+                                class="h-7 w-auto bg-white border border-sl-line rounded px-1"
+                                role="img"
+                                aria-label={`Check-out signature by ${log.pickUpBy || 'parent'}`}
+                              >
+                                {outSig.paths.map((d) => (
+                                  <path d={d} fill="none" stroke="#0F4C5C" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+                                ))}
+                              </svg>
+                            )}
+                          </div>
+                        ) : log.absentType ? (
+                          '—'
+                        ) : (
+                          <span class="text-emerald-700 font-bold text-xs">In Building</span>
+                        )}
+                      </td>
+                      <td class="py-3">
+                        {log.late60MinStrike ? (
+                          <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-red-100 text-red-900">60m+ STRIKE ({log.lateMinutes}m)</span>
+                        ) : log.lateFeeApplied ? (
+                          <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">Late ({log.lateMinutes}m)</span>
+                        ) : (
+                          <span class="text-[11px] font-bold text-emerald-700">On Schedule</span>
+                        )}
+                      </td>
+                      <td class="py-3">
+                        <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sl-canvas border border-sl-line text-sl-muted">
+                          {log.source === 'kinderconnect_csv' ? 'KinderConnect' : log.source}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

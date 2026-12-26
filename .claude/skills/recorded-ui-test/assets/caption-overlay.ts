@@ -19,7 +19,7 @@
  *
  * Copy this file next to your spec and import from it.
  */
-import type { Page } from '@playwright/test';
+import type { Page } from 'playwright';
 
 const RECORDING = !!process.env.PW_VIDEO;
 const ACCENT = '#fd5c01';

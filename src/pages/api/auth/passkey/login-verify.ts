@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { getDb } from '@/db';
 import { passkeyCredentials } from '@/db/passkey-schema';
 import { user } from '@/db/schema';
+import { getWorkerEnv } from '@/lib/cf-env';
 import {
   consumePasskeyChallenge,
   mintBetterAuthSessionCookie,
@@ -37,8 +38,9 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
       return Response.json({ error: 'Credential identifier mismatch.' }, { status: 400 });
     }
 
-    const db = getDb(locals.runtime.env.DB);
-    const rp = resolveRpConfig(locals.runtime.env, url);
+    const env = getWorkerEnv(locals);
+    const db = getDb(env.DB);
+    const rp = resolveRpConfig(env, url);
 
     let claimedChallenge: string;
     try {
@@ -125,7 +127,7 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
 
     const { setCookie } = await mintBetterAuthSessionCookie({
       db,
-      env: locals.runtime.env,
+      env,
       request,
       origin: rp.origin,
       userId: userRow.id,

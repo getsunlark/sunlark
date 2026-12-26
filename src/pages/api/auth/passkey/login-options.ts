@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { getDb } from '@/db';
 import { passkeyCredentials } from '@/db/passkey-schema';
 import { user } from '@/db/schema';
+import { getWorkerEnv } from '@/lib/cf-env';
 import { createPasskeyChallenge, resolveRpConfig, type PasskeyTransport } from '@/lib/passkey';
 
 const LoginOptionsSchema = z
@@ -42,8 +43,9 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
       return Response.json({ error: 'Please enter a valid email address.' }, { status: 400 });
     }
 
-    const db = getDb(locals.runtime.env.DB);
-    const rp = resolveRpConfig(locals.runtime.env, url);
+    const env = getWorkerEnv(locals);
+    const db = getDb(env.DB);
+    const rp = resolveRpConfig(env, url);
 
     const normalizedEmail = parsed.data?.email?.trim().toLowerCase() || '';
     let allowCredentials: Array<{ id: string; type: 'public-key'; transports?: PasskeyTransport[] }> = [];

@@ -1,0 +1,84 @@
+name: Deploy Production
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Migrate D1 & Deploy Worker
+    if: github.repository == 'getsunlark/sunlark'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    environment: production
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Check deployment credentials
+        id: creds
+        env:
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_WRANGLER_CONFIG: ${{ secrets.WRANGLER_CLOUD_CONFIG }}
+        run: |
+          if [ -n "$CF_API_TOKEN" ] && [ -n "$CF_WRANGLER_CONFIG" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Skipping production deploy: set CLOUDFLARE_API_TOKEN and WRANGLER_CLOUD_CONFIG secrets to enable automatic deploys on main."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Bun
+        if: steps.creds.outputs.ready == 'true'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.2"
+
+      - name: Install dependencies
+        if: steps.creds.outputs.ready == 'true'
+        run: bun install --frozen-lockfile
+
+      - name: Stage production Wrangler config
+        if: steps.creds.outputs.ready == 'true'
+        env:
+          CF_WRANGLER_CONFIG: ${{ secrets.WRANGLER_CLOUD_CONFIG }}
+        run: printf '%s' "$CF_WRANGLER_CONFIG" > wrangler.jsonc
+
+      - name: Apply remote D1 migrations
+        if: steps.creds.outputs.ready == 'true'
+        env:
+          CI: "true"
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: printf "y\n" | bunx --bun wrangler d1 migrations apply sunlark-db --remote
+
+      - name: Build application
+        if: steps.creds.outputs.ready == 'true'
+        run: bun run build
+
+      - name: Deploy Worker & assets to Cloudflare
+        if: steps.creds.outputs.ready == 'true'
+        env:
+          CI: "true"
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: bunx --bun wrangler deploy
+
+      - name: Restore repo Wrangler config
+        if: always() && steps.creds.outputs.ready == 'true'
+        run: rm -f wrangler.jsonc
+
+      - name: Verify live production site
+        if: steps.creds.outputs.ready == 'true'
+        run: |
+          curl --fail --silent --show-error -o /dev/null https://getsunlark.com/
+          curl --fail --silent --show-error -o /dev/null https://getsunlark.com/docs

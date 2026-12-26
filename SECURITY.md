@@ -23,4 +23,4 @@ We aim to acknowledge reports within **48 hours** and provide an initial assessm
 
 ## Supported Versions
 
-Security patches are applied directly to the `main` branch and deployed continuously to Managed Cloud (`https://getsunlark.com`). Self-hosters should track `main` or tagged releases and run `npm run db:migrate:remote` before deploying updates.
+Security patches are applied directly to the `main` branch and deployed continuously to Managed Cloud (`https://getsunlark.com`). Self-hosters should track `main` or tagged releases and run `bun run db:migrate:remote` before deploying updates.

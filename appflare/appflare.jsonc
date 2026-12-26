@@ -24,9 +24,9 @@
     "sha": "11ccd7d1f9161eedcb29f4fe1ba7fe6ff35ca964"
   },
   "install": {
-    "packageManager": "npm",
+    "packageManager": "bun",
     "wranglerConfig": "wrangler.jsonc",
-    "buildCommand": "npm run build",
+    "buildCommand": "bun run build",
     "health": {
       "path": "/api/health"
     }

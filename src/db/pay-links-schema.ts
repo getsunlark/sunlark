@@ -3,7 +3,7 @@ import { families, invoices, organization } from './schema';
 
 // ============================================================================
 // PER-TENANT ENCRYPTED INTEGRATIONS & TUITION STRIPE PAY LINKS
-// Matches migrations/0012_tuition_pay_links_and_integrations.sql
+// Matches migrations/0017_tuition_pay_links_and_integrations.sql
 // ============================================================================
 
 export const tenantIntegrations = sqliteTable('tenant_integrations', {

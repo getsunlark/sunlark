@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { resolve } from 'node:path';
 import { eq } from 'drizzle-orm';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, mock } from 'bun:test';
 import { getDb } from '@/db';
 import { invoices, journalEntries, journalLines, payments, stripeEvents } from '@/db/schema';
 import { saveTenantIntegrations } from '@/lib/integrations';
@@ -19,8 +19,8 @@ import {
 } from '@/lib/tuition-pay';
 import { handleTuitionStripeWebhook } from '@/pages/api/webhooks/tuition-stripe';
 
-const MIGRATION_0012 = readFileSync(
-  resolve(process.cwd(), 'migrations/0012_tuition_pay_links_and_integrations.sql'),
+const MIGRATION_0017 = readFileSync(
+  resolve(process.cwd(), 'migrations/0017_tuition_pay_links_and_integrations.sql'),
   'utf8'
 );
 
@@ -100,7 +100,7 @@ function createTestD1() {
     INSERT INTO invoices (id, organization_id, invoice_number, family_id, period_start, period_end, due_date, billing_type, subtotal_cents, total_cents, paid_cents, status, created_at)
       VALUES ('inv_other', 'org_2', 'INV-2026-0001', 'fam_2', '2026-05-01', '2026-05-07', '2026-05-08', 'private_weekly', 20000, 20000, 0, 'open', '2026-05-01T00:00:00Z');
   `);
-  sqlite.exec(MIGRATION_0012);
+  sqlite.exec(MIGRATION_0017);
 
   function makePrepared(sql: string, bound: unknown[] = []) {
     return {
@@ -200,7 +200,7 @@ describe('Tuition Pay Links, Checkout Payload & Reminder Filtering', () => {
     expect(params.get('cancel_url')).toContain('?canceled=1');
     expect(params.get('customer_email')).toBe('parent@example.com');
 
-    const mockFetch = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+    const mockFetch = mock(async (_url: RequestInfo | URL, init?: RequestInit) => {
       expect(String(_url)).toBe('https://api.stripe.com/v1/checkout/sessions');
       expect(init?.method).toBe('POST');
       expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer sk_test_abc');

@@ -1,5 +1,6 @@
 ---
 import { getDb } from '@/db';
+import { getWorkerEnv } from '@/lib/cf-env';
 import { getTenantIntegrationStatus, type TenantIntegrationStatus } from '@/lib/integrations';
 
 interface Props {
@@ -9,8 +10,9 @@ interface Props {
 const org = Astro.locals.organization;
 let status = Astro.props.initialStatus ?? null;
 if (!status && org) {
-  const db = getDb(Astro.locals.runtime.env.DB);
-  status = await getTenantIntegrationStatus(Astro.locals.runtime.env, db, org.id);
+  const env = getWorkerEnv(Astro.locals);
+  const db = getDb(env.DB);
+  status = await getTenantIntegrationStatus(env, db, org.id);
 }
 
 const webhookUrl = `${Astro.url.origin}/api/webhooks/tuition-stripe`;

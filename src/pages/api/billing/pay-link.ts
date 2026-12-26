@@ -3,6 +3,7 @@ import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '@/db';
 import { families, invoices } from '@/db/schema';
+import { getWorkerEnv } from '@/lib/cf-env';
 import { sendEmailWithTenantFallback } from '@/lib/integrations';
 import { formatMoney } from '@/lib/rules';
 import { ensureTuitionPayLink, resolveCanonicalOrigin } from '@/lib/tuition-pay';
@@ -40,7 +41,8 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
       return Response.json({ error: 'Invalid request payload.' }, { status: 400 });
     }
 
-    const db = getDb(locals.runtime.env.DB);
+    const env = getWorkerEnv(locals);
+    const db = getDb(env.DB);
     const [inv] = await db
       .select()
       .from(invoices)
@@ -64,7 +66,7 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
     }
 
     const link = await ensureTuitionPayLink(db, orgId, inv.id, inv.familyId);
-    const origin = resolveCanonicalOrigin(locals.runtime.env, url.origin);
+    const origin = resolveCanonicalOrigin(env, url.origin);
     const payUrl = `${origin}/pay/${link.token}`;
 
     if (!parsed.data.sendEmail) {
@@ -100,7 +102,7 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
     const safeDue = escapeHtml(inv.dueDate);
     const safePayUrl = escapeHtml(payUrl);
 
-    const emailRes = await sendEmailWithTenantFallback(locals.runtime.env, db, orgId, {
+    const emailRes = await sendEmailWithTenantFallback(env, db, orgId, {
       to: fam.primaryEmail,
       replyTo,
       fromName: centerName,

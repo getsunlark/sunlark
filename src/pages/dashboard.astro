@@ -1,4 +1,5 @@
 ---
+import { getWorkerEnv } from '@/lib/cf-env';
 import { desc, eq, isNull } from 'drizzle-orm';
 import AppLayout from '@/layouts/AppLayout.astro';
 import {
@@ -54,7 +55,7 @@ const readinessHeading = isOhio
       : `${pack.stateName} Inspection Readiness Score`;
 const tornadoPillLabel = isOhio ? 'Tornado' : pack.id === 'generic_us' ? 'Weather' : 'Weather/Tornado';
 
-const scoped = createScopedDb(Astro.locals.runtime.env.DB, {
+const scoped = createScopedDb(getWorkerEnv(Astro.locals).DB, {
   organizationId: org.id,
   role: normalizeScopedRole(Astro.locals.memberRole),
   userId: user.id,
@@ -166,7 +167,7 @@ const scoreRingStroke = readiness.score >= 85 ? '#047857' : readiness.score >= 6
 const scoreCircumference = 2 * Math.PI * 26;
 const scoreDashOffset = scoreCircumference - (Math.max(0, Math.min(100, readiness.score)) / 100) * scoreCircumference;
 
-const isCloud = getSunlarkEdition(Astro.locals.runtime.env) === 'cloud';
+const isCloud = getSunlarkEdition(getWorkerEnv(Astro.locals)) === 'cloud';
 const publicEnrollPath = `/enroll/${org.slug}`;
 const showLaunchChecklist = isDirector && activeChildren.length === 0;
 ---
@@ -309,9 +310,16 @@ const showLaunchChecklist = isDirector && activeChildren.length === 0;
   {isDirector && pendingApplications.length > 0 && (
     <div class="mb-6 p-4 rounded-2xl bg-sl-toddler border border-amber-300 flex flex-wrap items-center justify-between gap-3">
       <div class="text-sm font-bold text-sl-primary">
-        {pendingApplications.length} new online enrollment application(s) awaiting administrator review.
+        {pendingApplications.length === 1
+          ? `1 new online enrollment application awaiting administrator review: ${pendingApplications[0].fullLegalName}.`
+          : `${pendingApplications.length} new online enrollment applications awaiting administrator review.`}
       </div>
-      <a href="/enrollment#pending" class="sl-btn-primary text-xs py-2">Review Applications →</a>
+      <a
+        href={pendingApplications.length === 1 ? `/enrollment/applications/${pendingApplications[0].id}` : '/enrollment#pending'}
+        class="sl-btn-primary text-xs py-2"
+      >
+        {pendingApplications.length === 1 ? 'Review Application →' : 'Review Applications →'}
+      </a>
     </div>
   )}
 

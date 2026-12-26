@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -28,14 +29,14 @@ export const POST: APIRoute = async ({ request, locals }) => {
   }
 
   try {
-    const db = getDb(locals.runtime.env.DB);
+    const db = getDb(getWorkerEnv(locals).DB);
     const access = await resolveParentFamilyAccess(db, locals.organization.id, locals.user.id);
     if (!access) {
       return Response.json({ error: 'Family record not linked to your account.' }, { status: 403 });
     }
 
     // Primary Parent, Co-Parent, AND Family Viewer (Grandparents/Family Circle) can all react!
-    const parentScoped = createScopedDb(locals.runtime.env.DB, {
+    const parentScoped = createScopedDb(getWorkerEnv(locals).DB, {
       organizationId: locals.organization.id,
       role: normalizeScopedRole(locals.memberRole),
       userId: locals.user.id,

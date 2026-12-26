@@ -1,0 +1,115 @@
+---
+import { eq } from 'drizzle-orm';
+import AppLayout from '@/layouts/AppLayout.astro';
+import InvoiceSimulator from '@/components/InvoiceSimulator.astro';
+import { getDb } from '@/db';
+import { organization, tenantSettings } from '@/db/schema';
+import { getOrgInitials, resolveTenantAccent } from '@/lib/brand';
+import { getWorkerEnv } from '@/lib/cf-env';
+import { resolveTenantCompliance } from '@/lib/compliance';
+import { DEFAULT_WEEKLY_INCLUDED_HOURS } from '@/lib/billing-calc';
+import { FEES_CENTS, TUITION_RATES_CENTS } from '@/lib/rules';
+
+const { slug } = Astro.params;
+const db = getDb(getWorkerEnv(Astro.locals).DB);
+
+const [org] = slug
+  ? await db.select().from(organization).where(eq(organization.slug, slug)).limit(1)
+  : [];
+
+if (!org) {
+  return new Response('Childcare center not found.', { status: 404 });
+}
+
+const [settings] = await db
+  .select()
+  .from(tenantSettings)
+  .where(eq(tenantSettings.organizationId, org.id))
+  .limit(1);
+
+const compliance = resolveTenantCompliance(settings);
+const pack = compliance.pack;
+const centerName = settings?.legalName || org.name;
+const centerLogoUrl = settings?.logoUrl?.trim() || org.logo?.trim() || '';
+const centerAccent = resolveTenantAccent(settings?.primaryColor);
+const centerInitials = getOrgInitials(centerName);
+const subsidyProgramName = pack.id === 'ohio_dcy' ? 'Ohio PFCC' : pack.subsidy.programName;
+
+const rates = {
+  infantWeeklyCents: settings?.infantWeeklyCents ?? TUITION_RATES_CENTS.infant.weekly,
+  toddlerWeeklyCents: settings?.toddlerWeeklyCents ?? TUITION_RATES_CENTS.toddler.weekly,
+  preschoolWeeklyCents: settings?.preschoolWeeklyCents ?? TUITION_RATES_CENTS.preschool.weekly,
+  schoolAgeWeeklyCents: settings?.schoolAgeWeeklyCents ?? TUITION_RATES_CENTS.school_age.weekly,
+  infantHourlyCents: settings?.infantHourlyCents ?? TUITION_RATES_CENTS.infant.hourly,
+  toddlerHourlyCents: settings?.toddlerHourlyCents ?? TUITION_RATES_CENTS.toddler.hourly,
+  preschoolHourlyCents: settings?.preschoolHourlyCents ?? TUITION_RATES_CENTS.preschool.hourly,
+  schoolAgeHourlyCents: settings?.schoolAgeHourlyCents ?? TUITION_RATES_CENTS.school_age.hourly,
+  weeklyIncludedHours: settings?.weeklyIncludedHours ?? DEFAULT_WEEKLY_INCLUDED_HOURS,
+  latePickupFeeCents: settings?.latePickupFeeCents ?? FEES_CENTS.latePickupPerOccurrence,
+  lateStrikeMinutes: settings?.lateStrikeMinutes ?? FEES_CENTS.lateStrikeThresholdMinutes,
+};
+---
+
+<AppLayout title={`Tuition & Invoice Estimator — ${centerName}`} fullScreen={true} pwaMode="none">
+  <div class="min-h-screen bg-sl-canvas py-6 sm:py-10 px-3 sm:px-5">
+    <div class="max-w-6xl mx-auto">
+      <!-- Center Branding Header -->
+      <header class="no-print sl-card p-5 sm:p-6 mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div class="flex items-center gap-4 min-w-0">
+          {centerLogoUrl ? (
+            <img
+              src={centerLogoUrl}
+              alt={centerName}
+              class="h-14 w-14 rounded-2xl object-contain border border-sl-line bg-white p-1 shrink-0"
+            />
+          ) : (
+            <div
+              style={`background-color: ${centerAccent}`}
+              class="h-14 w-14 rounded-2xl flex items-center justify-center text-sl-sun font-extrabold text-lg shrink-0"
+              aria-hidden="true"
+            >
+              {centerInitials}
+            </div>
+          )}
+          <div class="min-w-0">
+            <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">
+              Tuition &amp; Pricing Calculator
+            </p>
+            <h1 style={`color: ${centerAccent}`} class="text-2xl font-extrabold leading-tight truncate">
+              {centerName}
+            </h1>
+            <p class="text-xs text-sl-muted mt-0.5 truncate">
+              {[settings?.address, settings?.phone, settings?.licenseNumber ? `License #${settings.licenseNumber}` : '']
+                .filter(Boolean)
+                .join(' · ')}
+            </p>
+          </div>
+        </div>
+        <div class="flex flex-wrap gap-2 shrink-0">
+          <a href={`/enroll/${org.slug}`} class="sl-btn-primary text-xs sm:text-sm px-4">
+            Apply for Enrollment →
+          </a>
+        </div>
+      </header>
+
+      <InvoiceSimulator
+        mode="public"
+        centerName={centerName}
+        centerAddress={settings?.address ?? ''}
+        centerPhone={settings?.phone ?? ''}
+        centerEmail={settings?.email ?? ''}
+        centerLogoUrl={centerLogoUrl}
+        centerAccent={centerAccent}
+        centerInitials={centerInitials}
+        orgSlug={org.slug}
+        subsidyProgramName={subsidyProgramName}
+        rates={rates}
+        enrollHref={`/enroll/${org.slug}`}
+      />
+
+      <footer class="no-print mt-8 text-center text-[11px] text-sl-muted">
+        Powered by <a href="/" class="font-bold text-sl-primary hover:underline">Sunlark</a>
+      </footer>
+    </div>
+  </div>
+</AppLayout>

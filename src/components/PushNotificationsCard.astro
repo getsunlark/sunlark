@@ -134,7 +134,7 @@ const {
       const ua = navigator.userAgent || '';
       const isIosDevice =
         /iPhone|iPad|iPod/i.test(ua) ||
-        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
       const isStandalone =
         Boolean(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
         navigator.standalone === true;

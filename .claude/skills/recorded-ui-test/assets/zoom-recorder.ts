@@ -14,7 +14,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Locator, Page } from '@playwright/test';
+import type { Locator, Page } from 'playwright';
 import { GLIDE_MS, glideTo, installCursorOverlay } from './cursor-overlay';
 
 /**

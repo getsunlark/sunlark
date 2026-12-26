@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import { z } from 'zod';
 import { getDb } from '@/db';
+import { getWorkerEnv } from '@/lib/cf-env';
 import {
   getTenantIntegrationStatus,
   MissingEncryptionKeyError,
@@ -38,9 +39,10 @@ export const GET: APIRoute = async ({ locals }) => {
   if (denied) return denied;
 
   try {
-    const db = getDb(locals.runtime.env.DB);
+    const env = getWorkerEnv(locals);
+    const db = getDb(env.DB);
     const status = await getTenantIntegrationStatus(
-      locals.runtime.env,
+      env,
       db,
       locals.organization!.id
     );
@@ -65,9 +67,10 @@ export const POST: APIRoute = async ({ request, locals }) => {
       );
     }
 
-    const db = getDb(locals.runtime.env.DB);
+    const env = getWorkerEnv(locals);
+    const db = getDb(env.DB);
     const updated = await saveTenantIntegrations(
-      locals.runtime.env,
+      env,
       db,
       locals.organization!.id,
       parsed.data

@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { eq } from 'drizzle-orm';
 import { getDb } from '@/db';
@@ -27,7 +28,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     return Response.json({ error: 'Invalid organization identifier.' }, { status: 400 });
   }
 
-  const bucket = getDocsBucket(locals.runtime.env);
+  const bucket = getDocsBucket(getWorkerEnv(locals));
   if (!bucket) {
     return Response.json(
       { error: 'Object storage (DOCS_BUCKET) is not configured.' },
@@ -72,7 +73,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
   });
 
   const logoUrl = buildLogoUrl(org.id);
-  const db = getDb(locals.runtime.env.DB);
+  const db = getDb(getWorkerEnv(locals).DB);
   const now = new Date().toISOString();
 
   await Promise.all([
@@ -94,12 +95,12 @@ export const DELETE: APIRoute = async ({ locals }) => {
   if (denied) return denied;
 
   const org = locals.organization!;
-  const bucket = getDocsBucket(locals.runtime.env);
+  const bucket = getDocsBucket(getWorkerEnv(locals));
   if (bucket && isValidLogoOrgId(org.id)) {
     await bucket.delete(buildLogoR2Key(org.id)).catch(() => {});
   }
 
-  const db = getDb(locals.runtime.env.DB);
+  const db = getDb(getWorkerEnv(locals).DB);
   const now = new Date().toISOString();
 
   await Promise.all([

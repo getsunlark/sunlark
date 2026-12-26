@@ -3,7 +3,8 @@ import { and, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '@/db';
 import { passkeyCredentials } from '@/db/passkey-schema';
-import { createAuth } from '@/lib/auth';
+import { getWorkerEnv } from '@/lib/cf-env';
+import { requireSession } from '@/lib/passkey';
 
 const DeletePasskeySchema = z.object({
   id: z.string().min(1).max(128),
@@ -22,13 +23,12 @@ function parseTransports(json: string | null): string[] {
 export const GET: APIRoute = async ({ request, locals, url }) => {
   try {
     // /api/auth/* is in PUBLIC_PREFIXES; middleware skips populating locals.user.
-    const auth = createAuth(locals.runtime.env, url.origin);
-    const sessionData = await auth.api.getSession({ headers: request.headers });
-    if (!sessionData?.user || !sessionData?.session) {
-      return Response.json({ error: 'Unauthorized. Please sign in.' }, { status: 401 });
+    const authRes = await requireSession(locals, request, url.origin);
+    if (!authRes.ok) {
+      return authRes.response;
     }
 
-    const db = getDb(locals.runtime.env.DB);
+    const db = getDb(getWorkerEnv(locals).DB);
     // Explicitly omit publicKeySpkiB64 and raw credentialId
     const rows = await db
       .select({
@@ -40,7 +40,7 @@ export const GET: APIRoute = async ({ request, locals, url }) => {
         lastUsedAt: passkeyCredentials.lastUsedAt,
       })
       .from(passkeyCredentials)
-      .where(eq(passkeyCredentials.userId, sessionData.user.id))
+      .where(eq(passkeyCredentials.userId, authRes.user.id))
       .orderBy(desc(passkeyCredentials.createdAt));
 
     return Response.json({
@@ -62,10 +62,9 @@ export const GET: APIRoute = async ({ request, locals, url }) => {
 export const DELETE: APIRoute = async ({ request, locals, url }) => {
   try {
     // /api/auth/* is in PUBLIC_PREFIXES; middleware skips populating locals.user.
-    const auth = createAuth(locals.runtime.env, url.origin);
-    const sessionData = await auth.api.getSession({ headers: request.headers });
-    if (!sessionData?.user || !sessionData?.session) {
-      return Response.json({ error: 'Unauthorized. Please sign in.' }, { status: 401 });
+    const authRes = await requireSession(locals, request, url.origin);
+    if (!authRes.ok) {
+      return authRes.response;
     }
 
     let id = url.searchParams.get('id')?.trim() || '';
@@ -77,13 +76,13 @@ export const DELETE: APIRoute = async ({ request, locals, url }) => {
       id = parsed.data.id.trim();
     }
 
-    const db = getDb(locals.runtime.env.DB);
+    const db = getDb(getWorkerEnv(locals).DB);
     const deleted = await db
       .delete(passkeyCredentials)
       .where(
         and(
           eq(passkeyCredentials.id, id),
-          eq(passkeyCredentials.userId, sessionData.user.id)
+          eq(passkeyCredentials.userId, authRes.user.id)
         )
       )
       .returning({ id: passkeyCredentials.id });

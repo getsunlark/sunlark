@@ -3,6 +3,7 @@ import { and, eq } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { tuitionPayLinks } from '@/db/pay-links-schema';
 import { families, invoices, tenantSettings } from '@/db/schema';
+import { getWorkerEnv } from '@/lib/cf-env';
 import {
   IntegrationDecryptError,
   MissingEncryptionKeyError,
@@ -22,7 +23,8 @@ export const POST: APIRoute = async ({ params, locals, url }) => {
   }
 
   try {
-    const db = getDb(locals.runtime.env.DB);
+    const env = getWorkerEnv(locals);
+    const db = getDb(env.DB);
     const [link] = await db
       .select()
       .from(tuitionPayLinks)
@@ -57,7 +59,7 @@ export const POST: APIRoute = async ({ params, locals, url }) => {
 
     let creds;
     try {
-      creds = await resolveTenantStripeCredentials(locals.runtime.env, db, link.organizationId);
+      creds = await resolveTenantStripeCredentials(env, db, link.organizationId);
     } catch (err) {
       if (err instanceof IntegrationDecryptError || err instanceof MissingEncryptionKeyError) {
         return Response.json(
@@ -91,7 +93,7 @@ export const POST: APIRoute = async ({ params, locals, url }) => {
         .limit(1),
     ]);
 
-    const canonicalOrigin = resolveCanonicalOrigin(locals.runtime.env, url.origin);
+    const canonicalOrigin = resolveCanonicalOrigin(env, url.origin);
     const successUrl = `${canonicalOrigin}/pay/${link.token}?paid=1`;
     const cancelUrl = `${canonicalOrigin}/pay/${link.token}?canceled=1`;
 

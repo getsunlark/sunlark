@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { getDb } from '@/db';
 import { tuitionPayLinks } from '@/db/pay-links-schema';
 import { families, invoices } from '@/db/schema';
+import { getWorkerEnv } from '@/lib/cf-env';
 import { sendEmailWithTenantFallback } from '@/lib/integrations';
 import { formatMoney, todayIsoDate } from '@/lib/rules';
 import {
@@ -45,11 +46,12 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
       return Response.json({ error: 'Invalid reminder options.' }, { status: 400 });
     }
 
-    const db = getDb(locals.runtime.env.DB);
+    const env = getWorkerEnv(locals);
+    const db = getDb(env.DB);
     const nowIso = new Date().toISOString();
     const tz = locals.tenantSettings?.timezone || 'America/New_York';
     const today = todayIsoDate(tz, new Date(nowIso));
-    const origin = resolveCanonicalOrigin(locals.runtime.env, url.origin);
+    const origin = resolveCanonicalOrigin(env, url.origin);
     const centerName = locals.tenantSettings?.legalName || locals.organization.name;
     const replyTo = locals.tenantSettings?.email || undefined;
 
@@ -106,7 +108,7 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
         const safeDue = escapeHtml(inv.dueDate);
         const safePayUrl = escapeHtml(payUrl);
 
-        const emailRes = await sendEmailWithTenantFallback(locals.runtime.env, db, orgId, {
+        const emailRes = await sendEmailWithTenantFallback(env, db, orgId, {
           to: fam.primaryEmail,
           replyTo,
           fromName: centerName,

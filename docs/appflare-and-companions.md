@@ -9,7 +9,7 @@ This runbook covers two workflows:
 
 ## Part 1 — Installing Sunlark via Appflare
 
-Sunlark runs on **Astro 5.18**, **Cloudflare Workers**, **D1** (`DB`), **R2** (`DOCS_BUCKET`), and optional **Cloudflare Email Sending** (`EMAIL`). It ships with:
+Sunlark runs on **Astro 7.4**, **Cloudflare Workers**, **D1** (`DB`), **R2** (`DOCS_BUCKET`), and optional **Cloudflare Email Sending** (`EMAIL`). It ships with:
 
 - [`.dev.vars.example`](../.dev.vars.example) — annotated secrets list with `(optional)` markers for Appflare's repository installer.
 - [`appflare/appflare.jsonc`](../appflare/appflare.jsonc) — Appflare v1 catalog manifest ready for custom catalogs and the future official catalog PR.
@@ -61,7 +61,7 @@ Once `getsunlark/sunlark` reaches **50 GitHub stars**:
 3. Confirm `license` is `AGPL-3.0-only`, `plan` is `"free"`, `requires` includes `"r2"`, and `install.health.path` is `"/api/health"`.
 4. Confirm `VAPID_PRIVATE_KEY` is **not** marked optional (required by Appflare's `vapid-public-key` derive rule for `VAPID_PUBLIC_KEY`).
 5. Confirm `dist/_worker.js` total size is well under Appflare's **32 MiB** upload limit.
-6. Confirm `npm ci --ignore-scripts && npm run build` succeeds on Linux CI (note: `esbuild` and `workerd` have install scripts in `package-lock.json`, but ship optional platform-specific binary packages so `--ignore-scripts` still resolves their binaries cleanly).
+6. Confirm `bun install --frozen-lockfile --ignore-scripts && bun run build` succeeds on Linux CI (using `bun.lock`, with `esbuild` and `workerd` resolving their platform-specific optional binaries cleanly).
 7. Open a PR copying `appflare/appflare.jsonc` to `apps/sunlark/appflare.jsonc` in `appflare/catalog`.
 
 ---

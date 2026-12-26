@@ -1,10 +1,12 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { and, eq, gte, lte } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '@/db';
 import { attendanceLogs, children, families, invoiceItems, invoices } from '@/db/schema';
 import { postJournalEntry, receivableAccountForBillingType, revenueAccountForBillingType } from '@/lib/accounting';
-import { TUITION_RATES_CENTS, todayIsoDate, type AgeGroup } from '@/lib/rules';
+import { computeChildPeriodCharges, type ChildBillingPlan } from '@/lib/billing-calc';
+import { todayIsoDate, type AgeGroup } from '@/lib/rules';
 
 const RunWeeklySchema = z.object({
   periodStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -13,25 +15,14 @@ const RunWeeklySchema = z.object({
 });
 
 export const POST: APIRoute = async ({ request, locals }) => {
-  if (!locals.organization) {
+  if (!locals.organization || !locals.user) {
     return Response.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  if (!['owner', 'admin'].includes(locals.memberRole ?? '')) {
+    return Response.json({ error: 'Forbidden: Director / Administrator access required.' }, { status: 403 });
   }
   const orgId = locals.organization.id;
   const settings = locals.tenantSettings;
-
-  const rateForAge = (ageGroup: AgeGroup): number => {
-    if (!settings) return TUITION_RATES_CENTS[ageGroup].weekly;
-    switch (ageGroup) {
-      case 'infant':
-        return settings.infantWeeklyCents;
-      case 'toddler':
-        return settings.toddlerWeeklyCents;
-      case 'preschool':
-        return settings.preschoolWeeklyCents;
-      case 'school_age':
-        return settings.schoolAgeWeeklyCents;
-    }
-  };
   const lateFeeCents = settings?.latePickupFeeCents ?? 5000;
 
   try {
@@ -41,12 +32,14 @@ export const POST: APIRoute = async ({ request, locals }) => {
     }
 
     const { periodStart, periodEnd, dueDate } = parsed.data;
-    const db = getDb(locals.runtime.env.DB);
-    const activeFamilies = await db
-      .select()
-      .from(families)
-      .where(and(eq(families.organizationId, orgId), eq(families.status, 'active')));
-    const existingInvoices = await db.select().from(invoices).where(eq(invoices.organizationId, orgId));
+    const db = getDb(getWorkerEnv(locals).DB);
+    const [activeFamilies, existingInvoices] = await Promise.all([
+      db
+        .select()
+        .from(families)
+        .where(and(eq(families.organizationId, orgId), eq(families.status, 'active'))),
+      db.select().from(invoices).where(eq(invoices.organizationId, orgId)),
+    ]);
 
     const prefix = locals.organization.slug.slice(0, 4).toUpperCase().replace(/[^A-Z0-9]/g, 'X');
     const year = new Date().getFullYear();
@@ -80,6 +73,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
       let totalAttendedLogs = 0;
       let lateFeeOccurrences = 0;
+      const privatePlanKinds = new Set<ChildBillingPlan>();
 
       for (const child of famChildren) {
         const logs = await db
@@ -100,16 +94,35 @@ export const POST: APIRoute = async ({ request, locals }) => {
         lateFeeOccurrences += childLateCount;
 
         if (fam.paymentSource === 'private_pay') {
-          const ag = child.ageGroup as AgeGroup;
-          const weeklyCents = rateForAge(ag);
-          itemsToCreate.push({
-            childId: child.id,
-            description: `Weekly ${TUITION_RATES_CENTS[ag].label} Tuition — ${child.fullLegalName} (${periodStart} to ${periodEnd})`,
-            quantity: 1,
-            unitPriceCents: weeklyCents,
-            amountCents: weeklyCents,
-            accountCode: '4000',
+          const computed = computeChildPeriodCharges({
+            child: {
+              id: child.id,
+              fullLegalName: child.fullLegalName,
+              ageGroup: child.ageGroup as AgeGroup,
+              billingPlan: child.billingPlan,
+              customWeeklyCents: child.customWeeklyCents,
+              customHourlyCents: child.customHourlyCents,
+              weeklyIncludedHours: child.weeklyIncludedHours,
+            },
+            familyBillingFrequency: fam.billingFrequency,
+            logs,
+            settings,
+            periodStart,
+            periodEnd,
           });
+          if (computed.lines.length > 0) {
+            privatePlanKinds.add(computed.plan);
+            for (const line of computed.lines) {
+              itemsToCreate.push({
+                childId: line.childId,
+                description: line.description,
+                quantity: line.quantity,
+                unitPriceCents: line.unitPriceCents,
+                amountCents: line.amountCents,
+                accountCode: line.accountCode,
+              });
+            }
+          }
         }
 
         if (childLateCount > 0) {
@@ -175,7 +188,19 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
       if (totalCents <= 0) continue;
 
-      const billingType = fam.paymentSource === 'pfcc' ? 'pfcc_copay' : 'private_weekly';
+      const billingType =
+        fam.paymentSource === 'pfcc'
+          ? 'pfcc_copay'
+          : privatePlanKinds.size > 0 && !privatePlanKinds.has('weekly')
+            ? 'private_hourly'
+            : 'private_weekly';
+
+      const notes =
+        fam.paymentSource === 'pfcc'
+          ? 'Ohio PFCC Copay weekly billing run'
+          : billingType === 'private_hourly'
+            ? 'Private Pay drop-in hourly billing run'
+            : 'Private Pay weekly billing run';
 
       await db.insert(invoices).values({
         id: invoiceId,
@@ -192,7 +217,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
         totalCents,
         paidCents: 0,
         status: 'open',
-        notes: `${fam.paymentSource === 'pfcc' ? 'Ohio PFCC Copay' : 'Private Pay'} weekly billing run`,
+        notes,
         createdAt: now,
       });
 

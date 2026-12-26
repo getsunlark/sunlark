@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { resolve } from 'node:path';
 import { eq } from 'drizzle-orm';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import { getDb } from '@/db';
 import { tenantIntegrations } from '@/db/pay-links-schema';
 import {
@@ -17,8 +17,8 @@ import {
   saveTenantIntegrations,
 } from '@/lib/integrations';
 
-const MIGRATION_0012 = readFileSync(
-  resolve(process.cwd(), 'migrations/0012_tuition_pay_links_and_integrations.sql'),
+const MIGRATION_0017 = readFileSync(
+  resolve(process.cwd(), 'migrations/0017_tuition_pay_links_and_integrations.sql'),
   'utf8'
 );
 
@@ -30,7 +30,7 @@ function createTestD1(): { d1: D1Database; sqlite: DatabaseSync } {
     INSERT INTO organization (id, name, slug, created_at) VALUES ('org_1', 'Center One', 'center-one', 1700000000000);
     INSERT INTO organization (id, name, slug, created_at) VALUES ('org_2', 'Center Two', 'center-two', 1700000000000);
   `);
-  sqlite.exec(MIGRATION_0012);
+  sqlite.exec(MIGRATION_0017);
 
   function makePrepared(sql: string, bound: unknown[] = []) {
     return {

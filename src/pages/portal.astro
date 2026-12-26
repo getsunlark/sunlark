@@ -1,9 +1,11 @@
 ---
+import { getWorkerEnv } from '@/lib/cf-env';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import AppLayout from '@/layouts/AppLayout.astro';
 import DocumentVaultCard from '@/components/DocumentVaultCard.astro';
 import PushNotificationsCard from '@/components/PushNotificationsCard.astro';
 import PasskeyManagerCard from '@/components/PasskeyManagerCard.astro';
+import InvoiceSimulator, { type SimulatorChildSeed } from '@/components/InvoiceSimulator.astro';
 import { getDb } from '@/db';
 import { tuitionPayLinks } from '@/db/pay-links-schema';
 import {
@@ -13,19 +15,27 @@ import {
   careLogReactions,
   children,
   dailyCareLogs,
+  enrollmentEnvelopes,
   familyMembers,
   familyMessages,
   invoices,
   payments,
 } from '@/db/schema';
 import { createScopedDb, normalizeScopedRole } from '@/db/scoped';
+import { getOrgInitials, resolveTenantAccent } from '@/lib/brand';
+import {
+  DEFAULT_WEEKLY_INCLUDED_HOURS,
+  resolveChildBillingPlan,
+  resolveChildEffectiveRates,
+} from '@/lib/billing-calc';
+import { resolveTenantCompliance } from '@/lib/compliance';
 import { resolveParentFamilyAccess } from '@/lib/family-access';
-import { formatMoney, formatTime12h, todayIsoDate, type WeeklyScheduleMap } from '@/lib/rules';
+import { FEES_CENTS, TUITION_RATES_CENTS, formatMoney, formatTime12h, todayIsoDate, type AgeGroup, type WeeklyScheduleMap } from '@/lib/rules';
 
 const org = Astro.locals.organization!;
 const settings = Astro.locals.tenantSettings!;
 const user = Astro.locals.user!;
-const db = getDb(Astro.locals.runtime.env.DB);
+const db = getDb(getWorkerEnv(Astro.locals).DB);
 const today = todayIsoDate();
 
 // Strictly scope to the logged-in parent OR invited Family Circle member inside this organization
@@ -37,7 +47,7 @@ const currentUserDisplayName =
   user.name || familyAccess?.memberRecord?.fullName || family?.primaryGuardianName || 'Family';
 
 const parentScoped = family
-  ? createScopedDb(Astro.locals.runtime.env.DB, {
+  ? createScopedDb(getWorkerEnv(Astro.locals).DB, {
       organizationId: org.id,
       role: normalizeScopedRole(Astro.locals.memberRole),
       userId: user.id,
@@ -65,6 +75,7 @@ const [
   recentCareLogs,
   invitedFamilyMembers,
   recentMessagesDesc,
+  familyEnvelopes,
 ] =
   family && parentScoped
     ? await Promise.all([
@@ -154,8 +165,21 @@ const [
               .orderBy(desc(familyMessages.createdAt))
               .limit(60)
           : Promise.resolve([]),
+        canManageFamily && childIds.length > 0
+          ? parentScoped
+              .read('enrollment_envelopes')
+              .select()
+              .from(enrollmentEnvelopes)
+              .where(
+                and(
+                  eq(enrollmentEnvelopes.organizationId, org.id),
+                  inArray(enrollmentEnvelopes.childId, childIds)
+                )
+              )
+              .orderBy(desc(enrollmentEnvelopes.createdAt))
+          : Promise.resolve([]),
       ])
-    : [[], [], [], [], [], [], [], [], [], []];
+    : [[], [], [], [], [], [], [], [], [], [], []];
 
 const payLinkByInvoiceId = new Map(familyPayLinks.map((l) => [l.invoiceId, l.token]));
 
@@ -225,6 +249,12 @@ const careCategoryMeta: Record<
 };
 
 const agrMap = new Map(agreements.map((a) => [a.childId, a]));
+const envelopeByChild = new Map<string, (typeof familyEnvelopes)[number]>();
+for (const env of familyEnvelopes) {
+  if (!envelopeByChild.has(env.childId)) {
+    envelopeByChild.set(env.childId, env);
+  }
+}
 const childMap = new Map(familyChildren.map((c) => [c.id, c]));
 const openBalanceCents = familyInvoices.reduce((s, i) => s + Math.max(0, i.totalCents - i.paidCents), 0);
 
@@ -280,6 +310,53 @@ const strikeChildren = familyChildren.filter((c) => c.late60MinStrikes > 0);
 const pendingImmChildren = familyChildren.filter((c) => c.immunizationStatus === 'pending_30d');
 const lateFeeDollars = ((settings?.latePickupFeeCents ?? 5000) / 100).toFixed(0);
 const strikeMins = settings?.lateStrikeMinutes ?? 60;
+const portalCompliance = resolveTenantCompliance(settings);
+const portalSubsidyName =
+  portalCompliance.pack.id === 'ohio_dcy' ? 'Ohio PFCC' : portalCompliance.pack.subsidy.programName;
+const portalCenterName = settings?.legalName || org.name;
+const portalCenterLogoUrl = settings?.logoUrl?.trim() || org.logo?.trim() || '';
+const portalCenterAccent = resolveTenantAccent(settings?.primaryColor);
+const portalCenterInitials = getOrgInitials(portalCenterName);
+const portalRates = {
+  infantWeeklyCents: settings?.infantWeeklyCents ?? TUITION_RATES_CENTS.infant.weekly,
+  toddlerWeeklyCents: settings?.toddlerWeeklyCents ?? TUITION_RATES_CENTS.toddler.weekly,
+  preschoolWeeklyCents: settings?.preschoolWeeklyCents ?? TUITION_RATES_CENTS.preschool.weekly,
+  schoolAgeWeeklyCents: settings?.schoolAgeWeeklyCents ?? TUITION_RATES_CENTS.school_age.weekly,
+  infantHourlyCents: settings?.infantHourlyCents ?? TUITION_RATES_CENTS.infant.hourly,
+  toddlerHourlyCents: settings?.toddlerHourlyCents ?? TUITION_RATES_CENTS.toddler.hourly,
+  preschoolHourlyCents: settings?.preschoolHourlyCents ?? TUITION_RATES_CENTS.preschool.hourly,
+  schoolAgeHourlyCents: settings?.schoolAgeHourlyCents ?? TUITION_RATES_CENTS.school_age.hourly,
+  weeklyIncludedHours: settings?.weeklyIncludedHours ?? DEFAULT_WEEKLY_INCLUDED_HOURS,
+  latePickupFeeCents: settings?.latePickupFeeCents ?? FEES_CENTS.latePickupPerOccurrence,
+  lateStrikeMinutes: settings?.lateStrikeMinutes ?? FEES_CENTS.lateStrikeThresholdMinutes,
+};
+const simulatorInitialChildren: SimulatorChildSeed[] =
+  family && canManageFamily && familyChildren.length > 0
+    ? familyChildren.map((c) => {
+        const plan = resolveChildBillingPlan(c.billingPlan, family.billingFrequency);
+        const eff = resolveChildEffectiveRates(
+          {
+            ageGroup: c.ageGroup as AgeGroup,
+            billingPlan: c.billingPlan,
+            customWeeklyCents: c.customWeeklyCents,
+            customHourlyCents: c.customHourlyCents,
+            weeklyIncludedHours: c.weeklyIncludedHours,
+          },
+          family.billingFrequency,
+          portalRates
+        );
+        return {
+          name: c.preferredName || c.fullLegalName,
+          ageGroup: c.ageGroup as AgeGroup,
+          billingPlan: plan,
+          attendedHours: plan === 'hourly' ? 15 : eff.weeklyIncludedHours,
+          weeklyIncludedHours: c.weeklyIncludedHours,
+          customWeeklyCents: c.customWeeklyCents,
+          customHourlyCents: c.customHourlyCents,
+          latePickupCount: 0,
+        };
+      })
+    : [];
 ---
 
 <AppLayout title="Parent Portal" activeNav="portal" pwaMode="portal">
@@ -1048,11 +1125,22 @@ const strikeMins = settings?.lateStrikeMinutes ?? 60;
         {familyChildren.map((child) => {
           const agr = agrMap.get(child.id);
           const sched = agr ? (JSON.parse(agr.scheduleJson) as WeeklyScheduleMap) : null;
+          const env = envelopeByChild.get(child.id);
           return (
             <div class="sl-card p-5">
-              <div class="flex items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
                 <h2 class="text-lg font-extrabold text-sl-primary">{child.fullLegalName}</h2>
-                <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-sl-infant text-sl-primary">{child.classroom}</span>
+                <div class="flex items-center gap-2">
+                  <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-sl-infant text-sl-primary">{child.classroom}</span>
+                  {env && (env.status === 'completed' || env.status === 'awaiting_admin') && (
+                    <a
+                      href={`/portal/enrollment-certificate/${child.id}`}
+                      class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-900 hover:bg-emerald-100"
+                    >
+                      View Signed Enrollment Certificate
+                    </a>
+                  )}
+                </div>
               </div>
               <p class="text-xs text-sl-muted mt-1">Allergies on file: <strong>{child.allergies || 'None'}</strong></p>
 
@@ -1083,7 +1171,7 @@ const strikeMins = settings?.lateStrikeMinutes ?? 60;
                   entityType="child"
                   entityId={child.id}
                   title="Shot Records &amp; Child Documents"
-                  allowedCategories={['shot_record', 'health_plan_01236', 'custody_order', 'attendance_agreement', 'other']}
+                  allowedCategories={['enrollment_application', 'shot_record', 'health_plan_01236', 'custody_order', 'attendance_agreement', 'other']}
                   canDelete={false}
                 />
               </div>
@@ -1095,7 +1183,15 @@ const strikeMins = settings?.lateStrikeMinutes ?? 60;
       <!-- Invoices & Receipts + Attendance History -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <section id="receipts" class="sl-card p-4 sm:p-5 scroll-mt-20">
-          <h2 class="text-base font-extrabold text-sl-primary mb-3">Invoices &amp; Payment Receipts</h2>
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <h2 class="text-base font-extrabold text-sl-primary">Invoices &amp; Payment Receipts</h2>
+            <a
+              href="#pricing-simulator"
+              class="text-[11px] font-extrabold text-sl-accent hover:underline whitespace-nowrap"
+            >
+              Simulate Pricing &amp; What-Ifs ↓
+            </a>
+          </div>
           <div class="space-y-2 mb-5">
             {familyInvoices.map((inv) => {
               const payToken = payLinkByInvoiceId.get(inv.id);
@@ -1176,6 +1272,26 @@ const strikeMins = settings?.lateStrikeMinutes ?? 60;
           )}
         </section>
       </div>
+
+      <!-- Simulated Invoice / Pricing Explorer (Primary & Co-Parents ONLY) -->
+      <section id="pricing-simulator" class="mt-6 pt-6 border-t border-sl-line scroll-mt-20">
+        <InvoiceSimulator
+          mode="portal"
+          centerName={portalCenterName}
+          centerAddress={settings?.address ?? ''}
+          centerPhone={settings?.phone ?? ''}
+          centerEmail={settings?.email ?? ''}
+          centerLogoUrl={portalCenterLogoUrl}
+          centerAccent={portalCenterAccent}
+          centerInitials={portalCenterInitials}
+          orgSlug={org.slug}
+          subsidyProgramName={portalSubsidyName}
+          rates={portalRates}
+          initialPaymentSource={family.paymentSource === 'pfcc' ? 'pfcc' : 'private_pay'}
+          initialPfccCopayCents={family.pfccWeeklyCopayCents ?? 0}
+          initialChildren={simulatorInitialChildren}
+        />
+      </section>
     </>
   )}
 
