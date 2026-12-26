@@ -2,7 +2,10 @@
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import AppLayout from '@/layouts/AppLayout.astro';
 import DocumentVaultCard from '@/components/DocumentVaultCard.astro';
+import PushNotificationsCard from '@/components/PushNotificationsCard.astro';
+import PasskeyManagerCard from '@/components/PasskeyManagerCard.astro';
 import { getDb } from '@/db';
+import { tuitionPayLinks } from '@/db/pay-links-schema';
 import {
   attendanceAgreements,
   attendanceLogs,
@@ -57,6 +60,7 @@ const [
   todayAttendance,
   familyPickups,
   familyInvoices,
+  familyPayLinks,
   familyPayments,
   recentCareLogs,
   invitedFamilyMembers,
@@ -114,6 +118,12 @@ const [
         canManageFamily
           ? db
               .select()
+              .from(tuitionPayLinks)
+              .where(and(eq(tuitionPayLinks.organizationId, org.id), eq(tuitionPayLinks.familyId, family.id)))
+          : Promise.resolve([]),
+        canManageFamily
+          ? db
+              .select()
               .from(payments)
               .where(and(eq(payments.organizationId, org.id), eq(payments.familyId, family.id)))
               .orderBy(desc(payments.paidAt))
@@ -145,7 +155,9 @@ const [
               .limit(60)
           : Promise.resolve([]),
       ])
-    : [[], [], [], [], [], [], [], [], []];
+    : [[], [], [], [], [], [], [], [], [], []];
+
+const payLinkByInvoiceId = new Map(familyPayLinks.map((l) => [l.invoiceId, l.token]));
 
 const recentMessages = [...recentMessagesDesc].reverse();
 
@@ -1085,17 +1097,34 @@ const strikeMins = settings?.lateStrikeMinutes ?? 60;
         <section id="receipts" class="sl-card p-4 sm:p-5 scroll-mt-20">
           <h2 class="text-base font-extrabold text-sl-primary mb-3">Invoices &amp; Payment Receipts</h2>
           <div class="space-y-2 mb-5">
-            {familyInvoices.map((inv) => (
-              <div class="flex items-center justify-between gap-2 p-3 rounded-xl bg-sl-canvas border border-sl-line text-xs">
-                <div class="min-w-0">
-                  <div class="font-extrabold text-sl-primary">{inv.invoiceNumber} · {formatMoney(inv.totalCents)}</div>
-                  <div class="text-sl-muted">{inv.periodStart} → {inv.periodEnd}</div>
+            {familyInvoices.map((inv) => {
+              const payToken = payLinkByInvoiceId.get(inv.id);
+              const balanceCents = Math.max(0, inv.totalCents - inv.paidCents);
+              const canPayOnline = Boolean(
+                payToken && (inv.status === 'open' || inv.status === 'partial') && balanceCents > 0
+              );
+              return (
+                <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-sl-canvas border border-sl-line text-xs">
+                  <div class="min-w-0">
+                    <div class="font-extrabold text-sl-primary">{inv.invoiceNumber} · {formatMoney(inv.totalCents)}</div>
+                    <div class="text-sl-muted">{inv.periodStart} → {inv.periodEnd}</div>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0">
+                    {canPayOnline && (
+                      <a
+                        href={`/pay/${payToken}`}
+                        class="sl-btn-primary !min-h-[36px] text-[11px] py-1 px-3 whitespace-nowrap"
+                      >
+                        Pay Online
+                      </a>
+                    )}
+                    <span class:list={['shrink-0 uppercase font-extrabold px-2.5 py-0.5 rounded-full', inv.status === 'paid' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900']}>
+                      {inv.status}
+                    </span>
+                  </div>
                 </div>
-                <span class:list={['shrink-0 uppercase font-extrabold px-2.5 py-0.5 rounded-full', inv.status === 'paid' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900']}>
-                  {inv.status}
-                </span>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <h3 class="text-xs font-extrabold uppercase tracking-wider text-sl-muted mb-2">Official Tax Receipts (Form 2441)</h3>
@@ -1149,6 +1178,18 @@ const strikeMins = settings?.lateStrikeMinutes ?? 60;
       </div>
     </>
   )}
+
+  <!-- Account: Security & Alerts -->
+  <section id="security-alerts" class="mt-6 scroll-mt-20 space-y-3" aria-label="Security and Alerts">
+    <div>
+      <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">Account Preferences</p>
+      <h2 class="text-base sm:text-lg font-extrabold text-sl-primary">Security &amp; Alerts</h2>
+    </div>
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+      <PushNotificationsCard />
+      <PasskeyManagerCard />
+    </div>
+  </section>
 
   <script>
     let deferredPrompt: Event | null = null;

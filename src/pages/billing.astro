@@ -57,7 +57,28 @@ const today = todayIsoDate();
 
   <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
     <section class="sl-card p-4 sm:p-5 lg:col-span-2">
-      <h2 class="text-base font-extrabold text-sl-primary mb-4">Invoices ({allInvoices.length})</h2>
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <h2 class="text-base font-extrabold text-sl-primary">Invoices ({allInvoices.length})</h2>
+        <button
+          type="button"
+          id="send-reminders-btn"
+          class="sl-btn-outline !min-h-[38px] text-xs px-3 py-1.5 whitespace-nowrap"
+        >
+          Send Overdue Reminders
+        </button>
+      </div>
+      <div
+        id="reminders-msg"
+        role="status"
+        aria-live="polite"
+        class="hidden mb-3 p-3 rounded-xl text-xs font-bold"
+      ></div>
+      <div
+        id="pay-link-msg"
+        role="status"
+        aria-live="polite"
+        class="hidden mb-3 p-3 rounded-xl text-xs font-bold break-all"
+      ></div>
       {allInvoices.length === 0 ? (
         <p class="text-xs text-sl-muted py-6 text-center">No invoices generated yet. Run weekly billing above after enrolling families.</p>
       ) : (
@@ -67,6 +88,7 @@ const today = todayIsoDate();
             {allInvoices.map((inv) => {
               const fam = famMap.get(inv.familyId);
               const balance = Math.max(0, inv.totalCents - inv.paidCents);
+              const canSendPayLink = (inv.status === 'open' || inv.status === 'partial') && balance > 0;
               return (
                 <div class="sl-mobile-card text-xs">
                   <div class="flex items-start justify-between gap-2">
@@ -93,6 +115,26 @@ const today = todayIsoDate();
                     <span>Total: <strong class="text-sl-ink tabular-nums">{formatMoney(inv.totalCents)}</strong></span>
                     <span>Balance: <strong class="text-sl-primary tabular-nums">{formatMoney(balance)}</strong></span>
                   </div>
+                  {canSendPayLink && (
+                    <div class="mt-2.5 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        data-copy-pay-link={inv.id}
+                        data-invoice-number={inv.invoiceNumber}
+                        class="sl-btn-outline !min-h-[36px] text-[11px] py-1 px-2.5 flex-1"
+                      >
+                        Copy Pay Link
+                      </button>
+                      <button
+                        type="button"
+                        data-email-pay-link={inv.id}
+                        data-invoice-number={inv.invoiceNumber}
+                        class="sl-btn-primary !min-h-[36px] text-[11px] py-1 px-2.5 flex-1"
+                      >
+                        Email Link
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -109,12 +151,14 @@ const today = todayIsoDate();
                   <th class="pb-2 font-bold">Total</th>
                   <th class="pb-2 font-bold">Balance</th>
                   <th class="pb-2 font-bold">Status</th>
+                  <th class="pb-2 font-bold text-right">Online Pay</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-sl-line/60">
                 {allInvoices.map((inv) => {
                   const fam = famMap.get(inv.familyId);
                   const balance = Math.max(0, inv.totalCents - inv.paidCents);
+                  const canSendPayLink = (inv.status === 'open' || inv.status === 'partial') && balance > 0;
                   return (
                     <tr>
                       <td class="py-3 font-bold text-sl-primary whitespace-nowrap">{inv.invoiceNumber}</td>
@@ -138,6 +182,30 @@ const today = todayIsoDate();
                         >
                           {inv.status}
                         </span>
+                      </td>
+                      <td class="py-3 text-right whitespace-nowrap">
+                        {canSendPayLink ? (
+                          <div class="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              data-copy-pay-link={inv.id}
+                              data-invoice-number={inv.invoiceNumber}
+                              class="sl-btn-outline !min-h-[32px] text-[11px] py-1 px-2.5"
+                            >
+                              Copy Pay Link
+                            </button>
+                            <button
+                              type="button"
+                              data-email-pay-link={inv.id}
+                              data-invoice-number={inv.invoiceNumber}
+                              class="sl-btn-primary !min-h-[32px] text-[11px] py-1 px-2.5"
+                            >
+                              Email Link
+                            </button>
+                          </div>
+                        ) : (
+                          <span class="text-[11px] text-sl-muted">—</span>
+                        )}
                       </td>
                     </tr>
                   );
@@ -292,6 +360,148 @@ const today = todayIsoDate();
         msg.className = 'mb-3 p-3 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900';
         msg.classList.remove('hidden');
       }
+    });
+
+    function showBanner(el: HTMLElement | null, message: string, tone: 'success' | 'warn' | 'error') {
+      if (!el) return;
+      el.textContent = message;
+      const styles =
+        tone === 'success'
+          ? 'bg-emerald-50 border border-emerald-200 text-emerald-900'
+          : tone === 'warn'
+            ? 'bg-amber-50 border border-amber-300 text-amber-950'
+            : 'bg-red-50 border border-red-200 text-red-900';
+      el.className = `mb-3 p-3 rounded-xl text-xs font-bold break-all ${styles}`;
+    }
+
+    const remindersBtn = document.getElementById('send-reminders-btn') as HTMLButtonElement | null;
+    const remindersMsg = document.getElementById('reminders-msg');
+    remindersBtn?.addEventListener('click', async () => {
+      const prevLabel = remindersBtn.textContent || 'Send Overdue Reminders';
+      remindersBtn.disabled = true;
+      remindersBtn.textContent = 'Sending…';
+      try {
+        const res = await fetch('/api/billing/reminders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        const d = (await res.json().catch(() => ({}))) as {
+          sent?: number;
+          skipped?: number;
+          errors?: Array<{ invoiceNumber?: string; error?: string }>;
+          error?: string;
+        };
+        if (!res.ok) {
+          showBanner(remindersMsg, d.error || 'Could not send overdue reminders.', 'error');
+          return;
+        }
+        const sentCount = Number(d.sent ?? 0);
+        const skippedCount = Number(d.skipped ?? 0);
+        const errList = Array.isArray(d.errors) ? d.errors : [];
+        let summary = `Overdue reminders finished — Sent: ${sentCount}, Skipped: ${skippedCount}, Errors: ${errList.length}.`;
+        if (errList.length > 0) {
+          const detail = errList
+            .slice(0, 3)
+            .map((item) => `${item.invoiceNumber || 'Invoice'}: ${item.error || 'Failed'}`)
+            .join('; ');
+          summary += ` (${detail})`;
+        }
+        showBanner(remindersMsg, summary, errList.length > 0 ? 'warn' : 'success');
+      } catch {
+        showBanner(remindersMsg, 'Network error while sending overdue reminders.', 'error');
+      } finally {
+        remindersBtn.disabled = false;
+        remindersBtn.textContent = prevLabel;
+      }
+    });
+
+    const payLinkMsg = document.getElementById('pay-link-msg');
+    document.querySelectorAll<HTMLButtonElement>('[data-copy-pay-link]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const invoiceId = btn.dataset.copyPayLink;
+        const invoiceNumber = btn.dataset.invoiceNumber || 'Invoice';
+        if (!invoiceId) return;
+        const prevLabel = btn.textContent || 'Copy Pay Link';
+        btn.disabled = true;
+        btn.textContent = 'Generating…';
+        try {
+          const res = await fetch('/api/billing/pay-link', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ invoiceId, sendEmail: false }),
+          });
+          const d = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
+          if (!res.ok || !d.url) {
+            showBanner(payLinkMsg, d.error || `Could not create pay link for ${invoiceNumber}.`, 'error');
+            return;
+          }
+          let copied = false;
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            try {
+              await navigator.clipboard.writeText(d.url);
+              copied = true;
+            } catch {
+              copied = false;
+            }
+          }
+          if (copied) {
+            showBanner(payLinkMsg, `Copied pay link for ${invoiceNumber}: ${d.url}`, 'success');
+            btn.textContent = 'Copied';
+            setTimeout(() => {
+              btn.textContent = prevLabel;
+            }, 1600);
+          } else {
+            showBanner(payLinkMsg, `Pay link ready for ${invoiceNumber} (copy manually): ${d.url}`, 'warn');
+            btn.textContent = prevLabel;
+          }
+        } catch {
+          showBanner(payLinkMsg, `Network error creating pay link for ${invoiceNumber}.`, 'error');
+          btn.textContent = prevLabel;
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('[data-email-pay-link]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const invoiceId = btn.dataset.emailPayLink;
+        const invoiceNumber = btn.dataset.invoiceNumber || 'Invoice';
+        if (!invoiceId) return;
+        const prevLabel = btn.textContent || 'Email Link';
+        btn.disabled = true;
+        btn.textContent = 'Emailing…';
+        try {
+          const res = await fetch('/api/billing/pay-link', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ invoiceId, sendEmail: true }),
+          });
+          const d = (await res.json().catch(() => ({}))) as {
+            url?: string;
+            emailSent?: boolean;
+            emailSkippedReason?: string;
+            error?: string;
+          };
+          if (!res.ok) {
+            showBanner(payLinkMsg, d.error || `Could not email pay link for ${invoiceNumber}.`, 'error');
+            return;
+          }
+          if (d.emailSent) {
+            showBanner(payLinkMsg, `Emailed pay link for ${invoiceNumber} to family.`, 'success');
+          } else {
+            const reason = d.emailSkippedReason || 'Email was not sent.';
+            const suffix = d.url ? ` Link: ${d.url}` : '';
+            showBanner(payLinkMsg, `${invoiceNumber}: ${reason}${suffix}`, 'warn');
+          }
+        } catch {
+          showBanner(payLinkMsg, `Network error emailing pay link for ${invoiceNumber}.`, 'error');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = prevLabel;
+        }
+      });
     });
   </script>
 </AppLayout>
