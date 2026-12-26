@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import * as pushSchema from '@/db/push-schema';
 import { pushSubscriptions, type PushPlatform } from '@/db/push-schema';
+import { fetchWithTimeout } from '@/lib/http';
 
 // ============================================================================
 // ZERO-DEPENDENCY, WORKERS-NATIVE W3C WEB PUSH
@@ -783,21 +784,25 @@ export async function sendWebPush(
     };
   }
 
-  const fetchFn = options?.fetchImpl ?? fetch;
   const ttl = options?.ttlSeconds ?? DEFAULT_TTL_SECONDS;
 
   try {
-    const res = await fetchFn(endpointCheck.url.toString(), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/octet-stream',
-        'Content-Encoding': 'aes128gcm',
-        TTL: String(ttl),
-        Urgency: 'normal',
-        Authorization: authHeader,
+    const res = await fetchWithTimeout(
+      endpointCheck.url.toString(),
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'Content-Encoding': 'aes128gcm',
+          TTL: String(ttl),
+          Urgency: 'normal',
+          Authorization: authHeader,
+        },
+        body: bodyBytes,
       },
-      body: bodyBytes,
-    });
+      15_000,
+      options?.fetchImpl
+    );
 
     const gone = res.status === 404 || res.status === 410;
     return {

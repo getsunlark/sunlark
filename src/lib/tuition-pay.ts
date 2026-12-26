@@ -3,6 +3,7 @@ import type { AppDb } from '@/db';
 import { tuitionPayLinks, type TuitionPayLinkRow } from '@/db/pay-links-schema';
 import { invoices, payments, stripeEvents } from '@/db/schema';
 import { postJournalEntry, receivableAccountForBillingType } from '@/lib/accounting';
+import { fetchWithTimeout } from '@/lib/http';
 import { todayIsoDate } from '@/lib/rules';
 import { StripeApiError, formEncode } from '@/lib/stripe';
 
@@ -177,7 +178,7 @@ export function buildTuitionCheckoutFormParams(input: TuitionCheckoutSessionInpu
 export async function createTuitionCheckoutSession(
   stripeSecretKey: string,
   input: TuitionCheckoutSessionInput,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl?: typeof fetch
 ): Promise<{ id: string; url: string }> {
   const key = stripeSecretKey.trim();
   if (!key) {
@@ -186,14 +187,19 @@ export async function createTuitionCheckoutSession(
 
   const body = buildTuitionCheckoutFormParams(input).toString();
 
-  const res = await fetchImpl(`${STRIPE_API_BASE}/checkout/sessions`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${key}`,
-      'Content-Type': 'application/x-www-form-urlencoded',
+  const res = await fetchWithTimeout(
+    `${STRIPE_API_BASE}/checkout/sessions`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${key}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body,
     },
-    body,
-  });
+    15_000,
+    fetchImpl
+  );
 
   const data = (await res.json().catch(() => ({}))) as {
     id?: string;
