@@ -1,0 +1,148 @@
+{
+  "$schema": "https://appflare.github.io/catalog/schema/v1.json",
+  "slug": "sunlark",
+  "name": "Sunlark",
+  "tagline": "Open-source childcare operations, compliance, billing, and family portal",
+  "summary": "Sunlark is an AGPL-3.0 childcare operations, compliance, billing, and family engagement platform built natively on Astro, Cloudflare Workers, D1, and R2. Self-host your center's live classroom ratios, zero-trust kiosk check-in PWA, encrypted document vault, double-entry tuition ledger, and parent portal in your own Cloudflare account.",
+  "features": [
+    "Live classroom ratios, capacity tracking, and multistate compliance packs (OH, PA, TX, custom)",
+    "Zero-trust front-desk check-in kiosk PWA paired via revocable one-time codes",
+    "Parent portal PWA with daily care logs, opt-in photos, IRS 2441 receipts, and Web Push alerts",
+    "Encrypted R2 document vault (AES-256-GCM) for immunizations, health plans, and incident evidence",
+    "Tuition billing, double-entry general ledger, CPA exports, and optional Stripe pay links",
+    "Emergency grab-and-go binder, staff clearance logs, and safety drill records"
+  ],
+  "homepage": "https://getsunlark.com",
+  "repo": "getsunlark/sunlark",
+  "license": "AGPL-3.0-only",
+  "categories": ["business", "education", "family"],
+  // Before opening a PR to appflare/catalog:
+  // 1. Wait until getsunlark/sunlark reaches 50 GitHub stars (catalog admission threshold).
+  // 2. Update `source.sha` to the latest audited release commit SHA on `main`.
+  "source": {
+    "repo": "getsunlark/sunlark",
+    "sha": "11ccd7d1f9161eedcb29f4fe1ba7fe6ff35ca964"
+  },
+  "install": {
+    "packageManager": "bun",
+    "wranglerConfig": "wrangler.jsonc",
+    "buildCommand": "bun run build",
+    "health": {
+      "path": "/api/health"
+    }
+  },
+  "plan": "free",
+  "requires": ["r2"],
+  "secrets": [
+    {
+      "name": "BETTER_AUTH_SECRET",
+      "label": "Better Auth Secret",
+      "description": "32+ character secret used to sign Better Auth session cookies and magic-link tokens.",
+      "generate": "password"
+    },
+    {
+      "name": "DOCUMENT_ENCRYPTION_KEY",
+      "label": "Document Vault Encryption Key",
+      "description": "32-byte base64 key used for AES-256-GCM encryption at rest in the R2 document vault and per-tenant integration settings.",
+      "generate": "base64-key-32"
+    },
+    {
+      // Non-optional because VAPID_PUBLIC_KEY derives from VAPID_PRIVATE_KEY via `vapid-public-key`.
+      "name": "VAPID_PRIVATE_KEY",
+      "label": "Web Push VAPID Private Key",
+      "description": "32-byte unpadded base64url P-256 private key used to sign W3C Web Push and Safari 18.4+ Declarative Web Push alerts.",
+      "generate": "vapid-private-key",
+      "optional": false
+    },
+    {
+      "name": "RESEND_API_KEY",
+      "label": "Resend API Key",
+      "description": "Fallback transactional email API key used when the native Cloudflare EMAIL binding is unavailable or fails (for example on Workers Free).",
+      "optional": true
+    },
+    {
+      "name": "TWILIO_ACCOUNT_SID",
+      "label": "Twilio Account SID",
+      "description": "Optional Twilio Account SID for parent SMS one-time passcodes and outbound alerts.",
+      "optional": true
+    },
+    {
+      "name": "TWILIO_AUTH_TOKEN",
+      "label": "Twilio Auth Token",
+      "description": "Optional Twilio Auth Token paired with TWILIO_ACCOUNT_SID.",
+      "optional": true
+    },
+    {
+      "name": "TWILIO_FROM_NUMBER",
+      "label": "Twilio From Number",
+      "description": "Optional E.164 Twilio phone number used as the SMS sender.",
+      "optional": true
+    },
+    {
+      "name": "KINDERBRIDGE_API_URL",
+      "label": "KinderBridge API URL",
+      "description": "Optional base URL for certified Ohio CCTAP / KinderBridge attendance sync.",
+      "optional": true
+    },
+    {
+      "name": "KINDERBRIDGE_PROVIDER_ID",
+      "label": "KinderBridge Provider ID",
+      "description": "Optional provider ID for Ohio CCTAP / KinderBridge attendance sync.",
+      "optional": true
+    },
+    {
+      "name": "KINDERBRIDGE_API_KEY",
+      "label": "KinderBridge API Key",
+      "description": "Optional API key for Ohio CCTAP / KinderBridge attendance sync.",
+      "optional": true
+    },
+    {
+      "name": "STRIPE_SECRET_KEY",
+      "label": "Stripe Secret Key",
+      "description": "Optional Stripe secret key for online tuition pay links (or Managed Cloud billing).",
+      "optional": true
+    },
+    {
+      "name": "STRIPE_WEBHOOK_SECRET",
+      "label": "Stripe Webhook Secret",
+      "description": "Optional Stripe webhook signing secret for verifying tuition and billing webhooks.",
+      "optional": true
+    }
+  ],
+  "vars": [
+    {
+      "name": "APP_URL",
+      "label": "Application URL",
+      "description": "Canonical public origin for Better Auth callbacks, WebAuthn Passkeys, magic links, and payment links.",
+      "default": "{{appUrl}}"
+    },
+    {
+      "name": "VAPID_PUBLIC_KEY",
+      "label": "Web Push VAPID Public Key",
+      "description": "Public P-256 key derived from VAPID_PRIVATE_KEY for browser PushManager subscriptions.",
+      "derive": {
+        "from": "VAPID_PRIVATE_KEY",
+        "method": "vapid-public-key"
+      }
+    },
+    {
+      "name": "VAPID_SUBJECT",
+      "label": "Web Push Contact URI",
+      "description": "Optional mailto: or https:// contact URI included in VAPID JWT claims.",
+      "optional": true
+    },
+    {
+      "name": "EMAIL_FROM",
+      "label": "Sender Email Address",
+      "description": "Optional From address for transactional emails (must be verified in Cloudflare Email Service or Resend).",
+      "optional": true
+    },
+    {
+      "name": "EMAIL_FROM_NAME",
+      "label": "Sender Display Name",
+      "description": "Optional display name for outbound transactional emails (defaults to Sunlark).",
+      "optional": true
+    }
+  ],
+  "postInstall": "### Next steps\n\n1. Create your first director account and configure your center profile at [{{appUrl}}/signup]({{appUrl}}/signup).\n2. Open the self-hosted deployment checklist at [{{appUrl}}/setup]({{appUrl}}/setup) to verify D1 migrations, R2 vault encryption, canonical `APP_URL`, Web Push VAPID readiness, email transport fallback, and optional SMS/Stripe integrations.\n3. Verify database health anytime at `{{appUrl}}/api/health`.\n\n> **Email on Workers Free:** If Cloudflare's `EMAIL` binding cannot send from your domain yet, set `RESEND_API_KEY` (and a verified `EMAIL_FROM`) so Sunlark automatically falls back to Resend."
+}

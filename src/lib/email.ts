@@ -3,8 +3,9 @@
  *
  * - Primary: Native Cloudflare Email Service (`send_email` binding `EMAIL`), verified on
  *   `getsunlark.com` (zero external API keys).
- * - Optional fallback: If `env.EMAIL` is absent and `RESEND_API_KEY` is configured, falls
- *   back to Resend REST API.
+ * - Optional fallback: If `env.EMAIL` is absent OR `env.EMAIL.send()` fails (for example,
+ *   on Cloudflare Free plan or before a sending domain is verified) and `RESEND_API_KEY`
+ *   is configured, falls back to the Resend REST API.
  * - Replies route to the center's human inbox (via `replyTo`).
  */
 import { fetchWithTimeout } from '@/lib/http';
@@ -26,6 +27,8 @@ export async function sendTransactionalEmail(
   const fromEmail = envMap.EMAIL_FROM || 'notices@getsunlark.com';
   const fromName = input.fromName || envMap.EMAIL_FROM_NAME || 'Sunlark';
 
+  const resendKey = envMap.RESEND_API_KEY;
+
   // 1. Primary: Native Cloudflare Email Service (`send_email` binding `EMAIL`)
   if (env.EMAIL && typeof env.EMAIL.send === 'function') {
     try {
@@ -41,16 +44,18 @@ export async function sendTransactionalEmail(
     } catch (err) {
       const code = (err as { code?: string })?.code;
       console.warn('[Cloudflare Email Service] Send failed:', code ?? '', err);
-      return {
-        sent: false,
-        provider: 'cloudflare',
-        skippedReason: code || (err instanceof Error ? err.message : 'send_failed'),
-      };
+      if (!resendKey) {
+        return {
+          sent: false,
+          provider: 'cloudflare',
+          skippedReason: code || (err instanceof Error ? err.message : 'send_failed'),
+        };
+      }
+      console.warn('[Email Fallback] Falling back to Resend API.');
     }
   }
 
-  // 2. Optional fallback: Resend REST API if `EMAIL` binding is unavailable
-  const resendKey = envMap.RESEND_API_KEY;
+  // 2. Optional fallback: Resend REST API if `EMAIL` binding is unavailable or failed
   if (resendKey) {
     try {
       const res = await fetchWithTimeout(

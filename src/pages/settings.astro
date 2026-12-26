@@ -2,6 +2,8 @@
 import { getWorkerEnv } from '@/lib/cf-env';
 import { desc, eq } from 'drizzle-orm';
 import AppLayout from '@/layouts/AppLayout.astro';
+import IntegrationsSettingsCard from '@/components/IntegrationsSettingsCard.astro';
+import PasskeyManagerCard from '@/components/PasskeyManagerCard.astro';
 import { getDb } from '@/db';
 import { families, kioskDevices, member, user } from '@/db/schema';
 import { getOrgInitials, resolveTenantAccent } from '@/lib/brand';
@@ -74,6 +76,12 @@ const tenantAccent = resolveTenantAccent(settings.primaryColor);
       class="inline-flex items-center min-h-[44px] px-4 py-2 rounded-xl text-sm font-bold text-sl-muted bg-white border border-sl-line hover:text-sl-primary hover:bg-sl-infant/50 transition-colors"
     >
       Plan &amp; Add-Ons
+    </a>
+    <a
+      href="/setup"
+      class="inline-flex items-center min-h-[44px] px-4 py-2 rounded-xl text-sm font-bold text-sl-muted bg-white border border-sl-line hover:text-sl-primary hover:bg-sl-infant/50 transition-colors"
+    >
+      Deployment &amp; Setup Checklist
     </a>
   </nav>
 
@@ -576,6 +584,12 @@ const tenantAccent = resolveTenantAccent(settings.primaryColor);
       </div>
     </form>
   </section>
+
+  <!-- Encrypted Integrations & Account Security -->
+  <div class="mt-6 space-y-6">
+    <IntegrationsSettingsCard />
+    <PasskeyManagerCard />
+  </div>
 
   <script>
     import {
