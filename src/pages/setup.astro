@@ -1,0 +1,414 @@
+---
+import AppLayout from '@/layouts/AppLayout.astro';
+import { getDocsBucket, getEncryptionKey } from '@/lib/vault';
+import { APP_VERSION, REQUIRED_HEALTH_TABLES } from '@/pages/api/health';
+
+Astro.response.headers.set('Cache-Control', 'no-store');
+
+const user = Astro.locals.user;
+const memberRole = Astro.locals.memberRole;
+const isAuthorized = Boolean(
+  user && (memberRole === 'owner' || memberRole === 'admin' || memberRole === 'director')
+);
+
+if (!user) {
+  return Astro.redirect(`/login?next=${encodeURIComponent(Astro.url.pathname)}`);
+}
+
+if (!isAuthorized) {
+  Astro.response.status = 403;
+}
+
+type CheckStatus = 'ready' | 'warn' | 'optional_off';
+
+interface SetupCheck {
+  id: string;
+  label: string;
+  category: 'Core Infrastructure' | 'Security & Push' | 'Email & Integrations';
+  status: CheckStatus;
+  badge: string;
+  detail: string;
+  command?: string;
+}
+
+const OPTIONAL_FEATURE_TABLES = [
+  'stored_documents',
+  'hiring_applicants',
+  'push_subscriptions',
+  'passkey_credentials',
+  'tenant_integrations',
+  'tuition_pay_links',
+] as const;
+
+function hasNonEmpty(value: string | undefined): boolean {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function getSafeOrigin(raw: string | undefined): string | null {
+  if (!raw || !raw.trim()) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+function isRecommendedEncryptionKeyFormat(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (/^[0-9a-fA-F]{64}$/.test(trimmed)) return true;
+  const normalized = trimmed.replace(/-/g, '+').replace(/_/g, '/');
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(normalized)) return false;
+  try {
+    return atob(normalized).length === 32;
+  } catch {
+    return false;
+  }
+}
+
+let edition = 'self_hosted';
+let checks: SetupCheck[] = [];
+let coreTablesPresent = 0;
+let optionalTablesPresent = 0;
+
+if (isAuthorized) {
+  const env = Astro.locals.runtime.env;
+  const envMap = env as unknown as Record<string, string | undefined>;
+  edition = envMap.SUNLARK_EDITION?.trim() || 'self_hosted';
+
+  // 1. D1 database connectivity & migrations
+  let d1Reachable = false;
+  const presentCore = new Set<string>();
+  const presentOptional = new Set<string>();
+  const allTables = [...REQUIRED_HEALTH_TABLES, ...OPTIONAL_FEATURE_TABLES];
+
+  if (env?.DB && typeof env.DB.prepare === 'function') {
+    try {
+      const placeholders = allTables.map(() => '?').join(', ');
+      const res = await env.DB
+        .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (${placeholders})`)
+        .bind(...allTables)
+        .all<{ name: string }>();
+      d1Reachable = true;
+      for (const row of res?.results ?? []) {
+        if ((REQUIRED_HEALTH_TABLES as readonly string[]).includes(row.name)) {
+          presentCore.add(row.name);
+        }
+        if ((OPTIONAL_FEATURE_TABLES as readonly string[]).includes(row.name)) {
+          presentOptional.add(row.name);
+        }
+      }
+    } catch {
+      d1Reachable = false;
+    }
+  }
+
+  coreTablesPresent = presentCore.size;
+  optionalTablesPresent = presentOptional.size;
+  const missingCoreCount = REQUIRED_HEALTH_TABLES.length - coreTablesPresent;
+  const missingOptionalCount = OPTIONAL_FEATURE_TABLES.length - optionalTablesPresent;
+
+  checks.push({
+    id: 'd1',
+    label: 'D1 Database & Core Migrations (DB)',
+    category: 'Core Infrastructure',
+    status: d1Reachable && missingCoreCount === 0 ? 'ready' : 'warn',
+    badge: !d1Reachable
+      ? 'Unavailable'
+      : missingCoreCount === 0
+        ? missingOptionalCount === 0
+          ? 'Ready'
+          : `Core Ready (${missingOptionalCount} optional pending)`
+        : `${missingCoreCount} core missing`,
+    detail: !d1Reachable
+      ? 'Unable to reach the D1 database binding (DB). Verify wrangler.jsonc database_id and deployment bindings.'
+      : missingCoreCount === 0
+        ? `All ${REQUIRED_HEALTH_TABLES.length} core tables are present (${optionalTablesPresent}/${OPTIONAL_FEATURE_TABLES.length} optional feature tables applied).`
+        : `${coreTablesPresent}/${REQUIRED_HEALTH_TABLES.length} core tables found. Apply pending SQL migrations before onboarding families.`,
+    command: !d1Reachable || missingCoreCount > 0 || missingOptionalCount > 0 ? 'npm run db:migrate:remote' : undefined,
+  });
+
+  // 2. R2 DOCS_BUCKET binding
+  const hasR2 = getDocsBucket(env) !== null;
+  checks.push({
+    id: 'r2',
+    label: 'R2 Object Storage (DOCS_BUCKET)',
+    category: 'Core Infrastructure',
+    status: hasR2 ? 'ready' : 'warn',
+    badge: hasR2 ? 'Bound' : 'Missing',
+    detail: hasR2
+      ? 'DOCS_BUCKET R2 binding is connected for center logos, vault documents, and compliance evidence photos.'
+      : 'DOCS_BUCKET is not bound. Document vault uploads, logos, and compliance evidence storage require an R2 bucket.',
+    command: hasR2 ? undefined : 'npx wrangler r2 bucket create sunlark-docs',
+  });
+
+  // 3. Canonical origin (APP_URL / BETTER_AUTH_URL)
+  const rawAppUrl = envMap.APP_URL?.trim() || envMap.BETTER_AUTH_URL?.trim();
+  const safeAppOrigin = getSafeOrigin(rawAppUrl);
+  const isLocalOrigin = Boolean(
+    safeAppOrigin && (safeAppOrigin.startsWith('http://localhost') || safeAppOrigin.startsWith('http://127.0.0.1'))
+  );
+  const isHttps = Boolean(safeAppOrigin && safeAppOrigin.startsWith('https://'));
+
+  checks.push({
+    id: 'app_url',
+    label: 'Canonical Origin (APP_URL)',
+    category: 'Core Infrastructure',
+    status: isHttps ? 'ready' : 'warn',
+    badge: isHttps ? 'Configured' : isLocalOrigin ? 'Localhost' : 'Needs HTTPS URL',
+    detail: safeAppOrigin
+      ? `Resolved canonical origin: ${safeAppOrigin}.${isLocalOrigin ? ' Update this to your production https:// URL before inviting staff or families.' : !isHttps ? ' Production WebAuthn Passkeys, magic links, and Stripe callbacks require HTTPS.' : ' Used for auth callbacks, Passkeys, magic links, and payment links.'}`
+      : 'APP_URL is unset or invalid. Set APP_URL in wrangler.jsonc vars or Appflare settings to your public https:// origin.',
+  });
+
+  // 4. BETTER_AUTH_SECRET presence (never print value!)
+  const hasAuthSecret = hasNonEmpty(envMap.BETTER_AUTH_SECRET);
+  checks.push({
+    id: 'auth_secret',
+    label: 'Session Signing Secret (BETTER_AUTH_SECRET)',
+    category: 'Security & Push',
+    status: hasAuthSecret ? 'ready' : 'warn',
+    badge: hasAuthSecret ? 'Configured' : 'Missing',
+    detail: hasAuthSecret
+      ? 'Present in Worker environment. Value is hidden.'
+      : 'BETTER_AUTH_SECRET is required in production to sign Better Auth sessions and magic-link tokens.',
+    command: hasAuthSecret ? undefined : 'openssl rand -base64 32 | npx wrangler secret put BETTER_AUTH_SECRET',
+  });
+
+  // 5. DOCUMENT_ENCRYPTION_KEY presence (never print value!)
+  const encKey = getEncryptionKey(env);
+  const hasEncKey = encKey !== null;
+  const encKeyStrongFormat = hasEncKey && isRecommendedEncryptionKeyFormat(encKey);
+  checks.push({
+    id: 'vault_key',
+    label: 'Vault Encryption Key (DOCUMENT_ENCRYPTION_KEY)',
+    category: 'Security & Push',
+    status: hasEncKey ? (encKeyStrongFormat ? 'ready' : 'warn') : 'warn',
+    badge: hasEncKey ? (encKeyStrongFormat ? 'Configured' : 'Passphrase mode') : 'Missing',
+    detail: hasEncKey
+      ? encKeyStrongFormat
+        ? '32-byte encryption key is configured for AES-256-GCM vault documents and encrypted tenant integration secrets. Value is hidden.'
+        : 'Key is present and derived via SHA-256. A raw 32-byte base64 key is recommended for new deployments. Value is hidden.'
+      : 'Not set. Encrypted document vault uploads and per-tenant integration storage require DOCUMENT_ENCRYPTION_KEY.',
+    command: hasEncKey ? undefined : 'openssl rand -base64 32 | npx wrangler secret put DOCUMENT_ENCRYPTION_KEY',
+  });
+
+  // 6. Web Push VAPID readiness (never print private key!)
+  const hasVapidPrivate = hasNonEmpty(envMap.VAPID_PRIVATE_KEY);
+  const hasVapidPublic = hasNonEmpty(envMap.VAPID_PUBLIC_KEY);
+  const hasVapidSubject = hasNonEmpty(envMap.VAPID_SUBJECT);
+  checks.push({
+    id: 'web_push',
+    label: 'Web Push VAPID (VAPID_PRIVATE_KEY)',
+    category: 'Security & Push',
+    status: hasVapidPrivate ? 'ready' : 'optional_off',
+    badge: hasVapidPrivate ? (hasVapidPublic ? 'Ready' : 'Ready (auto-derived)') : 'Not configured',
+    detail: hasVapidPrivate
+      ? `VAPID private key is configured (value hidden). Public key is ${hasVapidPublic ? 'explicitly set' : 'derived automatically at runtime'}. Contact URI (VAPID_SUBJECT) is ${hasVapidSubject ? 'set' : 'using default fallback'}.`
+      : 'Optional. Configure VAPID_PRIVATE_KEY to enable W3C Web Push and Safari 18.4+ Declarative Web Push alerts.',
+    command: hasVapidPrivate ? undefined : 'npx wrangler secret put VAPID_PRIVATE_KEY',
+  });
+
+  // 7. Email transport (EMAIL binding / RESEND_API_KEY / EMAIL_FROM)
+  const hasEmailBinding = Boolean(env?.EMAIL && typeof env.EMAIL.send === 'function');
+  const hasResend = hasNonEmpty(envMap.RESEND_API_KEY);
+  const emailFrom = envMap.EMAIL_FROM?.trim() || '';
+  const emailFromName = envMap.EMAIL_FROM_NAME?.trim() || 'Sunlark';
+  const hasAnyEmail = hasEmailBinding || hasResend;
+  checks.push({
+    id: 'email',
+    label: 'Transactional Email (EMAIL / Resend)',
+    category: 'Email & Integrations',
+    status: hasAnyEmail ? (emailFrom ? 'ready' : 'warn') : 'warn',
+    badge: hasEmailBinding && hasResend
+      ? 'CF Primary + Resend Fallback'
+      : hasEmailBinding
+        ? 'CF Binding Only'
+        : hasResend
+          ? 'Resend API'
+          : 'Not configured',
+    detail: hasAnyEmail
+      ? `Sender: ${emailFrom ? `${emailFromName} <${emailFrom}>` : 'not set (defaults to notices@getsunlark.com)'}. ${hasEmailBinding && hasResend ? 'If Cloudflare EMAIL.send() fails (e.g. Free plan limits), Sunlark automatically falls back to Resend.' : hasEmailBinding ? 'Tip: add RESEND_API_KEY as an automatic fallback if your Cloudflare plan restricts Email Sending.' : 'Using Resend REST API for outbound transactional email.'}`
+      : 'Neither Cloudflare EMAIL binding nor RESEND_API_KEY is configured. Magic links, invites, and tuition reminders cannot be sent.',
+    command: hasResend ? undefined : 'npx wrangler secret put RESEND_API_KEY',
+  });
+
+  // 8. Optional SMS / Twilio
+  const twilioSid = hasNonEmpty(envMap.TWILIO_ACCOUNT_SID);
+  const twilioToken = hasNonEmpty(envMap.TWILIO_AUTH_TOKEN);
+  const twilioFrom = hasNonEmpty(envMap.TWILIO_FROM_NUMBER);
+  const twilioCount = [twilioSid, twilioToken, twilioFrom].filter(Boolean).length;
+  checks.push({
+    id: 'twilio',
+    label: 'SMS / Twilio (Optional)',
+    category: 'Email & Integrations',
+    status: twilioCount === 3 ? 'ready' : twilioCount === 0 ? 'optional_off' : 'warn',
+    badge: twilioCount === 3 ? 'Configured' : twilioCount === 0 ? 'Not configured' : `${twilioCount}/3 vars set`,
+    detail:
+      twilioCount === 3
+        ? 'TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_FROM_NUMBER are set in environment (values hidden). Supports SMS OTP login and parent alerts.'
+        : twilioCount === 0
+          ? 'Optional environment fallback for SMS one-time passcodes and parent alerts. Centers can also configure credentials per-tenant in Settings.'
+          : 'Partially configured. Set all three of TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_FROM_NUMBER (values hidden).',
+  });
+
+  // 9. Optional Stripe Tuition Pay Links
+  const hasStripeKey = hasNonEmpty(envMap.STRIPE_SECRET_KEY);
+  const hasStripeWebhook = hasNonEmpty(envMap.STRIPE_WEBHOOK_SECRET);
+  const stripeCount = [hasStripeKey, hasStripeWebhook].filter(Boolean).length;
+  checks.push({
+    id: 'stripe',
+    label: 'Stripe Tuition Pay Links (Optional)',
+    category: 'Email & Integrations',
+    status: stripeCount === 2 ? 'ready' : stripeCount === 0 ? 'optional_off' : 'warn',
+    badge: stripeCount === 2 ? 'Configured' : stripeCount === 0 ? 'Not configured' : 'Webhook secret missing',
+    detail:
+      stripeCount === 2
+        ? 'STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET are configured in environment (values hidden). Online card/ACH tuition checkout is ready.'
+        : stripeCount === 0
+          ? 'Optional. Configure Stripe environment keys or per-tenant keys in Settings to accept online tuition payments via /pay/[token].'
+          : hasStripeKey
+            ? 'STRIPE_SECRET_KEY is set, but STRIPE_WEBHOOK_SECRET is missing — webhook verification will reject incoming payment events.'
+            : 'STRIPE_WEBHOOK_SECRET is set, but STRIPE_SECRET_KEY is missing — Checkout session creation is disabled.',
+  });
+
+  // 10. Optional Ohio KinderBridge
+  const kbUrl = hasNonEmpty(envMap.KINDERBRIDGE_API_URL);
+  const kbProvider = hasNonEmpty(envMap.KINDERBRIDGE_PROVIDER_ID);
+  const kbKey = hasNonEmpty(envMap.KINDERBRIDGE_API_KEY);
+  const kbCount = [kbUrl, kbProvider, kbKey].filter(Boolean).length;
+  checks.push({
+    id: 'kinderbridge',
+    label: 'Ohio KinderBridge Sync (Optional)',
+    category: 'Email & Integrations',
+    status: kbCount === 3 ? 'ready' : kbCount === 0 ? 'optional_off' : 'warn',
+    badge: kbCount === 3 ? 'Configured' : kbCount === 0 ? 'Not configured' : `${kbCount}/3 vars set`,
+    detail:
+      kbCount === 3
+        ? 'KinderBridge API endpoint, provider ID, and API key are configured (values hidden).'
+        : kbCount === 0
+          ? 'Optional. Only needed for Ohio CCTAP providers using certified KinderBridge API attendance sync.'
+          : 'Partially configured. Set KINDERBRIDGE_API_URL, KINDERBRIDGE_PROVIDER_ID, and KINDERBRIDGE_API_KEY (values hidden).',
+  });
+}
+
+const readyCount = checks.filter((c) => c.status === 'ready').length;
+const warnCount = checks.filter((c) => c.status === 'warn').length;
+const optionalOffCount = checks.filter((c) => c.status === 'optional_off').length;
+
+const categories: SetupCheck['category'][] = [
+  'Core Infrastructure',
+  'Security & Push',
+  'Email & Integrations',
+];
+
+function badgeClasses(status: CheckStatus): string {
+  if (status === 'ready') return 'bg-sl-preschool text-sl-primary border border-sl-primary/20';
+  if (status === 'warn') return 'bg-sl-infant text-sl-accent border border-sl-accent/30';
+  return 'bg-sl-canvas text-sl-muted border border-sl-line';
+}
+---
+
+<AppLayout title="Self-Hosted Setup Checklist" activeNav="settings">
+  {!isAuthorized ? (
+    <section class="sl-card p-8 max-w-xl mx-auto text-center my-8">
+      <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">Administrator Access Required</p>
+      <h1 class="text-2xl font-extrabold text-sl-primary mt-1">Setup diagnostics are restricted</h1>
+      <p class="text-sm text-sl-muted mt-2">
+        Only center owners, directors, and administrators can view deployment readiness checks.
+      </p>
+      <div class="mt-6 flex justify-center gap-3">
+        <a href={memberRole === 'parent' ? '/portal' : '/dashboard'} class="sl-btn-primary text-sm">
+          Return to Workspace
+        </a>
+      </div>
+    </section>
+  ) : (
+    <>
+      <div class="flex flex-wrap items-end justify-between gap-4 mb-6">
+        <div>
+          <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">
+            Self-Hosted Deployment Diagnostics · v{APP_VERSION}
+          </p>
+          <h1 class="text-2xl sm:text-3xl font-extrabold text-sl-primary mt-0.5">
+            Setup &amp; Readiness Checklist
+          </h1>
+          <p class="text-sm text-sl-muted mt-1 max-w-2xl">
+            Live verification of Cloudflare bindings, migrations, and optional integrations. Secret values are never displayed on this page.
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="inline-flex items-center px-3 py-1.5 rounded-full text-xs font-bold bg-sl-schoolage text-sl-primary border border-sl-line sl-mono">
+            edition: {edition}
+          </span>
+          <a href="/api/health" target="_blank" rel="noopener" class="sl-btn-outline text-xs">
+            View /api/health ↗
+          </a>
+          <a href="/settings" class="sl-btn-primary text-xs">
+            Center Settings
+          </a>
+        </div>
+      </div>
+
+      <!-- Summary Counters -->
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+        <div class="sl-card p-5 bg-sl-preschool/50">
+          <div class="text-xs font-extrabold uppercase tracking-wider text-sl-primary">Ready</div>
+          <div class="text-3xl font-extrabold text-sl-primary mt-1 sl-tabular">{readyCount}</div>
+          <p class="text-xs text-sl-muted mt-1">Checks passing and ready for production.</p>
+        </div>
+        <div class="sl-card p-5 bg-sl-infant/50">
+          <div class="text-xs font-extrabold uppercase tracking-wider text-sl-accent">Needs Attention</div>
+          <div class="text-3xl font-extrabold text-sl-accent mt-1 sl-tabular">{warnCount}</div>
+          <p class="text-xs text-sl-muted mt-1">Recommended or required items to configure.</p>
+        </div>
+        <div class="sl-card p-5 bg-white">
+          <div class="text-xs font-extrabold uppercase tracking-wider text-sl-muted">Optional Unconfigured</div>
+          <div class="text-3xl font-extrabold text-sl-ink mt-1 sl-tabular">{optionalOffCount}</div>
+          <p class="text-xs text-sl-muted mt-1">Enable anytime via Wrangler secrets or Settings.</p>
+        </div>
+      </div>
+
+      <!-- Categorized Checklist -->
+      <div class="space-y-6">
+        {categories.map((category) => {
+          const items = checks.filter((c) => c.category === category);
+          return (
+            <section class="sl-card p-5 sm:p-6">
+              <h2 class="text-lg font-extrabold text-sl-primary mb-4">{category}</h2>
+              <div class="divide-y divide-sl-line">
+                {items.map((item) => (
+                  <div class="py-4 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                    <div class="min-w-0 flex-1">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <h3 class="text-sm font-extrabold text-sl-primary">{item.label}</h3>
+                        <span class={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold ${badgeClasses(item.status)}`}>
+                          {item.badge}
+                        </span>
+                      </div>
+                      <p class="text-xs text-sl-muted mt-1 leading-relaxed">{item.detail}</p>
+                      {item.command && (
+                        <pre class="mt-2 p-2.5 rounded-lg bg-sl-canvas border border-sl-line text-[11px] sl-mono text-sl-ink overflow-x-auto"><code>{item.command}</code></pre>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          );
+        })}
+      </div>
+
+      <section class="sl-card p-5 sm:p-6 mt-6 bg-sl-toddler/30">
+        <h2 class="text-base font-extrabold text-sl-primary">Security &amp; Operations Notes</h2>
+        <ul class="mt-2 space-y-1.5 text-xs text-sl-muted list-disc list-inside leading-relaxed">
+          <li>This checklist verifies presence and connectivity only — plaintext secrets are never rendered or transmitted to the browser.</li>
+          <li>On Cloudflare Workers Free, native <code class="sl-mono">EMAIL</code> sending may be restricted; adding <code class="sl-mono">RESEND_API_KEY</code> enables automatic fallback to the Resend API.</li>
+          <li>Use <code class="sl-mono">/api/health</code> for uptime monitors (Atalaya, StatusBeam, or external probes); it returns HTTP 200 when core D1 tables exist and HTTP 503 otherwise.</li>
+          <li>Per-tenant Stripe, Resend, and Twilio credentials can be stored encrypted in D1 via Settings once <code class="sl-mono">DOCUMENT_ENCRYPTION_KEY</code> is set.</li>
+        </ul>
+      </section>
+    </>
+  )}
+</AppLayout>

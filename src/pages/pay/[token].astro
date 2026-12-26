@@ -1,0 +1,438 @@
+---
+import '@/styles/global.css';
+import { and, desc, eq } from 'drizzle-orm';
+import { getDb } from '@/db';
+import { tuitionPayLinks } from '@/db/pay-links-schema';
+import { families, invoiceItems, invoices, organization, payments, tenantSettings } from '@/db/schema';
+import { getOrgInitials, resolveTenantAccent } from '@/lib/brand';
+import { getTenantIntegrationStatus } from '@/lib/integrations';
+import { formatMoney, todayIsoDate } from '@/lib/rules';
+import { isValidPayToken } from '@/lib/tuition-pay';
+
+const { token } = Astro.params;
+if (!isValidPayToken(token)) {
+  return new Response('Invoice not found.', { status: 404 });
+}
+
+const db = getDb(Astro.locals.runtime.env.DB);
+const [link] = await db
+  .select()
+  .from(tuitionPayLinks)
+  .where(eq(tuitionPayLinks.token, token))
+  .limit(1);
+
+if (!link) {
+  return new Response('Invoice not found.', { status: 404 });
+}
+
+const [[inv], [org], [settings], [family], items, paymentRows] = await Promise.all([
+  db
+    .select()
+    .from(invoices)
+    .where(and(eq(invoices.id, link.invoiceId), eq(invoices.organizationId, link.organizationId)))
+    .limit(1),
+  db.select().from(organization).where(eq(organization.id, link.organizationId)).limit(1),
+  db.select().from(tenantSettings).where(eq(tenantSettings.organizationId, link.organizationId)).limit(1),
+  db
+    .select()
+    .from(families)
+    .where(and(eq(families.id, link.familyId), eq(families.organizationId, link.organizationId)))
+    .limit(1),
+  db
+    .select()
+    .from(invoiceItems)
+    .where(and(eq(invoiceItems.invoiceId, link.invoiceId), eq(invoiceItems.organizationId, link.organizationId))),
+  db
+    .select()
+    .from(payments)
+    .where(and(eq(payments.invoiceId, link.invoiceId), eq(payments.organizationId, link.organizationId)))
+    .orderBy(desc(payments.paidAt)),
+]);
+
+if (!inv || !org) {
+  return new Response('Invoice not found.', { status: 404 });
+}
+
+let stripeReady = false;
+try {
+  const status = await getTenantIntegrationStatus(Astro.locals.runtime.env, db, link.organizationId);
+  stripeReady = status.stripeReady;
+} catch {
+  stripeReady = false;
+}
+
+const centerName = settings?.legalName || org.name;
+const accentColor = resolveTenantAccent(settings?.primaryColor);
+const logoUrl = settings?.logoUrl?.trim() || org.logo?.trim() || '';
+const initials = getOrgInitials(centerName);
+const tz = settings?.timezone || 'America/New_York';
+const today = todayIsoDate(tz);
+
+const remainingCents = Math.max(0, inv.totalCents - inv.paidCents);
+const isPaid = inv.status === 'paid' || remainingCents === 0;
+const isPayable = (inv.status === 'open' || inv.status === 'partial') && remainingCents > 0;
+const isOverdue = isPayable && inv.dueDate < today;
+
+const justPaid = Astro.url.searchParams.get('paid') === '1';
+const justCanceled = Astro.url.searchParams.get('canceled') === '1';
+
+const statusBadge = isPaid
+  ? { label: 'Paid in Full', cls: 'bg-emerald-100 text-emerald-900 border-emerald-200' }
+  : inv.status === 'void'
+    ? { label: 'Void', cls: 'bg-slate-100 text-slate-700 border-slate-200' }
+    : inv.status === 'waived'
+      ? { label: 'Waived', cls: 'bg-slate-100 text-slate-700 border-slate-200' }
+      : isOverdue
+        ? { label: 'Past Due', cls: 'bg-red-100 text-red-900 border-red-200' }
+        : inv.status === 'partial'
+          ? { label: 'Partial Balance', cls: 'bg-amber-100 text-amber-900 border-amber-200' }
+          : { label: 'Open', cls: 'bg-sl-schoolage text-sl-primary border-sl-line' };
+
+const checkoutEndpoint = `/api/pay/${encodeURIComponent(token)}/checkout`;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Invoice {inv.invoiceNumber} — {centerName}</title>
+    <link rel="icon" href="/assets/sunlark-favicon.png" type="image/png" />
+    <style>
+      @media print {
+        .no-print { display: none !important; }
+        body { background: #ffffff !important; }
+        .print-sheet { box-shadow: none !important; border: none !important; }
+      }
+    </style>
+  </head>
+  <body class="min-h-screen bg-sl-canvas text-sl-ink antialiased">
+    <main class="max-w-2xl mx-auto px-4 py-6 sm:py-10">
+      <!-- Top Action Bar -->
+      <div class="no-print flex items-center justify-between gap-3 mb-4">
+        <div class="flex items-center gap-2 text-xs font-semibold text-sl-muted">
+          <span class="inline-block h-2 w-2 rounded-full bg-emerald-500"></span>
+          <span>Secure Tuition Invoice</span>
+        </div>
+        <button
+          type="button"
+          onclick="window.print()"
+          class="sl-btn-outline text-xs py-2 px-3 min-h-[40px]"
+        >
+          Print Receipt
+        </button>
+      </div>
+
+      {justPaid && (
+        <div
+          role="status"
+          class="no-print mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
+        >
+          <p class="font-extrabold">Thank you for your payment!</p>
+          <p class="text-xs mt-0.5 text-emerald-800">
+            {isPaid
+              ? 'Your invoice is marked Paid in Full. You may print this page as your receipt.'
+              : 'Your payment is being confirmed by Stripe (ACH transfers may take a few business days). Refresh shortly to see your updated receipt.'}
+          </p>
+        </div>
+      )}
+
+      {justCanceled && !isPaid && (
+        <div
+          role="status"
+          class="no-print mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+        >
+          <p class="font-extrabold">Checkout canceled</p>
+          <p class="text-xs mt-0.5 text-amber-800">
+            No payment was charged. You can complete payment whenever you are ready below.
+          </p>
+        </div>
+      )}
+
+      <!-- Main Invoice / Receipt Card -->
+      <article class="sl-card print-sheet overflow-hidden">
+        <!-- Branded Top Strip -->
+        <div class="h-1.5 w-full" style={`background-color: ${accentColor}`}></div>
+
+        <div class="p-6 sm:p-8">
+          <!-- Center Branding & Invoice Header -->
+          <header class="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-6 border-b border-sl-line">
+            <div class="flex items-start gap-3.5 min-w-0">
+              {logoUrl ? (
+                <img
+                  src={logoUrl}
+                  alt={centerName}
+                  class="h-14 w-14 rounded-xl object-contain bg-white border border-sl-line shrink-0"
+                />
+              ) : (
+                <div
+                  class="h-14 w-14 rounded-xl flex items-center justify-center text-white font-extrabold text-lg shrink-0"
+                  style={`background-color: ${accentColor}`}
+                >
+                  {initials}
+                </div>
+              )}
+              <div class="min-w-0">
+                <h1 class="text-xl font-extrabold leading-tight" style={`color: ${accentColor}`}>
+                  {centerName}
+                </h1>
+                {settings?.address && <p class="text-xs text-sl-muted mt-0.5">{settings.address}</p>}
+                {(settings?.phone || settings?.email) && (
+                  <p class="text-xs text-sl-muted">
+                    {[settings?.phone, settings?.email].filter(Boolean).join(' · ')}
+                  </p>
+                )}
+                {settings?.licenseNumber && (
+                  <p class="text-[11px] font-bold text-sl-accent mt-1">
+                    License #{settings.licenseNumber}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div class="sm:text-right shrink-0">
+              <div class="text-[11px] font-extrabold uppercase tracking-widest text-sl-muted">
+                {isPaid ? 'Payment Receipt' : 'Tuition Invoice'}
+              </div>
+              <div class="text-xl font-extrabold text-sl-primary mt-0.5">{inv.invoiceNumber}</div>
+              <div class="mt-2">
+                <span
+                  class={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-extrabold border ${statusBadge.cls}`}
+                >
+                  {statusBadge.label}
+                </span>
+              </div>
+            </div>
+          </header>
+
+          <!-- Billing Summary Metadata -->
+          <section class="grid grid-cols-1 sm:grid-cols-2 gap-4 py-5 border-b border-sl-line text-sm">
+            <div>
+              <div class="text-[11px] font-bold uppercase tracking-wider text-sl-muted">Billed To</div>
+              <div class="font-extrabold text-sl-primary mt-1">
+                {family?.primaryGuardianName || 'Family Account'}
+              </div>
+              {family?.address && <div class="text-xs text-sl-muted mt-0.5">{family.address}</div>}
+              {family?.primaryEmail && <div class="text-xs text-sl-muted">{family.primaryEmail}</div>}
+            </div>
+            <div class="sm:text-right space-y-1 text-xs">
+              <div>
+                <span class="text-sl-muted">Billing Period:</span>{' '}
+                <strong class="text-sl-ink">{inv.periodStart} – {inv.periodEnd}</strong>
+              </div>
+              <div>
+                <span class="text-sl-muted">Due Date:</span>{' '}
+                <strong class={isOverdue ? 'text-red-700' : 'text-sl-ink'}>{inv.dueDate}</strong>
+              </div>
+              <div>
+                <span class="text-sl-muted">Total Invoice:</span>{' '}
+                <strong class="text-sl-ink">{formatMoney(inv.totalCents)}</strong>
+              </div>
+            </div>
+          </section>
+
+          <!-- Balance / Pay Callout -->
+          {isPaid ? (
+            <section class="my-6 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div class="text-xs font-extrabold uppercase tracking-wider text-emerald-800">
+                  Paid in Full
+                </div>
+                <p class="text-sm text-emerald-900 mt-0.5">
+                  Thank you! This invoice has been settled and no balance remains.
+                </p>
+              </div>
+              <div class="sm:text-right shrink-0">
+                <div class="text-xs text-emerald-800">Total Paid</div>
+                <div class="text-2xl font-extrabold text-emerald-900">{formatMoney(inv.paidCents)}</div>
+              </div>
+            </section>
+          ) : isPayable ? (
+            <section class="my-6 rounded-2xl border border-sl-line bg-sl-infant/40 p-5">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <div class="text-xs font-extrabold uppercase tracking-wider text-sl-muted">
+                    Balance Due
+                  </div>
+                  <div class="text-3xl font-extrabold text-sl-primary mt-0.5">
+                    {formatMoney(remainingCents)}
+                  </div>
+                  {inv.paidCents > 0 && (
+                    <div class="text-xs text-sl-muted mt-0.5">
+                      {formatMoney(inv.paidCents)} already received toward {formatMoney(inv.totalCents)}
+                    </div>
+                  )}
+                </div>
+
+                <div class="no-print sm:text-right">
+                  {stripeReady ? (
+                    <button
+                      id="pay-online-btn"
+                      type="button"
+                      data-checkout-url={checkoutEndpoint}
+                      class="w-full sm:w-auto px-6 py-3 rounded-xl text-white font-extrabold text-sm shadow-sm transition-opacity hover:opacity-95 cursor-pointer"
+                      style={`background-color: ${accentColor}`}
+                    >
+                      Pay Online with Card / ACH
+                    </button>
+                  ) : (
+                    <div class="rounded-xl bg-white border border-sl-line px-4 py-3 text-xs text-sl-muted max-w-xs">
+                      <strong class="block text-sl-primary mb-0.5">Online checkout unavailable</strong>
+                      Online payments are not enabled yet. Please contact {centerName}
+                      {settings?.phone ? ` at ${settings.phone}` : ''}
+                      {settings?.email ? ` (${settings.email})` : ''} to submit payment.
+                    </div>
+                  )}
+                </div>
+              </div>
+              <p id="pay-error" class="hidden mt-3 text-xs font-bold text-red-700" role="alert"></p>
+            </section>
+          ) : null}
+
+          <!-- Line Items -->
+          <section class="py-2">
+            <h2 class="text-xs font-extrabold uppercase tracking-wider text-sl-muted mb-3">
+              Itemized Charges
+            </h2>
+            <div class="overflow-x-auto">
+              <table class="w-full text-sm">
+                <thead>
+                  <tr class="border-b border-sl-line text-[11px] uppercase tracking-wider text-sl-muted">
+                    <th class="pb-2 text-left font-bold">Description</th>
+                    <th class="pb-2 text-right font-bold w-16">Qty</th>
+                    <th class="pb-2 text-right font-bold w-24">Unit</th>
+                    <th class="pb-2 text-right font-bold w-24">Amount</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-sl-line/60">
+                  {items.length > 0 ? (
+                    items.map((item) => (
+                      <tr>
+                        <td class="py-3 pr-2 text-sl-ink">{item.description}</td>
+                        <td class="py-3 text-right text-sl-muted">{item.quantity}</td>
+                        <td class="py-3 text-right text-sl-muted">{formatMoney(item.unitPriceCents)}</td>
+                        <td class="py-3 text-right font-semibold text-sl-ink">{formatMoney(item.amountCents)}</td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td class="py-3 text-sl-muted" colspan="4">
+                        Tuition charges for {inv.periodStart} – {inv.periodEnd}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Totals -->
+            <div class="mt-4 pt-4 border-t border-sl-line space-y-1.5 text-sm">
+              <div class="flex justify-between text-sl-muted">
+                <span>Subtotal</span>
+                <span>{formatMoney(inv.subtotalCents)}</span>
+              </div>
+              {inv.feesCents > 0 && (
+                <div class="flex justify-between text-sl-muted">
+                  <span>Fees</span>
+                  <span>{formatMoney(inv.feesCents)}</span>
+                </div>
+              )}
+              {inv.creditsCents > 0 && (
+                <div class="flex justify-between text-emerald-700">
+                  <span>Credits</span>
+                  <span>-{formatMoney(inv.creditsCents)}</span>
+                </div>
+              )}
+              <div class="flex justify-between font-bold text-sl-ink pt-1.5 border-t border-sl-line/60">
+                <span>Invoice Total</span>
+                <span>{formatMoney(inv.totalCents)}</span>
+              </div>
+              <div class="flex justify-between text-emerald-800">
+                <span>Payments Received</span>
+                <span>-{formatMoney(inv.paidCents)}</span>
+              </div>
+              <div class="flex justify-between text-base font-extrabold text-sl-primary pt-2 border-t-2 border-sl-primary">
+                <span>Balance Due</span>
+                <span>{formatMoney(remainingCents)}</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- Payments Received History -->
+          {paymentRows.length > 0 && (
+            <section class="mt-6 pt-5 border-t border-sl-line">
+              <h2 class="text-xs font-extrabold uppercase tracking-wider text-sl-muted mb-3">
+                Payments Received
+              </h2>
+              <ul class="divide-y divide-sl-line/60 text-xs">
+                {paymentRows.map((p) => (
+                  <li class="py-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span class="font-bold text-sl-primary">{p.receiptNumber}</span>
+                      <span class="text-sl-muted ml-2">{p.paidAt.slice(0, 10)}</span>
+                      <span class="ml-2 inline-block px-2 py-0.5 rounded bg-sl-preschool text-sl-primary font-bold uppercase text-[10px]">
+                        {p.paymentMethod.replace(/_/g, ' ')}
+                      </span>
+                    </div>
+                    <span class="font-extrabold text-emerald-800">{formatMoney(p.amountCents)}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {inv.notes && (
+            <section class="mt-6 pt-4 border-t border-sl-line text-xs text-sl-muted">
+              <strong class="text-sl-ink">Notes:</strong> {inv.notes}
+            </section>
+          )}
+
+          <footer class="mt-8 pt-4 border-t border-sl-line text-center text-[11px] text-sl-muted">
+            <p>
+              Retain paid receipts for your dependent care tax credit (IRS Form 2441) records.
+            </p>
+            <p class="mt-1 font-semibold text-sl-primary/80">
+              {centerName} · Powered by Sunlark
+            </p>
+          </footer>
+        </div>
+      </article>
+    </main>
+
+    <script>
+      const btn = document.getElementById('pay-online-btn') as HTMLButtonElement | null;
+      const errEl = document.getElementById('pay-error');
+
+      btn?.addEventListener('click', async () => {
+        const checkoutUrl = btn.dataset.checkoutUrl;
+        if (!checkoutUrl) return;
+
+        const originalText = btn.textContent || 'Pay Online with Card / ACH';
+        btn.disabled = true;
+        btn.textContent = 'Starting secure checkout...';
+        if (errEl) {
+          errEl.classList.add('hidden');
+          errEl.textContent = '';
+        }
+
+        try {
+          const res = await fetch(checkoutUrl, { method: 'POST' });
+          const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
+          if (!res.ok || !data.url) {
+            throw new Error(data.error || 'Could not start online checkout. Please try again.');
+          }
+          window.location.href = data.url;
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = originalText;
+          if (errEl) {
+            errEl.textContent =
+              err instanceof Error ? err.message : 'Unable to start checkout right now.';
+            errEl.classList.remove('hidden');
+          }
+        }
+      });
+    </script>
+  </body>
+</html>
