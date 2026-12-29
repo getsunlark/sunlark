@@ -5,6 +5,14 @@ import { z } from 'zod';
 import { getDb, type AppDb } from '@/db';
 import { families, familyMembers, member, session, user } from '@/db/schema';
 import { createAuth, normalizeUsPhone } from '@/lib/auth';
+import { mintBetterAuthSessionCookie } from '@/lib/passkey';
+import {
+  checkTwilioVerifyCode,
+  logTwilioVerifyFailure,
+  resolveTwilioOtpMode,
+  sendTwilioVerifyCode,
+  TwilioVerifyError,
+} from '@/lib/twilio-verify';
 
 const ActionSchema = z.discriminatedUnion('action', [
   z.object({
@@ -139,7 +147,15 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
       return Response.json({ error: 'Please enter a valid 10-digit phone number and 6-digit code.' }, { status: 400 });
     }
 
-    const db = getDb(getWorkerEnv(locals).DB);
+    const env = getWorkerEnv(locals);
+    const envMap = env as unknown as Record<string, string | undefined>;
+    const isLocal = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+    const mode = resolveTwilioOtpMode(envMap);
+    const sessionOrigin = isLocal
+      ? url.origin
+      : envMap.APP_URL || envMap.BETTER_AUTH_URL || url.origin;
+
+    const db = getDb(env.DB);
     const normalized = normalizeUsPhone(parsed.data.phone);
     const targetDigits = digitsOnly(normalized);
 
@@ -173,28 +189,171 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
       );
     }
 
+    if (mode === 'none' && !isLocal) {
+      return Response.json(
+        { error: 'SMS verification codes are not configured yet. Please sign in with an email link below.' },
+        { status: 503 }
+      );
+    }
+
+    if (mode === 'verify') {
+      if (parsed.data.action === 'send') {
+        try {
+          await sendTwilioVerifyCode(envMap, normalized);
+        } catch (err) {
+          logTwilioVerifyFailure('send', err);
+          if (
+            err instanceof TwilioVerifyError &&
+            (err.status === 429 || err.errorCode === '20429' || err.errorCode === '60203')
+          ) {
+            return Response.json(
+              { error: 'Too many verification code requests. Please wait a few minutes or sign in with an email link below.' },
+              { status: 429 }
+            );
+          }
+          if (
+            err instanceof TwilioVerifyError &&
+            (err.errorCode === '60200' || err.errorCode === '60205')
+          ) {
+            return Response.json(
+              { error: 'That phone number cannot receive SMS text codes. Please check the number or sign in with an email link below.' },
+              { status: 400 }
+            );
+          }
+          return Response.json(
+            { error: 'Unable to send verification code right now. Please try again or use an email sign-in link below.' },
+            { status: 502 }
+          );
+        }
+
+        return Response.json({
+          ok: true,
+          phone: normalized,
+          message: 'A 6-digit verification code has been sent to your phone.',
+        });
+      }
+
+      let check: { approved: boolean; status: string };
+      try {
+        check = await checkTwilioVerifyCode(envMap, normalized, parsed.data.code);
+      } catch (err) {
+        logTwilioVerifyFailure('check', err);
+        if (err instanceof TwilioVerifyError && err.errorCode === '60202') {
+          return Response.json(
+            { error: 'Too many incorrect attempts. Please request a new 6-digit code.' },
+            { status: 400 }
+          );
+        }
+        if (err instanceof TwilioVerifyError && (err.status === 429 || err.errorCode === '20429')) {
+          return Response.json(
+            { error: 'Too many verification attempts. Please wait a few minutes and try again.' },
+            { status: 429 }
+          );
+        }
+        return Response.json(
+          { error: 'Verification service is temporarily unavailable. Please try again or use an email sign-in link below.' },
+          { status: 502 }
+        );
+      }
+
+      if (!check.approved) {
+        return Response.json({ error: 'Invalid or expired 6-digit code.' }, { status: 400 });
+      }
+
+      const now = new Date();
+      const tempEmail = `${normalized.replace(/\D/g, '')}@parents.sunlark.local`;
+      let [existingUser] = await db
+        .select()
+        .from(user)
+        .where(eq(user.phoneNumber, normalized))
+        .limit(1);
+
+      if (!existingUser) {
+        [existingUser] = await db
+          .select()
+          .from(user)
+          .where(eq(user.email, tempEmail))
+          .limit(1);
+      }
+
+      let userId: string;
+      if (existingUser) {
+        userId = existingUser.id;
+        await db
+          .update(user)
+          .set({
+            name: matchedFamily.primaryGuardianName,
+            phoneNumber: existingUser.phoneNumber ?? normalized,
+            phoneNumberVerified: true,
+            updatedAt: now,
+          })
+          .where(eq(user.id, userId));
+      } else {
+        userId = crypto.randomUUID();
+        await db.insert(user).values({
+          id: userId,
+          name: matchedFamily.primaryGuardianName,
+          email: tempEmail,
+          emailVerified: false,
+          phoneNumber: normalized,
+          phoneNumberVerified: true,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+
+      await linkVerifiedPhoneParent(db, matchedFamily, userId, normalized, now);
+
+      const { setCookie } = await mintBetterAuthSessionCookie({
+        db,
+        env,
+        request,
+        origin: sessionOrigin,
+        userId,
+        activeOrganizationId: matchedFamily.organizationId,
+      });
+
+      return new Response(JSON.stringify({ ok: true, redirectTo: '/portal' }), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json',
+          'Set-Cookie': setCookie,
+        },
+      });
+    }
+
     if (parsed.data.action === 'send') {
       let generatedCode = '';
-      const auth = createAuth(getWorkerEnv(locals), url.origin, (code) => {
+      const auth = createAuth(env, url.origin, (code) => {
         generatedCode = code;
       });
 
-      await auth.api.sendPhoneNumberOTP({
-        body: { phoneNumber: normalized },
-      });
+      try {
+        await auth.api.sendPhoneNumberOTP({
+          body: { phoneNumber: normalized },
+        });
+      } catch (err) {
+        if (mode === 'messaging') {
+          console.error('Parent OTP SMS send error:', err);
+          return Response.json(
+            { error: 'Unable to send verification code right now. Please try again or use an email sign-in link below.' },
+            { status: 502 }
+          );
+        }
+        throw err;
+      }
 
-      const isLocal = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
       return Response.json({
         ok: true,
         phone: normalized,
         message: 'A 6-digit verification code has been sent to your phone.',
         // Only echoed on localhost when Twilio is not configured for local dev / automated testing
-        ...(isLocal && generatedCode ? { devCode: generatedCode } : {}),
+        ...(mode === 'none' && isLocal && generatedCode ? { devCode: generatedCode } : {}),
       });
     }
 
     // Verify 6-digit OTP via Better Auth phoneNumber plugin (creates real signed Better Auth session cookie!)
-    const auth = createAuth(getWorkerEnv(locals), url.origin);
+    const auth = createAuth(env, url.origin);
     const verifyRes = await auth.api.verifyPhoneNumber({
       body: {
         phoneNumber: normalized,

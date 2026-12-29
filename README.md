@@ -110,7 +110,8 @@ Self-hosted Sunlark works out of the box with just `BETTER_AUTH_SECRET`, D1 (`DB
 | `DOCUMENT_ENCRYPTION_KEY` | Enables AES-256-GCM encryption at rest for R2 vault documents & incident/drill evidence photos. |
 | `EMAIL_FROM` / `EMAIL_FROM_NAME` | Sender address and display name for transactional emails (uses Cloudflare `EMAIL` binding by default). |
 | `RESEND_API_KEY` | Optional Resend API key fallback when Cloudflare Email Sending (`EMAIL`) is not bound. |
-| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` | Enables SMS one-time passcodes for Parent Portal login and parent SMS alerts. |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_VERIFY_SERVICE_SID` | Recommended for Parent Portal 6-digit SMS login codes via Twilio Verify v2 (no A2P 10DLC campaign wait). |
+| `TWILIO_FROM_NUMBER` | Optional Programmable SMS sender number fallback when `TWILIO_VERIFY_SERVICE_SID` is not set (and for parent SMS alerts). |
 | `KINDERBRIDGE_API_URL`, `KINDERBRIDGE_PROVIDER_ID`, `KINDERBRIDGE_API_KEY` | Enables live KinderBridge API sync for Ohio CCTAP providers. |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_*` | Only needed for Managed Cloud SaaS billing (`SUNLARK_EDITION="cloud"`). |
 

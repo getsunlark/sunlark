@@ -18,9 +18,9 @@ export async function sendSmsViaTwilio(
   toPhone: string,
   body: string
 ): Promise<boolean> {
-  const sid = env.TWILIO_ACCOUNT_SID;
-  const token = env.TWILIO_AUTH_TOKEN;
-  const from = env.TWILIO_FROM_NUMBER;
+  const sid = env.TWILIO_ACCOUNT_SID?.trim();
+  const token = env.TWILIO_AUTH_TOKEN?.trim();
+  const from = env.TWILIO_FROM_NUMBER?.trim();
   if (!sid || !token || !from) return false;
 
   const authHeader = btoa(`${sid}:${token}`);
@@ -37,7 +37,20 @@ export async function sendSmsViaTwilio(
     },
     15_000
   );
-  return res.ok;
+  if (!res.ok) {
+    let code: string | null = null;
+    try {
+      const data = (await res.json()) as { code?: number | string | null };
+      if (data && data.code !== undefined && data.code !== null) {
+        code = String(data.code);
+      }
+    } catch {
+      code = null;
+    }
+    console.error(JSON.stringify({ event: 'twilio_sms_failed', status: res.status, code }));
+    return false;
+  }
+  return true;
 }
 
 export function createAuth(
@@ -102,12 +115,21 @@ export function createAuth(
         expiresIn: 600, // 10 minutes
         sendOTP: async ({ phoneNumber: to, code }) => {
           onOtpGenerated?.(code);
-          const sent = await sendSmsViaTwilio(
-            envMap,
-            to,
-            `Your Sunlark Parent Portal verification code is ${code}. It expires in 10 minutes.`
+          const messagingConfigured = Boolean(
+            envMap.TWILIO_ACCOUNT_SID?.trim() &&
+              envMap.TWILIO_AUTH_TOKEN?.trim() &&
+              envMap.TWILIO_FROM_NUMBER?.trim()
           );
-          if (!sent) {
+          if (messagingConfigured) {
+            const sent = await sendSmsViaTwilio(
+              envMap,
+              to,
+              `Your Sunlark Parent Portal verification code is ${code}. It expires in 10 minutes.`
+            );
+            if (!sent) {
+              throw new Error('Twilio SMS delivery failed');
+            }
+          } else if (isLocalOrigin) {
             console.log(`[Parent OTP] ${to} -> ${code}`);
           }
         },

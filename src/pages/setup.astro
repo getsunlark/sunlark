@@ -238,20 +238,36 @@ if (isAuthorized) {
   // 8. Optional SMS / Twilio
   const twilioSid = hasNonEmpty(envMap.TWILIO_ACCOUNT_SID);
   const twilioToken = hasNonEmpty(envMap.TWILIO_AUTH_TOKEN);
+  const twilioVerifySid = hasNonEmpty(envMap.TWILIO_VERIFY_SERVICE_SID);
   const twilioFrom = hasNonEmpty(envMap.TWILIO_FROM_NUMBER);
-  const twilioCount = [twilioSid, twilioToken, twilioFrom].filter(Boolean).length;
+  const verifyReady = twilioSid && twilioToken && twilioVerifySid;
+  const messagingReady = twilioSid && twilioToken && twilioFrom;
+  const anyTwilioSet = twilioSid || twilioToken || twilioVerifySid || twilioFrom;
   checks.push({
     id: 'twilio',
     label: 'SMS / Twilio (Optional)',
     category: 'Email & Integrations',
-    status: twilioCount === 3 ? 'ready' : twilioCount === 0 ? 'optional_off' : 'warn',
-    badge: twilioCount === 3 ? 'Configured' : twilioCount === 0 ? 'Not configured' : `${twilioCount}/3 vars set`,
+    status: verifyReady || messagingReady ? 'ready' : anyTwilioSet ? 'warn' : 'optional_off',
+    badge:
+      verifyReady && messagingReady
+        ? 'Verify + SMS Configured'
+        : verifyReady
+          ? 'Verify Configured'
+          : messagingReady
+            ? 'SMS Configured'
+            : anyTwilioSet
+              ? 'Partially configured'
+              : 'Not configured',
     detail:
-      twilioCount === 3
-        ? 'TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_FROM_NUMBER are set in environment (values hidden). Supports SMS OTP login and parent alerts.'
-        : twilioCount === 0
-          ? 'Optional environment fallback for SMS one-time passcodes and parent alerts. Centers can also configure credentials per-tenant in Settings.'
-          : 'Partially configured. Set all three of TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_FROM_NUMBER (values hidden).',
+      verifyReady && messagingReady
+        ? 'TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_VERIFY_SERVICE_SID, and TWILIO_FROM_NUMBER are set in environment (values hidden). Uses Twilio Verify v2 for Parent Portal sign-in codes and supports Programmable SMS.'
+        : verifyReady
+          ? 'TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_VERIFY_SERVICE_SID are set in environment (values hidden). Parent Portal 6-digit sign-in codes are sent via Twilio Verify v2.'
+          : messagingReady
+            ? 'TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_FROM_NUMBER are set in environment (values hidden). Supports Programmable SMS OTP login and parent alerts.'
+            : anyTwilioSet
+              ? 'Partially configured. Set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_VERIFY_SERVICE_SID for Twilio Verify v2 sign-in codes (or TWILIO_FROM_NUMBER for Programmable SMS fallback).'
+              : 'Optional. Set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_VERIFY_SERVICE_SID for Parent Portal 6-digit sign-in codes via Twilio Verify v2 (no 10DLC wait). Centers can also configure credentials per-tenant in Settings.',
   });
 
   // 9. Optional Stripe Tuition Pay Links

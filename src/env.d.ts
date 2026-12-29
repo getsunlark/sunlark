@@ -8,6 +8,10 @@ interface Env {
   POSTHOG_HOST?: string;
   POSTHOG_PROJECT_ID?: string;
   SUPPORT_EMAIL?: string;
+  TWILIO_ACCOUNT_SID?: string;
+  TWILIO_AUTH_TOKEN?: string;
+  TWILIO_VERIFY_SERVICE_SID?: string;
+  TWILIO_FROM_NUMBER?: string;
 }
 
 declare module 'cloudflare:workers' {
