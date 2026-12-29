@@ -113,6 +113,7 @@ export const tenantSettings = sqliteTable('tenant_settings', {
   toddlerWeeklyCents: integer('toddler_weekly_cents').notNull().default(37500),
   preschoolWeeklyCents: integer('preschool_weekly_cents').notNull().default(32500),
   schoolAgeWeeklyCents: integer('school_age_weekly_cents').notNull().default(27500),
+  schoolAgeBreakWeeklyCents: integer('school_age_break_weekly_cents').notNull().default(30000),
   infantHourlyCents: integer('infant_hourly_cents').notNull().default(1600),
   toddlerHourlyCents: integer('toddler_hourly_cents').notNull().default(1600),
   preschoolHourlyCents: integer('preschool_hourly_cents').notNull().default(1300),
@@ -465,6 +466,21 @@ export const payments = sqliteTable(
     notes: text('notes'),
   },
   (t) => [uniqueIndex('idx_payments_org_rcp').on(t.organizationId, t.receiptNumber)]
+);
+
+export const schoolBreakPeriods = sqliteTable(
+  'school_break_periods',
+  {
+    id: text('id').primaryKey(),
+    organizationId: text('organization_id').notNull().references(() => organization.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    startDate: text('start_date').notNull(),
+    endDate: text('end_date').notNull(),
+    weeklyRateCents: integer('weekly_rate_cents'),
+    notes: text('notes'),
+    createdAt: text('created_at').notNull(),
+  },
+  (t) => [index('idx_school_breaks_org_dates').on(t.organizationId, t.startDate, t.endDate)]
 );
 
 export const ledgerAccounts = sqliteTable(

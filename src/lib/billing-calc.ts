@@ -9,6 +9,7 @@ export interface RateSettingsLike {
   toddlerWeeklyCents: number;
   preschoolWeeklyCents: number;
   schoolAgeWeeklyCents: number;
+  schoolAgeBreakWeeklyCents?: number | null;
   infantHourlyCents: number;
   toddlerHourlyCents: number;
   preschoolHourlyCents: number;
@@ -67,6 +68,7 @@ export interface ComputeChildPeriodChargesInput {
   };
   familyBillingFrequency?: string | null;
   weeklyScheduledHours?: number | null;
+  schoolAgeBreak?: { rateCents: number; labelSuffix: string } | null;
   logs: AttendanceDurationLog[];
   settings?: RateSettingsLike | null;
   periodStart: string;
@@ -260,9 +262,10 @@ export function computeChildPeriodCharges(input: ComputeChildPeriodChargesInput)
   includedHours: number;
   scheduledHours: number;
   extraHours: number;
+  schoolAgeBreakApplied: boolean;
   lines: ComputedInvoiceLine[];
 } {
-  const { child, familyBillingFrequency, weeklyScheduledHours, logs, settings, periodStart, periodEnd } = input;
+  const { child, familyBillingFrequency, weeklyScheduledHours, schoolAgeBreak, logs, settings, periodStart, periodEnd } = input;
   const effective = resolveChildEffectiveRates(child, familyBillingFrequency, settings);
   const { plan, weeklyCents, hourlyCents } = effective;
   const attendedHours = roundMinutesToQuarterHours(computeAttendedMinutes(logs));
@@ -282,7 +285,7 @@ export function computeChildPeriodCharges(input: ComputeChildPeriodChargesInput)
 
   if (plan === 'hourly') {
     if (attendedHours <= 0) {
-      return { plan, attendedHours: 0, includedHours: 0, scheduledHours: 0, extraHours: 0, lines: [] };
+      return { plan, attendedHours: 0, includedHours: 0, scheduledHours: 0, extraHours: 0, schoolAgeBreakApplied: false, lines: [] };
     }
     const amountCents = Math.round(attendedHours * hourlyCents);
     return {
@@ -291,6 +294,7 @@ export function computeChildPeriodCharges(input: ComputeChildPeriodChargesInput)
       includedHours: 0,
       scheduledHours: 0,
       extraHours: 0,
+      schoolAgeBreakApplied: false,
       lines: [
         {
           childId: child.id,
@@ -305,14 +309,21 @@ export function computeChildPeriodCharges(input: ComputeChildPeriodChargesInput)
     };
   }
 
+  const schoolAgeBreakApplied =
+    child.ageGroup === 'school_age' && Boolean(schoolAgeBreak) && !effective.hasCustomWeekly;
+  const effectiveWeeklyCents = schoolAgeBreakApplied ? schoolAgeBreak!.rateCents : weeklyCents;
+  const weeklyDescription = schoolAgeBreakApplied
+    ? `Weekly School-Age Break Tuition (${schoolAgeBreak!.labelSuffix}) — ${child.fullLegalName} (${periodStart} to ${periodEnd})`
+    : `Weekly ${ageLabel} Tuition — ${child.fullLegalName} (${periodStart} to ${periodEnd})`;
+
   const lines: ComputedInvoiceLine[] = [
     {
       childId: child.id,
       kind: 'weekly_tuition',
-      description: `Weekly ${ageLabel} Tuition — ${child.fullLegalName} (${periodStart} to ${periodEnd})`,
+      description: weeklyDescription,
       quantity: 1,
-      unitPriceCents: weeklyCents,
-      amountCents: weeklyCents,
+      unitPriceCents: effectiveWeeklyCents,
+      amountCents: effectiveWeeklyCents,
       accountCode: '4000',
     },
   ];
@@ -337,6 +348,7 @@ export function computeChildPeriodCharges(input: ComputeChildPeriodChargesInput)
     includedHours,
     scheduledHours: includedHours,
     extraHours,
+    schoolAgeBreakApplied,
     lines,
   };
 }

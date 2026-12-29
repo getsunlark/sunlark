@@ -1,18 +1,36 @@
 import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
-import { and, eq, gte, lte } from 'drizzle-orm';
+import { and, asc, eq, gte, lte } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '@/db';
-import { attendanceLogs, children, families, invoiceItems, invoices } from '@/db/schema';
+import {
+  attendanceLogs,
+  children,
+  families,
+  invoiceItems,
+  invoices,
+  schoolBreakPeriods,
+} from '@/db/schema';
 import { postJournalEntry, receivableAccountForBillingType, revenueAccountForBillingType } from '@/lib/accounting';
 import { computeChildPeriodCharges, type ChildBillingPlan } from '@/lib/billing-calc';
+import {
+  buildBillingRateConfig,
+  isValidIsoDate,
+  resolveSchoolAgeBillingRate,
+} from '@/lib/billing-rates';
 import { todayIsoDate, type AgeGroup } from '@/lib/rules';
 
-const RunWeeklySchema = z.object({
-  periodStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  periodEnd: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-});
+const RunWeeklySchema = z
+  .object({
+    periodStart: z.string().refine(isValidIsoDate, 'Invalid period start date.'),
+    periodEnd: z.string().refine(isValidIsoDate, 'Invalid period end date.'),
+    dueDate: z.string().refine(isValidIsoDate, 'Invalid due date.'),
+    schoolAgeRateMode: z.enum(['auto', 'break', 'regular']).optional().default('auto'),
+  })
+  .refine((d) => d.periodEnd >= d.periodStart, {
+    message: 'Week end date must be on or after week start date.',
+    path: ['periodEnd'],
+  });
 
 export const POST: APIRoute = async ({ request, locals }) => {
   if (!locals.organization || !locals.user) {
@@ -23,23 +41,44 @@ export const POST: APIRoute = async ({ request, locals }) => {
   }
   const orgId = locals.organization.id;
   const settings = locals.tenantSettings;
+  const rateConfig = buildBillingRateConfig(settings);
   const lateFeeCents = settings?.latePickupFeeCents ?? 5000;
 
   try {
     const parsed = RunWeeklySchema.safeParse(await request.json());
     if (!parsed.success) {
-      return Response.json({ error: 'Invalid billing dates.' }, { status: 400 });
+      return Response.json(
+        { error: parsed.error.issues[0]?.message ?? 'Invalid billing dates.' },
+        { status: 400 }
+      );
     }
 
-    const { periodStart, periodEnd, dueDate } = parsed.data;
+    const { periodStart, periodEnd, dueDate, schoolAgeRateMode } = parsed.data;
     const db = getDb(getWorkerEnv(locals).DB);
-    const [activeFamilies, existingInvoices] = await Promise.all([
+    const [activeFamilies, existingInvoices, breakPeriods] = await Promise.all([
       db
         .select()
         .from(families)
         .where(and(eq(families.organizationId, orgId), eq(families.status, 'active'))),
       db.select().from(invoices).where(eq(invoices.organizationId, orgId)),
+      db
+        .select()
+        .from(schoolBreakPeriods)
+        .where(eq(schoolBreakPeriods.organizationId, orgId))
+        .orderBy(asc(schoolBreakPeriods.startDate), asc(schoolBreakPeriods.name)),
     ]);
+
+    const schoolAgeResolution = resolveSchoolAgeBillingRate({
+      periodStart,
+      periodEnd,
+      config: rateConfig,
+      breakPeriods,
+      override: schoolAgeRateMode,
+    });
+    const schoolAgeBreak =
+      schoolAgeResolution.appliedMode === 'break'
+        ? { rateCents: schoolAgeResolution.rateCents, labelSuffix: schoolAgeResolution.labelSuffix }
+        : null;
 
     const prefix = locals.organization.slug.slice(0, 4).toUpperCase().replace(/[^A-Z0-9]/g, 'X');
     const year = new Date().getFullYear();
@@ -47,6 +86,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     let created = 0;
     let waivedPfcc = 0;
     let skipped = 0;
+    let schoolAgeChildrenBilled = 0;
 
     for (const fam of activeFamilies) {
       const dup = existingInvoices.find((i) => i.familyId === fam.id && i.periodStart === periodStart);
@@ -73,6 +113,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
       let totalAttendedLogs = 0;
       let lateFeeOccurrences = 0;
+      let invoiceHasBreakSchoolAge = false;
       const privatePlanKinds = new Set<ChildBillingPlan>();
 
       for (const child of famChildren) {
@@ -105,6 +146,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
               weeklyIncludedHours: child.weeklyIncludedHours,
             },
             familyBillingFrequency: fam.billingFrequency,
+            schoolAgeBreak,
             logs,
             settings,
             periodStart,
@@ -121,6 +163,12 @@ export const POST: APIRoute = async ({ request, locals }) => {
                 amountCents: line.amountCents,
                 accountCode: line.accountCode,
               });
+            }
+            if (child.ageGroup === 'school_age' && computed.plan === 'weekly') {
+              schoolAgeChildrenBilled += 1;
+              if (computed.schoolAgeBreakApplied) {
+                invoiceHasBreakSchoolAge = true;
+              }
             }
           }
         }
@@ -195,12 +243,16 @@ export const POST: APIRoute = async ({ request, locals }) => {
             ? 'private_hourly'
             : 'private_weekly';
 
-      const notes =
+      const baseNote =
         fam.paymentSource === 'pfcc'
           ? 'Ohio PFCC Copay weekly billing run'
           : billingType === 'private_hourly'
             ? 'Private Pay drop-in hourly billing run'
             : 'Private Pay weekly billing run';
+      const notes =
+        fam.paymentSource === 'private_pay' && invoiceHasBreakSchoolAge
+          ? `${baseNote} · School-Age Break Rate (${schoolAgeResolution.labelSuffix})`
+          : baseNote;
 
       await db.insert(invoices).values({
         id: invoiceId,
@@ -254,7 +306,21 @@ export const POST: APIRoute = async ({ request, locals }) => {
       created++;
     }
 
-    return Response.json({ ok: true, created, waivedPfcc, skipped });
+    return Response.json({
+      ok: true,
+      created,
+      waivedPfcc,
+      skipped,
+      schoolAgeRate: {
+        appliedMode: schoolAgeResolution.appliedMode,
+        rateCents: schoolAgeResolution.rateCents,
+        rateSource: schoolAgeResolution.rateSource,
+        breakName: schoolAgeResolution.matchedBreak?.period.name ?? null,
+        overlappingWeekdays: schoolAgeResolution.totalBreakWeekdaysInPeriod,
+        totalWeekdays: schoolAgeResolution.totalWeekdaysInPeriod,
+        schoolAgeChildrenBilled,
+      },
+    });
   } catch (err) {
     console.error('Weekly billing error:', err);
     return Response.json({ error: 'Failed to run weekly billing.' }, { status: 500 });

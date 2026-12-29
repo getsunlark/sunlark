@@ -26,6 +26,7 @@ export const SettingsSchema = z.object({
   toddlerWeeklyDollars: z.coerce.number().min(0),
   preschoolWeeklyDollars: z.coerce.number().min(0),
   schoolAgeWeeklyDollars: z.coerce.number().min(0),
+  schoolAgeBreakWeeklyDollars: z.coerce.number().min(0).optional(),
   infantHourlyDollars: z.coerce.number().min(0).optional(),
   toddlerHourlyDollars: z.coerce.number().min(0).optional(),
   preschoolHourlyDollars: z.coerce.number().min(0).optional(),
@@ -139,6 +140,9 @@ export const POST: APIRoute = async ({ request, locals }) => {
         toddlerWeeklyCents: Math.round(d.toddlerWeeklyDollars * 100),
         preschoolWeeklyCents: Math.round(d.preschoolWeeklyDollars * 100),
         schoolAgeWeeklyCents: Math.round(d.schoolAgeWeeklyDollars * 100),
+        ...(d.schoolAgeBreakWeeklyDollars !== undefined
+          ? { schoolAgeBreakWeeklyCents: Math.round(d.schoolAgeBreakWeeklyDollars * 100) }
+          : {}),
         ...(d.infantHourlyDollars !== undefined ? { infantHourlyCents: Math.round(d.infantHourlyDollars * 100) } : {}),
         ...(d.toddlerHourlyDollars !== undefined ? { toddlerHourlyCents: Math.round(d.toddlerHourlyDollars * 100) } : {}),
         ...(d.preschoolHourlyDollars !== undefined
