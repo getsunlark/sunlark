@@ -8,6 +8,7 @@ import { children, families, invoiceItems, invoices, payments, schoolBreakPeriod
 import { getOrgInitials, resolveTenantAccent } from '@/lib/brand';
 import {
   DEFAULT_WEEKLY_INCLUDED_HOURS,
+  isWeeklyTuitionItem,
   resolveChildBillingPlan,
   resolveChildEffectiveRates,
 } from '@/lib/billing-calc';
@@ -371,6 +372,10 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
                   value={child.id}
                   data-family-id={child.familyId}
                   data-plan={plan}
+                  data-payment-source={fam?.paymentSource ?? 'private_pay'}
+                  data-age-group={child.ageGroup}
+                  data-has-custom-weekly={eff.hasCustomWeekly ? 'true' : 'false'}
+                  data-weekly-rate={(eff.weeklyCents / 100).toFixed(2)}
                   data-hourly-rate={(rateCents / 100).toFixed(2)}
                 >
                   {child.fullLegalName} ({plan === 'hourly' ? 'Drop-In' : 'Weekly'} · {formatMoney(rateCents)}/hr)
@@ -410,8 +415,17 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
           <option value="">Create new standalone invoice</option>
           {openInvoices.map((inv) => {
             const fam = famMap.get(inv.familyId);
+            const hasWeeklyTuition = (itemsByInvoice.get(inv.id) ?? []).some((item) =>
+              isWeeklyTuitionItem(item)
+            );
             return (
-              <option value={inv.id} data-family-id={inv.familyId}>
+              <option
+                value={inv.id}
+                data-family-id={inv.familyId}
+                data-period-start={inv.periodStart}
+                data-period-end={inv.periodEnd}
+                data-has-weekly-tuition={hasWeeklyTuition ? 'true' : 'false'}
+              >
                 {inv.invoiceNumber} — {fam?.primaryGuardianName ?? 'Family'} ({formatMoney(inv.totalCents - inv.paidCents)} due)
               </option>
             );
@@ -728,6 +742,7 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
 
   <script>
     import {
+      getCurrentBillingWeek,
       resolveSchoolAgeBillingRate,
       type BillingRateConfig,
       type SchoolAgeRateOverride,
@@ -830,6 +845,7 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
     const ehTypeSel = document.getElementById('eh-type') as HTMLSelectElement | null;
     const ehHoursInput = document.getElementById('eh-hours') as HTMLInputElement | null;
     const ehRateInput = document.getElementById('eh-rate') as HTMLInputElement | null;
+    const ehDateInput = document.getElementById('eh-date') as HTMLInputElement | null;
     const ehInvoiceSel = document.getElementById('eh-invoice') as HTMLSelectElement | null;
     const ehPreview = document.getElementById('extra-hours-preview');
 
@@ -838,8 +854,73 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
       const hours = Number(ehHoursInput.value || 0);
       const rate = Number(ehRateInput.value || 0);
       const rounded = hours > 0 ? Math.round(hours * 4) / 4 : 0;
-      const est = rounded * rate;
-      ehPreview.textContent = `Est. Charge: $${(Number.isFinite(est) && est > 0 ? est : 0).toFixed(2)}`;
+      const extraEst = Number.isFinite(rounded * rate) && rounded * rate > 0 ? rounded * rate : 0;
+
+      const childOpt = ehChildSel?.options[ehChildSel.selectedIndex];
+      const creatingNew = !ehInvoiceSel?.value;
+      const chargeType = ehTypeSel?.value || 'extra_hours';
+      const plan = childOpt?.getAttribute('data-plan') || 'weekly';
+      const paymentSource = childOpt?.getAttribute('data-payment-source') || 'private_pay';
+      const ageGroup = childOpt?.getAttribute('data-age-group') || '';
+      const hasCustomWeekly = childOpt?.getAttribute('data-has-custom-weekly') === 'true';
+      let baseWeekly = Number(childOpt?.getAttribute('data-weekly-rate') || 0);
+
+      if (creatingNew && chargeType === 'extra_hours' && plan === 'weekly' && paymentSource === 'private_pay' && baseWeekly >= 0) {
+        const serviceDate = ehDateInput?.value || '';
+        if (billingCtx && serviceDate && ageGroup === 'school_age' && !hasCustomWeekly) {
+          const wk = getCurrentBillingWeek(serviceDate);
+          const wkStart = serviceDate < wk.periodStart ? serviceDate : wk.periodStart;
+          const wkEnd = serviceDate > wk.periodEnd ? serviceDate : wk.periodEnd;
+          const resolved = resolveSchoolAgeBillingRate({
+            periodStart: wkStart,
+            periodEnd: wkEnd,
+            config: billingCtx.config,
+            breakPeriods: billingCtx.breakPeriods,
+            override: 'auto',
+          });
+          if (resolved.appliedMode === 'break') {
+            baseWeekly = resolved.rateCents / 100;
+          }
+        }
+        const totalEst = baseWeekly + extraEst;
+        ehPreview.textContent = `Est. Charge: $${totalEst.toFixed(2)} (Base $${baseWeekly.toFixed(2)} + Extra $${extraEst.toFixed(2)})`;
+        return;
+      }
+
+      ehPreview.textContent = `Est. Charge: $${extraEst.toFixed(2)}`;
+    }
+
+    function selectMatchingWeeklyInvoice() {
+      if (!ehChildSel || !ehInvoiceSel) return;
+      const opt = ehChildSel.options[ehChildSel.selectedIndex];
+      const familyId = opt?.getAttribute('data-family-id') || '';
+      const serviceDate = ehDateInput?.value || '';
+      let matchedId = '';
+      for (const invOpt of Array.from(ehInvoiceSel.options)) {
+        if (!invOpt.value) continue;
+        const matchesFamily = !familyId || invOpt.getAttribute('data-family-id') === familyId;
+        invOpt.hidden = !matchesFamily;
+        if (
+          !matchedId &&
+          matchesFamily &&
+          serviceDate &&
+          invOpt.getAttribute('data-has-weekly-tuition') === 'true'
+        ) {
+          const pStart = invOpt.getAttribute('data-period-start') || '';
+          const pEnd = invOpt.getAttribute('data-period-end') || '';
+          if (pStart && pEnd && serviceDate >= pStart && serviceDate <= pEnd) {
+            matchedId = invOpt.value;
+          }
+        }
+      }
+      if (matchedId) {
+        ehInvoiceSel.value = matchedId;
+      } else {
+        const currentInvOpt = ehInvoiceSel.options[ehInvoiceSel.selectedIndex];
+        if (currentInvOpt && currentInvOpt.value && currentInvOpt.hidden) {
+          ehInvoiceSel.value = '';
+        }
+      }
     }
 
     function syncExtraHoursChild() {
@@ -847,25 +928,20 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
       const opt = ehChildSel.options[ehChildSel.selectedIndex];
       const rate = opt?.getAttribute('data-hourly-rate') || '';
       const plan = opt?.getAttribute('data-plan') || 'weekly';
-      const familyId = opt?.getAttribute('data-family-id') || '';
       if (ehRateInput && rate) ehRateInput.value = rate;
       if (ehTypeSel) ehTypeSel.value = plan === 'hourly' ? 'drop_in' : 'extra_hours';
-      if (ehInvoiceSel) {
-        for (const invOpt of Array.from(ehInvoiceSel.options)) {
-          if (!invOpt.value) continue;
-          const matchesFamily = !familyId || invOpt.getAttribute('data-family-id') === familyId;
-          invOpt.hidden = !matchesFamily;
-        }
-        const currentInvOpt = ehInvoiceSel.options[ehInvoiceSel.selectedIndex];
-        if (currentInvOpt && currentInvOpt.value && currentInvOpt.hidden) {
-          ehInvoiceSel.value = '';
-        }
-      }
+      selectMatchingWeeklyInvoice();
       updateExtraHoursPreview();
     }
 
     syncExtraHoursChild();
     ehChildSel?.addEventListener('change', syncExtraHoursChild);
+    ehTypeSel?.addEventListener('change', updateExtraHoursPreview);
+    ehDateInput?.addEventListener('change', () => {
+      selectMatchingWeeklyInvoice();
+      updateExtraHoursPreview();
+    });
+    ehInvoiceSel?.addEventListener('change', updateExtraHoursPreview);
     ehHoursInput?.addEventListener('input', updateExtraHoursPreview);
     ehRateInput?.addEventListener('input', updateExtraHoursPreview);
 
@@ -892,13 +968,22 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
         ok?: boolean;
         invoiceNumber?: string;
         amountCents?: number;
+        includedBaseWeeklyCents?: number;
+        totalAddedCents?: number;
         roundedHours?: number;
         error?: string;
       };
       if (!msg) return;
       if (res.ok && d.ok) {
-        const dollars = ((d.amountCents ?? 0) / 100).toFixed(2);
-        msg.textContent = `Added ${d.roundedHours ?? ''} hr(s) ($${dollars}) to invoice ${d.invoiceNumber ?? ''}. Reloading...`;
+        const extraDollars = ((d.amountCents ?? 0) / 100).toFixed(2);
+        const baseCents = d.includedBaseWeeklyCents ?? 0;
+        if (baseCents > 0) {
+          const baseDollars = (baseCents / 100).toFixed(2);
+          const totalDollars = (((d.totalAddedCents ?? baseCents + (d.amountCents ?? 0)) / 100)).toFixed(2);
+          msg.textContent = `Added ${d.roundedHours ?? ''} hr(s) ($${extraDollars}) + base weekly tuition ($${baseDollars}) = $${totalDollars} on invoice ${d.invoiceNumber ?? ''}. Reloading...`;
+        } else {
+          msg.textContent = `Added ${d.roundedHours ?? ''} hr(s) ($${extraDollars}) to invoice ${d.invoiceNumber ?? ''}. Reloading...`;
+        }
         msg.className = 'mt-3 p-3 rounded-xl text-sm font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
         msg.classList.remove('hidden');
         setTimeout(() => location.reload(), 1000);
