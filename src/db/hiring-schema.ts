@@ -134,14 +134,14 @@ export const DayAvailabilitySchema = z
     if (!val.available) return;
     if (!TIME_HHMM_REGEX.test(val.earliest)) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['earliest'],
         message: 'Earliest time must be in HH:MM format when available.',
       });
     }
     if (!TIME_HHMM_REGEX.test(val.latest)) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['latest'],
         message: 'Latest time must be in HH:MM format when available.',
       });
@@ -154,7 +154,7 @@ export const DayAvailabilitySchema = z
       const endMins = lh === 0 && lm === 0 ? 24 * 60 : lh * 60 + lm;
       if (endMins <= startMins) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['latest'],
           message: 'Latest available time must be after earliest available time.',
         });
@@ -250,9 +250,7 @@ export const PublicApplicationSchema = z.object({
     .array(ReferenceEntrySchema)
     .length(2, 'Please provide 2 professional references'),
   certifiedTruthful: z.literal(true, {
-    errorMap: () => ({
-      message: 'You must agree to the Pre-Employment Licensing Certification.',
-    }),
+    error: 'You must agree to the Pre-Employment Licensing Certification.',
   }),
   certifiedSignature: z
     .string()

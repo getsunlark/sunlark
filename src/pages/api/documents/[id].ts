@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { and, eq } from 'drizzle-orm';
 import { getDb, type AppDb } from '@/db';
@@ -57,7 +58,7 @@ export const GET: APIRoute = async ({ params, url, locals }) => {
     return Response.json({ error: 'Document ID is required.' }, { status: 400 });
   }
 
-  const db = getDb(locals.runtime.env.DB);
+  const db = getDb(getWorkerEnv(locals).DB);
   const orgId = locals.organization.id;
 
   const [doc] = await db
@@ -75,7 +76,7 @@ export const GET: APIRoute = async ({ params, url, locals }) => {
     return Response.json({ error: 'Forbidden.' }, { status: 403 });
   }
 
-  const bucket = getDocsBucket(locals.runtime.env);
+  const bucket = getDocsBucket(getWorkerEnv(locals));
   if (!bucket) {
     return Response.json(
       { error: 'Private document storage (DOCS_BUCKET) is not configured yet.' },
@@ -96,7 +97,7 @@ export const GET: APIRoute = async ({ params, url, locals }) => {
   const storedBuf = await obj.arrayBuffer();
 
   if (doc.isEncrypted) {
-    const encKey = getEncryptionKey(locals.runtime.env);
+    const encKey = getEncryptionKey(getWorkerEnv(locals));
     if (!encKey) {
       return Response.json(
         { error: 'Document is encrypted, but DOCUMENT_ENCRYPTION_KEY is not configured.' },
@@ -156,7 +157,7 @@ export const DELETE: APIRoute = async ({ params, locals }) => {
     return Response.json({ error: 'Document ID is required.' }, { status: 400 });
   }
 
-  const db = getDb(locals.runtime.env.DB);
+  const db = getDb(getWorkerEnv(locals).DB);
   const orgId = locals.organization.id;
 
   const [doc] = await db
@@ -178,7 +179,7 @@ export const DELETE: APIRoute = async ({ params, locals }) => {
     .delete(documents)
     .where(and(eq(documents.id, doc.id), eq(documents.organizationId, orgId)));
 
-  const bucket = getDocsBucket(locals.runtime.env);
+  const bucket = getDocsBucket(getWorkerEnv(locals));
   if (bucket) {
     await bucket.delete(doc.r2Key).catch(() => {});
   }

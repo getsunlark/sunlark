@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -26,13 +27,13 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
     }
 
     const d = parsed.data;
-    const db = getDb(locals.runtime.env.DB);
+    const db = getDb(getWorkerEnv(locals).DB);
     const emailLower = d.email.trim().toLowerCase();
 
     let [existingUser] = await db.select().from(user).where(eq(user.email, emailLower)).limit(1);
 
     if (!existingUser) {
-      const auth = createAuth(locals.runtime.env, url.origin);
+      const auth = createAuth(getWorkerEnv(locals), url.origin);
       const created = await auth.api.signUpEmail({
         body: {
           name: d.name,

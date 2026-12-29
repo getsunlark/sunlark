@@ -1,0 +1,14 @@
+{
+  "name": "sunlark-local",
+  "owner": {
+    "name": "Sunlark"
+  },
+  "description": "Local workspace plugins vendored in the Sunlark repository.",
+  "plugins": [
+    {
+      "name": "pstack",
+      "source": "./pstack",
+      "description": "if you want to go fast, go deep first. pstack helps you write less, but higher quality code. rigorous agent workflows you can parallelize with confidence."
+    }
+  ]
+}

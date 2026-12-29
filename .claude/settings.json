@@ -1,0 +1,13 @@
+{
+  "extraKnownMarketplaces": {
+    "sunlark-local": {
+      "source": {
+        "source": "directory",
+        "path": "./.agents/plugins"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "pstack@sunlark-local": true
+  }
+}

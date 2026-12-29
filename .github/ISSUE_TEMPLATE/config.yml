@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security & Child-Data Disclosures (Private)
+    url: https://github.com/getsunlark/sunlark/security/advisories/new
+    about: NEVER post child names, family records, custody notices, or secrets in public issues. Report vulnerabilities privately via GitHub Security Advisories (see SECURITY.md or email security@getsunlark.com).

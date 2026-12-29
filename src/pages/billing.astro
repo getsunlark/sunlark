@@ -1,32 +1,36 @@
 ---
+import { getWorkerEnv } from '@/lib/cf-env';
 import { and, asc, desc, eq } from 'drizzle-orm';
 import AppLayout from '@/layouts/AppLayout.astro';
+import InvoiceSimulator, { type SimulatorFamilyPreset } from '@/components/InvoiceSimulator.astro';
 import { getDb } from '@/db';
-import { children, families, invoices, payments, schoolBreakPeriods } from '@/db/schema';
+import { children, families, invoiceItems, invoices, payments, schoolBreakPeriods } from '@/db/schema';
+import { getOrgInitials, resolveTenantAccent } from '@/lib/brand';
+import {
+  DEFAULT_WEEKLY_INCLUDED_HOURS,
+  resolveChildBillingPlan,
+  resolveChildEffectiveRates,
+} from '@/lib/billing-calc';
 import {
   buildBillingRateConfig,
   getCurrentBillingWeek,
   resolveSchoolAgeBillingRate,
 } from '@/lib/billing-rates';
 import { resolveTenantCompliance } from '@/lib/compliance';
-import { formatMoney, todayIsoDate } from '@/lib/rules';
+import { FEES_CENTS, TUITION_RATES_CENTS, formatMoney, todayIsoDate, type AgeGroup } from '@/lib/rules';
 
 const org = Astro.locals.organization!;
-const settings = Astro.locals.tenantSettings;
 const user = Astro.locals.user!;
-const db = getDb(Astro.locals.runtime.env.DB);
+const settings = Astro.locals.tenantSettings;
+const db = getDb(getWorkerEnv(Astro.locals).DB);
 const orgId = org.id;
-const compliance = resolveTenantCompliance(settings);
-const rateConfig = buildBillingRateConfig(settings);
 
-const [allInvoices, allPayments, allFamilies, allActiveChildren, breakPeriods] = await Promise.all([
+const [allInvoices, allPayments, allFamilies, allChildren, allItems, breakPeriods] = await Promise.all([
   db.select().from(invoices).where(eq(invoices.organizationId, orgId)).orderBy(desc(invoices.createdAt)),
   db.select().from(payments).where(eq(payments.organizationId, orgId)).orderBy(desc(payments.paidAt)),
   db.select().from(families).where(eq(families.organizationId, orgId)),
-  db
-    .select()
-    .from(children)
-    .where(and(eq(children.organizationId, orgId), eq(children.status, 'active'))),
+  db.select().from(children).where(and(eq(children.organizationId, orgId), eq(children.status, 'active'))),
+  db.select().from(invoiceItems).where(eq(invoiceItems.organizationId, orgId)),
   db
     .select()
     .from(schoolBreakPeriods)
@@ -35,13 +39,27 @@ const [allInvoices, allPayments, allFamilies, allActiveChildren, breakPeriods] =
 ]);
 
 const famMap = new Map(allFamilies.map((f) => [f.id, f]));
-const privateSchoolAgeCount = allActiveChildren.filter((c) => {
-  const fam = famMap.get(c.familyId);
-  return c.ageGroup === 'school_age' && fam?.status === 'active' && fam.paymentSource === 'private_pay';
-}).length;
+const itemsByInvoice = new Map<string, typeof allItems>();
+for (const item of allItems) {
+  const list = itemsByInvoice.get(item.invoiceId) ?? [];
+  list.push(item);
+  itemsByInvoice.set(item.invoiceId, list);
+}
+const openInvoices = allInvoices.filter((i) => i.status === 'open' || i.status === 'partial');
 
-const today = todayIsoDate(compliance.timezone);
+const billingCompliance = resolveTenantCompliance(settings);
+const rateConfig = buildBillingRateConfig(settings);
+const today = todayIsoDate(billingCompliance.timezone);
 const defaultWeek = getCurrentBillingWeek(today);
+const privateSchoolAgeCount = allChildren.filter((c) => {
+  const fam = famMap.get(c.familyId);
+  return (
+    c.ageGroup === 'school_age' &&
+    fam?.status === 'active' &&
+    fam.paymentSource === 'private_pay' &&
+    resolveChildBillingPlan(c.billingPlan, fam.billingFrequency) === 'weekly'
+  );
+}).length;
 const initialResolution = resolveSchoolAgeBillingRate({
   periodStart: defaultWeek.periodStart,
   periodEnd: defaultWeek.periodEnd,
@@ -49,7 +67,6 @@ const initialResolution = resolveSchoolAgeBillingRate({
   breakPeriods,
   override: 'auto',
 });
-
 const billingRateContextJson = JSON.stringify({
   config: rateConfig,
   breakPeriods: breakPeriods.map((bp) => ({
@@ -62,6 +79,72 @@ const billingRateContextJson = JSON.stringify({
   })),
   privateSchoolAgeCount,
 });
+
+const billingSubsidyName =
+  billingCompliance.pack.id === 'ohio_dcy' ? 'Ohio PFCC' : billingCompliance.pack.subsidy.programName;
+const billingCenterName = settings?.legalName || org.name;
+const billingCenterLogoUrl = settings?.logoUrl?.trim() || org.logo?.trim() || '';
+const billingCenterAccent = resolveTenantAccent(settings?.primaryColor);
+const billingCenterInitials = getOrgInitials(billingCenterName);
+const standardWeekHours = settings?.weeklyIncludedHours ?? DEFAULT_WEEKLY_INCLUDED_HOURS;
+const simulatorRates = {
+  infantWeeklyCents: settings?.infantWeeklyCents ?? TUITION_RATES_CENTS.infant.weekly,
+  toddlerWeeklyCents: settings?.toddlerWeeklyCents ?? TUITION_RATES_CENTS.toddler.weekly,
+  preschoolWeeklyCents: settings?.preschoolWeeklyCents ?? TUITION_RATES_CENTS.preschool.weekly,
+  schoolAgeWeeklyCents: settings?.schoolAgeWeeklyCents ?? TUITION_RATES_CENTS.school_age.weekly,
+  infantHourlyCents: settings?.infantHourlyCents ?? TUITION_RATES_CENTS.infant.hourly,
+  toddlerHourlyCents: settings?.toddlerHourlyCents ?? TUITION_RATES_CENTS.toddler.hourly,
+  preschoolHourlyCents: settings?.preschoolHourlyCents ?? TUITION_RATES_CENTS.preschool.hourly,
+  schoolAgeHourlyCents: settings?.schoolAgeHourlyCents ?? TUITION_RATES_CENTS.school_age.hourly,
+  weeklyIncludedHours: standardWeekHours,
+  latePickupFeeCents: settings?.latePickupFeeCents ?? FEES_CENTS.latePickupPerOccurrence,
+  lateStrikeMinutes: settings?.lateStrikeMinutes ?? FEES_CENTS.lateStrikeThresholdMinutes,
+};
+
+const childrenByFamily = new Map<string, typeof allChildren>();
+for (const child of allChildren) {
+  const list = childrenByFamily.get(child.familyId) ?? [];
+  list.push(child);
+  childrenByFamily.set(child.familyId, list);
+}
+
+const directorFamilies: SimulatorFamilyPreset[] = allFamilies
+  .filter((f) => f.status === 'active' && (childrenByFamily.get(f.id)?.length ?? 0) > 0)
+  .map((f) => {
+    const fKids = childrenByFamily.get(f.id) ?? [];
+    return {
+      id: f.id,
+      label: `${f.primaryGuardianName} (${fKids.length} ${fKids.length === 1 ? 'child' : 'children'} · ${f.paymentSource === 'pfcc' ? billingSubsidyName : 'Private Pay'})`,
+      paymentSource: f.paymentSource === 'pfcc' ? 'pfcc' : 'private_pay',
+      pfccWeeklyCopayCents: f.pfccWeeklyCopayCents ?? 0,
+      children: fKids.map((c) => {
+        const plan = resolveChildBillingPlan(c.billingPlan, f.billingFrequency);
+        const eff = resolveChildEffectiveRates(
+          {
+            ageGroup: c.ageGroup as AgeGroup,
+            billingPlan: c.billingPlan,
+            customWeeklyCents: c.customWeeklyCents,
+            customHourlyCents: c.customHourlyCents,
+            weeklyIncludedHours: c.weeklyIncludedHours,
+          },
+          f.billingFrequency,
+          simulatorRates
+        );
+        return {
+          name: c.fullLegalName,
+          ageGroup: c.ageGroup as AgeGroup,
+          billingPlan: plan,
+          attendedHours: plan === 'hourly' ? 15 : eff.weeklyIncludedHours,
+          weeklyIncludedHours: c.weeklyIncludedHours,
+          customWeeklyCents: c.customWeeklyCents,
+          customHourlyCents: c.customHourlyCents,
+          latePickupCount: 0,
+        };
+      }),
+    };
+  });
+
+const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
 ---
 
 <AppLayout title="Billing, Invoices & Receipts" activeNav="billing">
@@ -71,8 +154,9 @@ const billingRateContextJson = JSON.stringify({
       <h1 class="text-2xl sm:text-3xl font-extrabold text-sl-primary mt-0.5">Billing, Invoicing &amp; Payment Receipts</h1>
     </div>
     <div class="flex flex-wrap gap-2 w-full sm:w-auto">
-      <a href="#school-breaks" class="sl-btn-outline text-sm flex-1 sm:flex-none">Break Calendar ({breakPeriods.length})</a>
-      <a href="/books" class="sl-btn-outline text-sm flex-1 sm:flex-none">View Double-Entry Books →</a>
+      <a href="#school-breaks" class="sl-btn-outline text-sm flex-1 sm:flex-initial">Break Calendar ({breakPeriods.length})</a>
+      <a href="#invoice-simulator" class="sl-btn-outline text-sm flex-1 sm:flex-initial">Invoice Simulator ↓</a>
+      <a href="/books" class="sl-btn-outline text-sm flex-1 sm:flex-initial">View Double-Entry Books →</a>
     </div>
   </div>
 
@@ -80,7 +164,7 @@ const billingRateContextJson = JSON.stringify({
   <section class="sl-card p-4 sm:p-6 mb-6 bg-gradient-to-r from-white to-sl-canvas">
     <h2 class="text-lg font-extrabold text-sl-primary">One-Click Weekly Billing Run</h2>
     <p class="text-xs text-sl-muted mt-0.5">
-      Uses your center's configured weekly tuition rates (auto-switching School-Age to the Break / Summer rate when 3+ Mon–Fri weekdays fall inside a scheduled break), appends unbilled late-pickup fees, bills Ohio PFCC weekly copayments (auto-waived on 0-hour weeks per OAC 5180:6-1-09), and posts balanced double-entry journal entries.
+      Bills Weekly scholars at your configured weekly rate (or per-child override; auto-switching School-Age to the Break / Summer rate when 3+ Mon–Fri weekdays fall inside a scheduled break) + automatic hourly charges for attended hours beyond {standardWeekHours} hrs/wk (or per-child included hours, nearest 15 min), bills Drop-In scholars at hourly rates only, appends unbilled late-pickup fees, waives {billingSubsidyName} copays on 0-hour weeks (OAC 5180:6-1-09), and posts balanced double-entry journal entries.
     </p>
 
     <div id="run-msg" class="hidden mt-3 p-3 rounded-xl text-sm font-bold"></div>
@@ -244,9 +328,132 @@ const billingRateContextJson = JSON.stringify({
     )}
   </section>
 
+  <!-- Manual Add Extra Hours / Drop-In Charge -->
+  <section class="sl-card p-4 sm:p-6 mb-6">
+    <div class="flex flex-wrap items-start justify-between gap-2">
+      <div>
+        <h2 class="text-lg font-extrabold text-sl-primary">Add Extra Hours / Drop-In Charge</h2>
+        <p class="text-xs text-sl-muted mt-0.5">
+          Manually add or override extra care hours for a Weekly scholar, or bill a single Drop-In hourly session (15-minute increments).
+        </p>
+      </div>
+      <div id="extra-hours-preview" class="text-xs font-extrabold px-3 py-1.5 rounded-full bg-sl-canvas border border-sl-line text-sl-primary sl-tabular">
+        Est. Charge: $0.00
+      </div>
+    </div>
+
+    <div id="extra-hours-msg" role="status" aria-live="polite" class="hidden mt-3 p-3 rounded-xl text-sm font-bold"></div>
+
+    <form id="extra-hours-form" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-4 items-end">
+      <div>
+        <label for="eh-child" class="block text-xs font-bold text-sl-muted mb-1">Scholar *</label>
+        <select id="eh-child" name="childId" required class="sl-input text-sm">
+          {allChildren.length === 0 ? (
+            <option value="">No active scholars enrolled</option>
+          ) : (
+            allChildren.map((child) => {
+              const fam = famMap.get(child.familyId);
+              const plan = resolveChildBillingPlan(child.billingPlan, fam?.billingFrequency);
+              const eff = resolveChildEffectiveRates(
+                {
+                  ageGroup: child.ageGroup as AgeGroup,
+                  billingPlan: child.billingPlan,
+                  customWeeklyCents: child.customWeeklyCents,
+                  customHourlyCents: child.customHourlyCents,
+                  weeklyIncludedHours: child.weeklyIncludedHours,
+                },
+                fam?.billingFrequency,
+                simulatorRates
+              );
+              const rateCents = eff.hourlyCents;
+              return (
+                <option
+                  value={child.id}
+                  data-family-id={child.familyId}
+                  data-plan={plan}
+                  data-hourly-rate={(rateCents / 100).toFixed(2)}
+                >
+                  {child.fullLegalName} ({plan === 'hourly' ? 'Drop-In' : 'Weekly'} · {formatMoney(rateCents)}/hr)
+                </option>
+              );
+            })
+          )}
+        </select>
+      </div>
+
+      <div>
+        <label for="eh-type" class="block text-xs font-bold text-sl-muted mb-1">Charge Type *</label>
+        <select id="eh-type" name="chargeType" class="sl-input text-sm">
+          <option value="extra_hours">Extra Hours (Over Weekly Included)</option>
+          <option value="drop_in">Drop-In Care (Hourly)</option>
+        </select>
+      </div>
+
+      <div>
+        <label for="eh-hours" class="block text-xs font-bold text-sl-muted mb-1">Hours (0.25 step) *</label>
+        <input id="eh-hours" name="hours" type="number" min="0.25" max="168" step="0.25" value="1.00" required class="sl-input" />
+      </div>
+
+      <div>
+        <label for="eh-rate" class="block text-xs font-bold text-sl-muted mb-1">Hourly Rate ($/hr) *</label>
+        <input id="eh-rate" name="hourlyRateDollars" type="number" min="0.01" max="500" step="0.01" required class="sl-input" />
+      </div>
+
+      <div>
+        <label for="eh-date" class="block text-xs font-bold text-sl-muted mb-1">Service Date *</label>
+        <input id="eh-date" name="serviceDate" type="date" value={today} required class="sl-input" />
+      </div>
+
+      <div>
+        <label for="eh-invoice" class="block text-xs font-bold text-sl-muted mb-1">Attach to Open Invoice</label>
+        <select id="eh-invoice" name="invoiceId" class="sl-input text-sm">
+          <option value="">Create new standalone invoice</option>
+          {openInvoices.map((inv) => {
+            const fam = famMap.get(inv.familyId);
+            return (
+              <option value={inv.id} data-family-id={inv.familyId}>
+                {inv.invoiceNumber} — {fam?.primaryGuardianName ?? 'Family'} ({formatMoney(inv.totalCents - inv.paidCents)} due)
+              </option>
+            );
+          })}
+        </select>
+      </div>
+
+      <div>
+        <label for="eh-notes" class="block text-xs font-bold text-sl-muted mb-1">Notes (optional)</label>
+        <input id="eh-notes" name="notes" maxlength="240" class="sl-input" placeholder="e.g., Stayed 5:30p–7:00p" />
+      </div>
+
+      <button type="submit" disabled={allChildren.length === 0} class="sl-btn-primary py-2.5 text-sm w-full">
+        Add Hourly Charge
+      </button>
+    </form>
+  </section>
+
   <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
     <section class="sl-card p-4 sm:p-5 lg:col-span-2">
-      <h2 class="text-base font-extrabold text-sl-primary mb-4">Invoices ({allInvoices.length})</h2>
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <h2 class="text-base font-extrabold text-sl-primary">Invoices ({allInvoices.length})</h2>
+        <button
+          type="button"
+          id="send-reminders-btn"
+          class="sl-btn-outline !min-h-[38px] text-xs px-3 py-1.5 whitespace-nowrap"
+        >
+          Send Overdue Reminders
+        </button>
+      </div>
+      <div
+        id="reminders-msg"
+        role="status"
+        aria-live="polite"
+        class="hidden mb-3 p-3 rounded-xl text-xs font-bold"
+      ></div>
+      <div
+        id="pay-link-msg"
+        role="status"
+        aria-live="polite"
+        class="hidden mb-3 p-3 rounded-xl text-xs font-bold break-all"
+      ></div>
       {allInvoices.length === 0 ? (
         <p class="text-xs text-sl-muted py-6 text-center">No invoices generated yet. Run weekly billing above after enrolling families.</p>
       ) : (
@@ -257,6 +464,7 @@ const billingRateContextJson = JSON.stringify({
               const fam = famMap.get(inv.familyId);
               const balance = Math.max(0, inv.totalCents - inv.paidCents);
               const isBreakRate = Boolean(inv.notes?.includes('School-Age Break Rate'));
+              const canSendPayLink = (inv.status === 'open' || inv.status === 'partial') && balance > 0;
               return (
                 <div class="sl-mobile-card text-xs">
                   <div class="flex items-start justify-between gap-2">
@@ -286,10 +494,42 @@ const billingRateContextJson = JSON.stringify({
                     </span>
                   </div>
                   <div class="text-[11px] text-sl-muted mt-1.5">{inv.periodStart} → {inv.periodEnd}</div>
+                  {(() => {
+                    const invItems = itemsByInvoice.get(inv.id) ?? [];
+                    if (invItems.length === 0) return null;
+                    return (
+                      <ul class="mt-1.5 space-y-0.5 text-[11px] text-sl-muted">
+                        {invItems.slice(0, 2).map((item) => (
+                          <li class="truncate">• {item.description}</li>
+                        ))}
+                        {invItems.length > 2 && <li>+{invItems.length - 2} more line item(s)</li>}
+                      </ul>
+                    );
+                  })()}
                   <div class="mt-2 pt-2 border-t border-sl-line/80 flex items-center justify-between gap-2">
                     <span>Total: <strong class="text-sl-ink tabular-nums">{formatMoney(inv.totalCents)}</strong></span>
                     <span>Balance: <strong class="text-sl-primary tabular-nums">{formatMoney(balance)}</strong></span>
                   </div>
+                  {canSendPayLink && (
+                    <div class="mt-2.5 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        data-copy-pay-link={inv.id}
+                        data-invoice-number={inv.invoiceNumber}
+                        class="sl-btn-outline !min-h-[36px] text-[11px] py-1 px-2.5 flex-1"
+                      >
+                        Copy Pay Link
+                      </button>
+                      <button
+                        type="button"
+                        data-email-pay-link={inv.id}
+                        data-invoice-number={inv.invoiceNumber}
+                        class="sl-btn-primary !min-h-[36px] text-[11px] py-1 px-2.5 flex-1"
+                      >
+                        Email Link
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -300,12 +540,13 @@ const billingRateContextJson = JSON.stringify({
             <table class="w-full text-sm text-left">
               <thead>
                 <tr class="border-b border-sl-line text-xs uppercase text-sl-muted">
-                  <th class="pb-2 font-bold">Invoice #</th>
-                  <th class="pb-2 font-bold">Family</th>
-                  <th class="pb-2 font-bold">Period</th>
-                  <th class="pb-2 font-bold">Total</th>
-                  <th class="pb-2 font-bold">Balance</th>
-                  <th class="pb-2 font-bold">Status</th>
+                  <th class="pb-2 px-2.5 first:pl-0 font-bold whitespace-nowrap">Invoice #</th>
+                  <th class="pb-2 px-2.5 font-bold whitespace-nowrap">Family</th>
+                  <th class="pb-2 px-2.5 font-bold whitespace-nowrap">Period</th>
+                  <th class="pb-2 px-2.5 font-bold whitespace-nowrap">Total</th>
+                  <th class="pb-2 px-2.5 font-bold whitespace-nowrap">Balance</th>
+                  <th class="pb-2 px-2.5 font-bold whitespace-nowrap">Status</th>
+                  <th class="pb-2 px-2.5 last:pr-0 font-bold text-right whitespace-nowrap">Online Pay</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-sl-line/60">
@@ -313,10 +554,11 @@ const billingRateContextJson = JSON.stringify({
                   const fam = famMap.get(inv.familyId);
                   const balance = Math.max(0, inv.totalCents - inv.paidCents);
                   const isBreakRate = Boolean(inv.notes?.includes('School-Age Break Rate'));
+                  const canSendPayLink = (inv.status === 'open' || inv.status === 'partial') && balance > 0;
                   return (
                     <tr>
-                      <td class="py-3 font-bold text-sl-primary whitespace-nowrap">{inv.invoiceNumber}</td>
-                      <td class="py-3">
+                      <td class="py-3 px-2.5 first:pl-0 font-bold text-sl-primary whitespace-nowrap">{inv.invoiceNumber}</td>
+                      <td class="py-3 px-2.5">
                         <div class="font-bold text-sl-ink">{fam?.primaryGuardianName ?? 'Family'}</div>
                         <div class="flex flex-wrap items-center gap-1.5 mt-0.5">
                           <span class="text-[11px] text-sl-muted">{inv.billingType.replace(/_/g, ' ')}</span>
@@ -326,11 +568,21 @@ const billingRateContextJson = JSON.stringify({
                             </span>
                           )}
                         </div>
+                        {(() => {
+                          const invItems = itemsByInvoice.get(inv.id) ?? [];
+                          if (invItems.length === 0) return null;
+                          return (
+                            <div class="text-[11px] text-sl-muted mt-0.5 max-w-xs truncate" title={invItems.map((i) => i.description).join('\n')}>
+                              {invItems[0].description}
+                              {invItems.length > 1 ? ` (+${invItems.length - 1} more)` : ''}
+                            </div>
+                          );
+                        })()}
                       </td>
-                      <td class="py-3 text-xs text-sl-muted whitespace-nowrap">{inv.periodStart} → {inv.periodEnd}</td>
-                      <td class="py-3 font-bold tabular-nums">{formatMoney(inv.totalCents)}</td>
-                      <td class="py-3 font-bold text-sl-primary tabular-nums">{formatMoney(balance)}</td>
-                      <td class="py-3">
+                      <td class="py-3 px-2.5 text-xs text-sl-muted whitespace-nowrap">{inv.periodStart} → {inv.periodEnd}</td>
+                      <td class="py-3 px-2.5 font-bold tabular-nums whitespace-nowrap">{formatMoney(inv.totalCents)}</td>
+                      <td class="py-3 px-2.5 font-bold text-sl-primary tabular-nums whitespace-nowrap">{formatMoney(balance)}</td>
+                      <td class="py-3 px-2.5 whitespace-nowrap">
                         <span
                           class:list={[
                             'text-[11px] font-extrabold px-2 py-0.5 rounded-full uppercase',
@@ -343,6 +595,30 @@ const billingRateContextJson = JSON.stringify({
                         >
                           {inv.status}
                         </span>
+                      </td>
+                      <td class="py-3 px-2.5 last:pr-0 text-right whitespace-nowrap">
+                        {canSendPayLink ? (
+                          <div class="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              data-copy-pay-link={inv.id}
+                              data-invoice-number={inv.invoiceNumber}
+                              class="sl-btn-outline !min-h-[32px] text-[11px] py-1 px-2.5"
+                            >
+                              Copy Pay Link
+                            </button>
+                            <button
+                              type="button"
+                              data-email-pay-link={inv.id}
+                              data-invoice-number={inv.invoiceNumber}
+                              class="sl-btn-primary !min-h-[32px] text-[11px] py-1 px-2.5"
+                            >
+                              Email Link
+                            </button>
+                          </div>
+                        ) : (
+                          <span class="text-[11px] text-sl-muted">—</span>
+                        )}
                       </td>
                     </tr>
                   );
@@ -430,6 +706,25 @@ const billingRateContextJson = JSON.stringify({
       </div>
     </section>
   </div>
+
+  <!-- Simulated Invoice Estimator (Director Preview + Public Link) -->
+  <section id="invoice-simulator" class="mt-8 pt-6 border-t border-sl-line scroll-mt-20">
+    <InvoiceSimulator
+      mode="director"
+      centerName={billingCenterName}
+      centerAddress={settings?.address ?? ''}
+      centerPhone={settings?.phone ?? ''}
+      centerEmail={settings?.email ?? ''}
+      centerLogoUrl={billingCenterLogoUrl}
+      centerAccent={billingCenterAccent}
+      centerInitials={billingCenterInitials}
+      orgSlug={org.slug}
+      subsidyProgramName={billingSubsidyName}
+      rates={simulatorRates}
+      directorFamilies={directorFamilies}
+      publicEstimateUrl={publicEstimateUrl}
+    />
+  </section>
 
   <script>
     import {
@@ -530,6 +825,89 @@ const billingRateContextJson = JSON.stringify({
     }
     syncAmount();
     invSel?.addEventListener('change', syncAmount);
+
+    const ehChildSel = document.getElementById('eh-child') as HTMLSelectElement | null;
+    const ehTypeSel = document.getElementById('eh-type') as HTMLSelectElement | null;
+    const ehHoursInput = document.getElementById('eh-hours') as HTMLInputElement | null;
+    const ehRateInput = document.getElementById('eh-rate') as HTMLInputElement | null;
+    const ehInvoiceSel = document.getElementById('eh-invoice') as HTMLSelectElement | null;
+    const ehPreview = document.getElementById('extra-hours-preview');
+
+    function updateExtraHoursPreview() {
+      if (!ehPreview || !ehHoursInput || !ehRateInput) return;
+      const hours = Number(ehHoursInput.value || 0);
+      const rate = Number(ehRateInput.value || 0);
+      const rounded = hours > 0 ? Math.round(hours * 4) / 4 : 0;
+      const est = rounded * rate;
+      ehPreview.textContent = `Est. Charge: $${(Number.isFinite(est) && est > 0 ? est : 0).toFixed(2)}`;
+    }
+
+    function syncExtraHoursChild() {
+      if (!ehChildSel) return;
+      const opt = ehChildSel.options[ehChildSel.selectedIndex];
+      const rate = opt?.getAttribute('data-hourly-rate') || '';
+      const plan = opt?.getAttribute('data-plan') || 'weekly';
+      const familyId = opt?.getAttribute('data-family-id') || '';
+      if (ehRateInput && rate) ehRateInput.value = rate;
+      if (ehTypeSel) ehTypeSel.value = plan === 'hourly' ? 'drop_in' : 'extra_hours';
+      if (ehInvoiceSel) {
+        for (const invOpt of Array.from(ehInvoiceSel.options)) {
+          if (!invOpt.value) continue;
+          const matchesFamily = !familyId || invOpt.getAttribute('data-family-id') === familyId;
+          invOpt.hidden = !matchesFamily;
+        }
+        const currentInvOpt = ehInvoiceSel.options[ehInvoiceSel.selectedIndex];
+        if (currentInvOpt && currentInvOpt.value && currentInvOpt.hidden) {
+          ehInvoiceSel.value = '';
+        }
+      }
+      updateExtraHoursPreview();
+    }
+
+    syncExtraHoursChild();
+    ehChildSel?.addEventListener('change', syncExtraHoursChild);
+    ehHoursInput?.addEventListener('input', updateExtraHoursPreview);
+    ehRateInput?.addEventListener('input', updateExtraHoursPreview);
+
+    document.getElementById('extra-hours-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.target as HTMLFormElement;
+      const fd = new FormData(form);
+      const msg = document.getElementById('extra-hours-msg');
+      const rawRate = String(fd.get('hourlyRateDollars') ?? '').trim();
+      const res = await fetch('/api/billing/extra-hours', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          childId: fd.get('childId'),
+          chargeType: fd.get('chargeType'),
+          hours: Number(fd.get('hours')),
+          serviceDate: fd.get('serviceDate'),
+          ...(rawRate !== '' ? { hourlyRateDollars: Number(rawRate) } : {}),
+          invoiceId: fd.get('invoiceId'),
+          notes: fd.get('notes'),
+        }),
+      });
+      const d = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        invoiceNumber?: string;
+        amountCents?: number;
+        roundedHours?: number;
+        error?: string;
+      };
+      if (!msg) return;
+      if (res.ok && d.ok) {
+        const dollars = ((d.amountCents ?? 0) / 100).toFixed(2);
+        msg.textContent = `Added ${d.roundedHours ?? ''} hr(s) ($${dollars}) to invoice ${d.invoiceNumber ?? ''}. Reloading...`;
+        msg.className = 'mt-3 p-3 rounded-xl text-sm font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+        msg.classList.remove('hidden');
+        setTimeout(() => location.reload(), 1000);
+      } else {
+        msg.textContent = d.error || 'Unable to add hourly charge.';
+        msg.className = 'mt-3 p-3 rounded-xl text-sm font-bold bg-red-50 border border-red-200 text-red-900';
+        msg.classList.remove('hidden');
+      }
+    });
 
     document.getElementById('weekly-run-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -658,6 +1036,148 @@ const billingRateContextJson = JSON.stringify({
         msg.className = 'mb-3 p-3 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900';
         msg.classList.remove('hidden');
       }
+    });
+
+    function showBanner(el: HTMLElement | null, message: string, tone: 'success' | 'warn' | 'error') {
+      if (!el) return;
+      el.textContent = message;
+      const styles =
+        tone === 'success'
+          ? 'bg-emerald-50 border border-emerald-200 text-emerald-900'
+          : tone === 'warn'
+            ? 'bg-amber-50 border border-amber-300 text-amber-950'
+            : 'bg-red-50 border border-red-200 text-red-900';
+      el.className = `mb-3 p-3 rounded-xl text-xs font-bold break-all ${styles}`;
+    }
+
+    const remindersBtn = document.getElementById('send-reminders-btn') as HTMLButtonElement | null;
+    const remindersMsg = document.getElementById('reminders-msg');
+    remindersBtn?.addEventListener('click', async () => {
+      const prevLabel = remindersBtn.textContent || 'Send Overdue Reminders';
+      remindersBtn.disabled = true;
+      remindersBtn.textContent = 'Sending…';
+      try {
+        const res = await fetch('/api/billing/reminders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        const d = (await res.json().catch(() => ({}))) as {
+          sent?: number;
+          skipped?: number;
+          errors?: Array<{ invoiceNumber?: string; error?: string }>;
+          error?: string;
+        };
+        if (!res.ok) {
+          showBanner(remindersMsg, d.error || 'Could not send overdue reminders.', 'error');
+          return;
+        }
+        const sentCount = Number(d.sent ?? 0);
+        const skippedCount = Number(d.skipped ?? 0);
+        const errList = Array.isArray(d.errors) ? d.errors : [];
+        let summary = `Overdue reminders finished — Sent: ${sentCount}, Skipped: ${skippedCount}, Errors: ${errList.length}.`;
+        if (errList.length > 0) {
+          const detail = errList
+            .slice(0, 3)
+            .map((item) => `${item.invoiceNumber || 'Invoice'}: ${item.error || 'Failed'}`)
+            .join('; ');
+          summary += ` (${detail})`;
+        }
+        showBanner(remindersMsg, summary, errList.length > 0 ? 'warn' : 'success');
+      } catch {
+        showBanner(remindersMsg, 'Network error while sending overdue reminders.', 'error');
+      } finally {
+        remindersBtn.disabled = false;
+        remindersBtn.textContent = prevLabel;
+      }
+    });
+
+    const payLinkMsg = document.getElementById('pay-link-msg');
+    document.querySelectorAll<HTMLButtonElement>('[data-copy-pay-link]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const invoiceId = btn.dataset.copyPayLink;
+        const invoiceNumber = btn.dataset.invoiceNumber || 'Invoice';
+        if (!invoiceId) return;
+        const prevLabel = btn.textContent || 'Copy Pay Link';
+        btn.disabled = true;
+        btn.textContent = 'Generating…';
+        try {
+          const res = await fetch('/api/billing/pay-link', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ invoiceId, sendEmail: false }),
+          });
+          const d = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
+          if (!res.ok || !d.url) {
+            showBanner(payLinkMsg, d.error || `Could not create pay link for ${invoiceNumber}.`, 'error');
+            return;
+          }
+          let copied = false;
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            try {
+              await navigator.clipboard.writeText(d.url);
+              copied = true;
+            } catch {
+              copied = false;
+            }
+          }
+          if (copied) {
+            showBanner(payLinkMsg, `Copied pay link for ${invoiceNumber}: ${d.url}`, 'success');
+            btn.textContent = 'Copied';
+            setTimeout(() => {
+              btn.textContent = prevLabel;
+            }, 1600);
+          } else {
+            showBanner(payLinkMsg, `Pay link ready for ${invoiceNumber} (copy manually): ${d.url}`, 'warn');
+            btn.textContent = prevLabel;
+          }
+        } catch {
+          showBanner(payLinkMsg, `Network error creating pay link for ${invoiceNumber}.`, 'error');
+          btn.textContent = prevLabel;
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('[data-email-pay-link]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const invoiceId = btn.dataset.emailPayLink;
+        const invoiceNumber = btn.dataset.invoiceNumber || 'Invoice';
+        if (!invoiceId) return;
+        const prevLabel = btn.textContent || 'Email Link';
+        btn.disabled = true;
+        btn.textContent = 'Emailing…';
+        try {
+          const res = await fetch('/api/billing/pay-link', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ invoiceId, sendEmail: true }),
+          });
+          const d = (await res.json().catch(() => ({}))) as {
+            url?: string;
+            emailSent?: boolean;
+            emailSkippedReason?: string;
+            error?: string;
+          };
+          if (!res.ok) {
+            showBanner(payLinkMsg, d.error || `Could not email pay link for ${invoiceNumber}.`, 'error');
+            return;
+          }
+          if (d.emailSent) {
+            showBanner(payLinkMsg, `Emailed pay link for ${invoiceNumber} to family.`, 'success');
+          } else {
+            const reason = d.emailSkippedReason || 'Email was not sent.';
+            const suffix = d.url ? ` Link: ${d.url}` : '';
+            showBanner(payLinkMsg, `${invoiceNumber}: ${reason}${suffix}`, 'warn');
+          }
+        } catch {
+          showBanner(payLinkMsg, `Network error emailing pay link for ${invoiceNumber}.`, 'error');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = prevLabel;
+        }
+      });
     });
   </script>
 </AppLayout>

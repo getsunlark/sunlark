@@ -15,7 +15,7 @@
  *
  * Copy this file next to your spec and import from it.
  */
-import type { Page, Locator } from '@playwright/test';
+import type { Page, Locator } from 'playwright';
 
 /** Glide duration. glideTo waits this long so the cursor arrives before the click. */
 export const GLIDE_MS = 700;

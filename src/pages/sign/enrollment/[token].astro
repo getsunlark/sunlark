@@ -1,0 +1,312 @@
+---
+import { and, eq } from 'drizzle-orm';
+import AppLayout from '@/layouts/AppLayout.astro';
+import SignaturePad from '@/components/SignaturePad.astro';
+import { getDb } from '@/db';
+import { getWorkerEnv } from '@/lib/cf-env';
+import {
+  attendanceAgreements,
+  authorizedPickups,
+  children,
+  enrollmentEnvelopes,
+  enrollmentSignatureEvents,
+  families,
+  organization,
+  tenantSettings,
+} from '@/db/schema';
+import { resolveTenantAccent } from '@/lib/brand';
+import {
+  extractRequestAuditContext,
+  PARENT_ATTESTATION_TEXT,
+  sha256Hex,
+} from '@/lib/enrollment-esign';
+import { formatTime12h, type WeeklyScheduleMap } from '@/lib/rules';
+
+const token = Astro.params.token || '';
+const db = getDb(getWorkerEnv(Astro.locals).DB);
+const now = new Date().toISOString();
+
+const tokenHash = token ? await sha256Hex(token) : '';
+const [envelope] = tokenHash
+  ? await db
+      .select()
+      .from(enrollmentEnvelopes)
+      .where(eq(enrollmentEnvelopes.parentSignTokenHash, tokenHash))
+      .limit(1)
+  : [];
+
+const isExpired = Boolean(envelope?.parentSignTokenExpiresAt && envelope.parentSignTokenExpiresAt < now);
+const isValidPending = Boolean(envelope && envelope.status === 'awaiting_parent' && !isExpired);
+
+let org: typeof organization.$inferSelect | undefined;
+let settings: typeof tenantSettings.$inferSelect | undefined;
+let child: typeof children.$inferSelect | undefined;
+let family: typeof families.$inferSelect | undefined;
+let pickups: Array<typeof authorizedPickups.$inferSelect> = [];
+let agreement: typeof attendanceAgreements.$inferSelect | undefined;
+
+if (isValidPending && envelope) {
+  [[org], [settings], [child], [family], pickups, [agreement]] = await Promise.all([
+    db.select().from(organization).where(eq(organization.id, envelope.organizationId)).limit(1),
+    db.select().from(tenantSettings).where(eq(tenantSettings.organizationId, envelope.organizationId)).limit(1),
+    db
+      .select()
+      .from(children)
+      .where(and(eq(children.id, envelope.childId), eq(children.organizationId, envelope.organizationId)))
+      .limit(1),
+    db
+      .select()
+      .from(families)
+      .where(and(eq(families.id, envelope.familyId), eq(families.organizationId, envelope.organizationId)))
+      .limit(1),
+    db
+      .select()
+      .from(authorizedPickups)
+      .where(and(eq(authorizedPickups.childId, envelope.childId), eq(authorizedPickups.organizationId, envelope.organizationId))),
+    db
+      .select()
+      .from(attendanceAgreements)
+      .where(
+        and(
+          eq(attendanceAgreements.childId, envelope.childId),
+          eq(attendanceAgreements.organizationId, envelope.organizationId),
+          eq(attendanceAgreements.isActive, true)
+        )
+      )
+      .limit(1),
+  ]);
+
+  if (child && family && org) {
+    const { ipAddress, userAgent } = extractRequestAuditContext(Astro.request);
+    await db.insert(enrollmentSignatureEvents).values({
+      id: crypto.randomUUID(),
+      organizationId: org.id,
+      envelopeId: envelope.id,
+      childId: child.id,
+      eventType: 'signing_page_viewed',
+      actorRole: 'parent',
+      actorName: family.primaryGuardianName,
+      actorUserId: null,
+      ipAddress,
+      userAgent,
+      documentHashSha256: envelope.documentHashSha256,
+      metadataJson: null,
+      createdAt: now,
+    });
+  }
+}
+
+const centerName = settings?.legalName || org?.name || 'Childcare Center';
+const schedule = agreement ? (JSON.parse(agreement.scheduleJson) as WeeklyScheduleMap) : null;
+---
+
+<AppLayout title={`E-Sign Enrollment — ${centerName}`} fullScreen={true} pwaMode="none">
+  <div class="min-h-screen bg-sl-canvas py-8 px-4">
+    <div class="max-w-3xl mx-auto sl-card p-6 sm:p-8 shadow-lg space-y-6">
+      {!isValidPending || !child || !family || !org || !envelope ? (
+        <div class="text-center py-8 space-y-3">
+          <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">Enrollment E-Signature</p>
+          <h1 class="text-2xl font-extrabold text-sl-primary">
+            {isExpired ? 'This E-Signature Link Has Expired' : 'Signing Link Already Used or Invalid'}
+          </h1>
+          <p class="text-sm text-sl-muted max-w-md mx-auto">
+            {isExpired
+              ? 'For security, enrollment signing links expire after 14 days. Please contact your childcare center administrator for a fresh link.'
+              : 'This enrollment packet may have already been signed or the link is no longer active. Please contact your center administrator if you need assistance.'}
+          </p>
+        </div>
+      ) : (
+        <>
+          <div class="flex items-center gap-4 border-b border-sl-line pb-4">
+            <img src={settings?.logoUrl || '/assets/sunlark-icon.svg'} alt={centerName} class="h-14 w-auto rounded-xl object-contain" />
+            <div>
+              <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">
+                Parent / Guardian Enrollment E-Signature
+              </p>
+              <h1 style={`color: ${resolveTenantAccent(settings?.primaryColor)}`} class="text-2xl font-extrabold text-sl-primary">
+                {centerName}
+              </h1>
+              <p class="text-xs text-sl-muted">
+                {settings?.address} {settings?.phone && `· ${settings.phone}`} · License #{settings?.licenseNumber || 'On file'}
+              </p>
+            </div>
+          </div>
+
+          <div id="remote-sign-msg" class="hidden p-4 rounded-xl text-sm font-bold"></div>
+
+          <!-- Read-only Enrollment Packet Review -->
+          <section class="rounded-2xl border border-sl-line bg-sl-canvas/60 p-4 sm:p-5 space-y-3 text-xs">
+            <h2 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent">
+              Review Prepared Enrollment Record
+            </h2>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div class="p-3 rounded-xl bg-white border border-sl-line space-y-1">
+                <div><strong>Scholar:</strong> {child.fullLegalName}</div>
+                <div><strong>DOB:</strong> {child.dob} · <strong>Room:</strong> {child.classroom}</div>
+                <div><strong>Start Date:</strong> {child.startDate}</div>
+                <div><strong>Allergies:</strong> {child.allergies || 'None known'}</div>
+              </div>
+              <div class="p-3 rounded-xl bg-white border border-sl-line space-y-1">
+                <div><strong>Primary Guardian:</strong> {family.primaryGuardianName}</div>
+                <div><strong>Phone:</strong> {family.primaryPhone}</div>
+                {family.primaryEmail && <div><strong>Email:</strong> {family.primaryEmail}</div>}
+                <div><strong>Payment:</strong> {family.paymentSource === 'pfcc' ? 'PFCC / Subsidy' : 'Private Pay'}</div>
+              </div>
+            </div>
+
+            {pickups.length > 0 && (
+              <div class="p-3 rounded-xl bg-white border border-sl-line">
+                <strong>Authorized Pickups &amp; Emergency Contacts:</strong>{' '}
+                {pickups.map((p) => `${p.fullName} (${p.relationship}, ${p.phone})`).join(' · ')}
+              </div>
+            )}
+
+            {schedule && (
+              <div class="p-3 rounded-xl bg-white border border-sl-line">
+                <div class="font-bold text-sl-primary mb-2">
+                  Requested Attendance Schedule (Effective {agreement?.effectiveDate})
+                </div>
+                <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5 text-[11px] text-center">
+                  {(['mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const).map((day) => (
+                    <div class:list={['rounded-lg p-1.5 border', schedule[day]?.attending ? 'bg-sl-canvas border-sl-line' : 'bg-gray-50 border-gray-200 text-gray-400']}>
+                      <div class="font-extrabold uppercase">{day}</div>
+                      {schedule[day]?.attending ? (
+                        <div>{formatTime12h(schedule[day].earliest).replace(' ', '')}–{formatTime12h(schedule[day].latest).replace(' ', '')}</div>
+                      ) : (
+                        <div>Off</div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+
+          <form id="remote-sign-form" class="space-y-5">
+            <input type="hidden" name="token" value={token} />
+
+            <!-- Section 10 Emergency Transport Confirmation -->
+            <div class="space-y-2.5">
+              <h2 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent">
+                Emergency Transportation Authorization
+              </h2>
+              <div class="space-y-2 text-xs">
+                <label class="flex items-start gap-2.5 p-3 rounded-xl bg-sl-canvas border border-sl-line cursor-pointer">
+                  <input
+                    type="radio"
+                    name="emergencyTransportAuthorized"
+                    value="true"
+                    checked={child.emergencyTransportAuthorized}
+                    class="mt-0.5 accent-sl-primary"
+                  />
+                  <span class="font-bold text-sl-ink">I give permission to secure emergency transportation for my child.</span>
+                </label>
+                <label class="flex items-start gap-2.5 p-3 rounded-xl bg-sl-canvas border border-sl-line cursor-pointer">
+                  <input
+                    type="radio"
+                    name="emergencyTransportAuthorized"
+                    value="false"
+                    checked={!child.emergencyTransportAuthorized}
+                    class="mt-0.5 accent-sl-primary"
+                  />
+                  <span class="font-bold text-sl-ink">I do not give permission to secure emergency transportation for my child.</span>
+                </label>
+              </div>
+              <div id="remote-declined-wrap" class={child.emergencyTransportAuthorized ? 'hidden' : ''}>
+                <label class="block text-xs font-bold text-red-800 mb-1">
+                  Required when declining: Describe the action you want staff to take *
+                </label>
+                <textarea
+                  name="emergencyTransportDeclinedAction"
+                  rows="2"
+                  class="sl-input text-xs border-red-300"
+                  placeholder="Provide specific emergency instructions"
+                >{child.emergencyTransportDeclinedAction || ''}</textarea>
+              </div>
+            </div>
+
+            <SignaturePad
+              idPrefix="remote-parent-sig"
+              signerRole="parent"
+              defaultName={family.primaryGuardianName}
+              defaultRelationshipOrTitle={family.primaryRelationship}
+              centerName={centerName}
+              attestationText={PARENT_ATTESTATION_TEXT}
+            />
+
+            <button type="submit" id="remote-sign-submit" class="sl-btn-primary w-full py-3.5 text-base">
+              Submit Legally Binding E-Signature
+            </button>
+          </form>
+        </>
+      )}
+    </div>
+  </div>
+
+  <script>
+    const form = document.getElementById('remote-sign-form') as HTMLFormElement | null;
+    const msg = document.getElementById('remote-sign-msg');
+    const declinedWrap = document.getElementById('remote-declined-wrap');
+    const submitBtn = document.getElementById('remote-sign-submit') as HTMLButtonElement | null;
+
+    const win = window as unknown as {
+      __sunlarkReadSignaturePad?: (idPrefix: string) =>
+        | { ok: true; signature: Record<string, unknown> }
+        | { ok: false; error: string };
+    };
+
+    form?.querySelectorAll<HTMLInputElement>('input[name="emergencyTransportAuthorized"]').forEach((radio) => {
+      radio.addEventListener('change', () => {
+        const declined = form.querySelector<HTMLInputElement>('input[name="emergencyTransportAuthorized"][value="false"]')?.checked;
+        declinedWrap?.classList.toggle('hidden', !declined);
+      });
+    });
+
+    form?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!form || !msg) return;
+
+      const sigResult = win.__sunlarkReadSignaturePad?.('remote-parent-sig');
+      if (!sigResult || !sigResult.ok) {
+        msg.textContent = sigResult?.error || 'Please complete all signature requirements.';
+        msg.className = 'p-4 rounded-xl text-sm font-bold bg-red-50 border border-red-200 text-red-900';
+        msg.classList.remove('hidden');
+        return;
+      }
+
+      const fd = new FormData(form);
+      const transportAuth = fd.get('emergencyTransportAuthorized') !== 'false';
+      if (submitBtn) submitBtn.disabled = true;
+
+      try {
+        const res = await fetch('/api/public/sign-enrollment', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            token: fd.get('token'),
+            emergencyTransportAuthorized: transportAuth,
+            emergencyTransportDeclinedAction: fd.get('emergencyTransportDeclinedAction') || undefined,
+            parentSignature: sigResult.signature,
+          }),
+        });
+        const data = (await res.json()) as { error?: string; documentHashSha256?: string };
+        if (res.ok) {
+          msg.textContent = `Signature recorded! Verification SHA-256: ${data.documentHashSha256 || 'verified'}. The center administrator will now counter-sign and activate enrollment.`;
+          msg.className = 'p-4 rounded-xl text-sm font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+          msg.classList.remove('hidden');
+          form.classList.add('hidden');
+        } else {
+          msg.textContent = data.error || 'Could not save signature.';
+          msg.className = 'p-4 rounded-xl text-sm font-bold bg-red-50 border border-red-200 text-red-900';
+          msg.classList.remove('hidden');
+          if (submitBtn) submitBtn.disabled = false;
+        }
+      } catch {
+        msg.textContent = 'Network error submitting signature.';
+        msg.className = 'p-4 rounded-xl text-sm font-bold bg-red-50 border border-red-200 text-red-900';
+        msg.classList.remove('hidden');
+        if (submitBtn) submitBtn.disabled = false;
+      }
+    });
+  </script>
+</AppLayout>

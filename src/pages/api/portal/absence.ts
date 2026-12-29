@@ -1,9 +1,11 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '@/db';
-import { attendanceLogs, children, families } from '@/db/schema';
+import { attendanceLogs, children } from '@/db/schema';
 import { sendTransactionalEmail } from '@/lib/email';
+import { resolveParentFamilyAccess } from '@/lib/family-access';
 
 const AbsenceSchema = z.object({
   childId: z.string().min(1),
@@ -22,7 +24,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
   }
 
   const { childId, serviceDate, reason } = parsed.data;
-  const db = getDb(locals.runtime.env.DB);
+  const db = getDb(getWorkerEnv(locals).DB);
   const orgId = locals.organization.id;
 
   // Verify the child belongs to this organization (and if parent, strictly to their linked family)
@@ -37,12 +39,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
   }
 
   if (locals.memberRole === 'parent') {
-    const [fam] = await db
-      .select()
-      .from(families)
-      .where(and(eq(families.id, child.familyId), eq(families.organizationId, orgId), eq(families.linkedUserId, locals.user.id)))
-      .limit(1);
-    if (!fam) {
+    const access = await resolveParentFamilyAccess(db, orgId, locals.user.id);
+    if (!access || !access.canManageFamily || access.family.id !== child.familyId) {
       return Response.json({ error: 'Forbidden: you can only report absences for your own scholar.' }, { status: 403 });
     }
   }
@@ -90,7 +88,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
   if (locals.tenantSettings?.email) {
     const centerName = locals.tenantSettings.legalName || locals.organization.name;
-    await sendTransactionalEmail(locals.runtime.env, {
+    await sendTransactionalEmail(getWorkerEnv(locals), {
       to: locals.tenantSettings.email,
       fromName: centerName,
       subject: `Absence Reported: ${child.fullLegalName} (${serviceDate})`,

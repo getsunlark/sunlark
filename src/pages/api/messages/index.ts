@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { and, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -21,7 +22,7 @@ export const GET: APIRoute = async ({ url, locals }) => {
     const role = normalizeScopedRole(locals.memberRole);
 
     if (role === 'parent') {
-      const db = getDb(locals.runtime.env.DB);
+      const db = getDb(getWorkerEnv(locals).DB);
       const access = await resolveParentFamilyAccess(db, locals.organization.id, locals.user.id);
       if (!access) {
         return Response.json({ error: 'Family record not linked to your account.' }, { status: 403 });
@@ -33,7 +34,7 @@ export const GET: APIRoute = async ({ url, locals }) => {
         );
       }
 
-      const parentScoped = createScopedDb(locals.runtime.env.DB, {
+      const parentScoped = createScopedDb(getWorkerEnv(locals).DB, {
         organizationId: locals.organization.id,
         role,
         userId: locals.user.id,
@@ -51,7 +52,7 @@ export const GET: APIRoute = async ({ url, locals }) => {
       return Response.json({ ok: true, messages: rows.reverse() });
     }
 
-    const scoped = createScopedDb(locals.runtime.env.DB, {
+    const scoped = createScopedDb(getWorkerEnv(locals).DB, {
       organizationId: locals.organization.id,
       role,
       userId: locals.user.id,
@@ -101,7 +102,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     const now = new Date().toISOString();
 
     if (role === 'parent') {
-      const db = getDb(locals.runtime.env.DB);
+      const db = getDb(getWorkerEnv(locals).DB);
       const access = await resolveParentFamilyAccess(db, locals.organization.id, locals.user.id);
       if (!access) {
         return Response.json({ error: 'Family record not linked to your account.' }, { status: 403 });
@@ -113,7 +114,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
         );
       }
 
-      const parentScoped = createScopedDb(locals.runtime.env.DB, {
+      const parentScoped = createScopedDb(getWorkerEnv(locals).DB, {
         organizationId: locals.organization.id,
         role,
         userId: locals.user.id,
@@ -149,7 +150,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       return Response.json({ ok: true, message });
     }
 
-    const scoped = createScopedDb(locals.runtime.env.DB, {
+    const scoped = createScopedDb(getWorkerEnv(locals).DB, {
       organizationId: locals.organization.id,
       role,
       userId: locals.user.id,

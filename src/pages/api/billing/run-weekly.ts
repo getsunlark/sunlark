@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { and, asc, eq, gte, lte } from 'drizzle-orm';
 import { z } from 'zod';
@@ -11,11 +12,11 @@ import {
   schoolBreakPeriods,
 } from '@/db/schema';
 import { postJournalEntry, receivableAccountForBillingType, revenueAccountForBillingType } from '@/lib/accounting';
+import { computeChildPeriodCharges, type ChildBillingPlan } from '@/lib/billing-calc';
 import {
   buildBillingRateConfig,
   isValidIsoDate,
   resolveSchoolAgeBillingRate,
-  resolveWeeklyTuitionLineItem,
 } from '@/lib/billing-rates';
 import { todayIsoDate, type AgeGroup } from '@/lib/rules';
 
@@ -32,8 +33,11 @@ const RunWeeklySchema = z
   });
 
 export const POST: APIRoute = async ({ request, locals }) => {
-  if (!locals.organization) {
+  if (!locals.organization || !locals.user) {
     return Response.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  if (!['owner', 'admin'].includes(locals.memberRole ?? '')) {
+    return Response.json({ error: 'Forbidden: Director / Administrator access required.' }, { status: 403 });
   }
   const orgId = locals.organization.id;
   const settings = locals.tenantSettings;
@@ -50,7 +54,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     }
 
     const { periodStart, periodEnd, dueDate, schoolAgeRateMode } = parsed.data;
-    const db = getDb(locals.runtime.env.DB);
+    const db = getDb(getWorkerEnv(locals).DB);
     const [activeFamilies, existingInvoices, breakPeriods] = await Promise.all([
       db
         .select()
@@ -71,6 +75,10 @@ export const POST: APIRoute = async ({ request, locals }) => {
       breakPeriods,
       override: schoolAgeRateMode,
     });
+    const schoolAgeBreak =
+      schoolAgeResolution.appliedMode === 'break'
+        ? { rateCents: schoolAgeResolution.rateCents, labelSuffix: schoolAgeResolution.labelSuffix }
+        : null;
 
     const prefix = locals.organization.slug.slice(0, 4).toUpperCase().replace(/[^A-Z0-9]/g, 'X');
     const year = new Date().getFullYear();
@@ -106,6 +114,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       let totalAttendedLogs = 0;
       let lateFeeOccurrences = 0;
       let invoiceHasBreakSchoolAge = false;
+      const privatePlanKinds = new Set<ChildBillingPlan>();
 
       for (const child of famChildren) {
         const logs = await db
@@ -126,23 +135,40 @@ export const POST: APIRoute = async ({ request, locals }) => {
         lateFeeOccurrences += childLateCount;
 
         if (fam.paymentSource === 'private_pay') {
-          const ag = child.ageGroup as AgeGroup;
-          const tuitionItem = resolveWeeklyTuitionLineItem({
-            ageGroup: ag,
-            childName: child.fullLegalName,
+          const computed = computeChildPeriodCharges({
+            child: {
+              id: child.id,
+              fullLegalName: child.fullLegalName,
+              ageGroup: child.ageGroup as AgeGroup,
+              billingPlan: child.billingPlan,
+              customWeeklyCents: child.customWeeklyCents,
+              customHourlyCents: child.customHourlyCents,
+              weeklyIncludedHours: child.weeklyIncludedHours,
+            },
+            familyBillingFrequency: fam.billingFrequency,
+            schoolAgeBreak,
+            logs,
+            settings,
             periodStart,
             periodEnd,
-            config: rateConfig,
-            schoolAgeResolution,
           });
-          itemsToCreate.push({
-            childId: child.id,
-            ...tuitionItem,
-          });
-          if (ag === 'school_age') {
-            schoolAgeChildrenBilled += 1;
-            if (schoolAgeResolution.appliedMode === 'break') {
-              invoiceHasBreakSchoolAge = true;
+          if (computed.lines.length > 0) {
+            privatePlanKinds.add(computed.plan);
+            for (const line of computed.lines) {
+              itemsToCreate.push({
+                childId: line.childId,
+                description: line.description,
+                quantity: line.quantity,
+                unitPriceCents: line.unitPriceCents,
+                amountCents: line.amountCents,
+                accountCode: line.accountCode,
+              });
+            }
+            if (child.ageGroup === 'school_age' && computed.plan === 'weekly') {
+              schoolAgeChildrenBilled += 1;
+              if (computed.schoolAgeBreakApplied) {
+                invoiceHasBreakSchoolAge = true;
+              }
             }
           }
         }
@@ -210,13 +236,23 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
       if (totalCents <= 0) continue;
 
-      const billingType = fam.paymentSource === 'pfcc' ? 'pfcc_copay' : 'private_weekly';
-      const invoiceNotes =
+      const billingType =
+        fam.paymentSource === 'pfcc'
+          ? 'pfcc_copay'
+          : privatePlanKinds.size > 0 && !privatePlanKinds.has('weekly')
+            ? 'private_hourly'
+            : 'private_weekly';
+
+      const baseNote =
         fam.paymentSource === 'pfcc'
           ? 'Ohio PFCC Copay weekly billing run'
-          : invoiceHasBreakSchoolAge
-            ? `Private Pay weekly billing run · School-Age Break Rate (${schoolAgeResolution.labelSuffix})`
+          : billingType === 'private_hourly'
+            ? 'Private Pay drop-in hourly billing run'
             : 'Private Pay weekly billing run';
+      const notes =
+        fam.paymentSource === 'private_pay' && invoiceHasBreakSchoolAge
+          ? `${baseNote} · School-Age Break Rate (${schoolAgeResolution.labelSuffix})`
+          : baseNote;
 
       await db.insert(invoices).values({
         id: invoiceId,
@@ -233,7 +269,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
         totalCents,
         paidCents: 0,
         status: 'open',
-        notes: invoiceNotes,
+        notes,
         createdAt: now,
       });
 

@@ -1,22 +1,42 @@
 ---
-import { and, eq } from 'drizzle-orm';
+import { getWorkerEnv } from '@/lib/cf-env';
+import { and, desc, eq } from 'drizzle-orm';
 import AppLayout from '@/layouts/AppLayout.astro';
 import DocumentVaultCard from '@/components/DocumentVaultCard.astro';
+import EnrollmentDocumentUpload from '@/components/EnrollmentDocumentUpload.astro';
+import SignaturePad from '@/components/SignaturePad.astro';
 import { getDb } from '@/db';
-import { attendanceAgreements, authorizedPickups, children, families } from '@/db/schema';
+import {
+  attendanceAgreements,
+  authorizedPickups,
+  children,
+  enrollmentEnvelopes,
+  enrollmentSignatures,
+  families,
+} from '@/db/schema';
 import { resolveTenantCompliance } from '@/lib/compliance';
-import { formatMoney, formatTime12h, todayIsoDate, type WeeklyScheduleMap } from '@/lib/rules';
+import { resolveChildBillingPlan, resolveChildEffectiveRates } from '@/lib/billing-calc';
+import {
+  ADMIN_ATTESTATION_TEXT,
+  PARENT_ATTESTATION_TEXT,
+  parseTypedSignatureText,
+  renderSignatureSvgPaths,
+} from '@/lib/enrollment-esign';
+import { hasReportedAllergies, parseScheduleJson, summarizeSchedule } from '@/lib/enrollment-review';
+import { formatMoney, formatTime12h, todayIsoDate, type AgeGroup, type WeeklyScheduleMap } from '@/lib/rules';
 
 const org = Astro.locals.organization!;
 const settings = Astro.locals.tenantSettings;
+const currentUser = Astro.locals.user;
 const compliance = resolveTenantCompliance(settings);
 const pack = compliance.pack;
 const classrooms = compliance.classrooms;
 const isOhio = pack.id === 'ohio_dcy';
-const db = getDb(Astro.locals.runtime.env.DB);
+const db = getDb(getWorkerEnv(Astro.locals).DB);
 const orgId = org.id;
+const centerName = settings?.legalName || org.name;
 
-const [allChildren, allFamilies, allAgreements, allPickups] = await Promise.all([
+const [allChildren, allFamilies, allAgreements, allPickups, allEnvelopes, allSignatures] = await Promise.all([
   db.select().from(children).where(eq(children.organizationId, orgId)),
   db.select().from(families).where(eq(families.organizationId, orgId)),
   db
@@ -24,12 +44,34 @@ const [allChildren, allFamilies, allAgreements, allPickups] = await Promise.all(
     .from(attendanceAgreements)
     .where(and(eq(attendanceAgreements.organizationId, orgId), eq(attendanceAgreements.isActive, true))),
   db.select().from(authorizedPickups).where(eq(authorizedPickups.organizationId, orgId)),
+  db
+    .select()
+    .from(enrollmentEnvelopes)
+    .where(eq(enrollmentEnvelopes.organizationId, orgId))
+    .orderBy(desc(enrollmentEnvelopes.createdAt)),
+  db.select().from(enrollmentSignatures).where(eq(enrollmentSignatures.organizationId, orgId)),
 ]);
 
 const famMap = new Map(allFamilies.map((f) => [f.id, f]));
 const agrMap = new Map(allAgreements.map((a) => [a.childId, a]));
+
+const latestEnvelopeByChild = new Map<string, (typeof allEnvelopes)[number]>();
+for (const env of allEnvelopes) {
+  if (!latestEnvelopeByChild.has(env.childId)) {
+    latestEnvelopeByChild.set(env.childId, env);
+  }
+}
+
+const sigsByEnvelope = new Map<string, Array<(typeof allSignatures)[number]>>();
+for (const sig of allSignatures) {
+  const list = sigsByEnvelope.get(sig.envelopeId) ?? [];
+  list.push(sig);
+  sigsByEnvelope.set(sig.envelopeId, list);
+}
 const pendingChildren = allChildren.filter((c) => c.status === 'pending_review');
-const activeChildren = allChildren.filter((c) => c.status !== 'pending_review');
+const waitlistChildren = allChildren.filter((c) => c.status === 'waitlist');
+const activeChildren = allChildren.filter((c) => c.status === 'active');
+const declinedChildren = allChildren.filter((c) => c.status === 'disenrolled');
 const today = todayIsoDate(compliance.timezone);
 ---
 
@@ -50,21 +92,247 @@ const today = todayIsoDate(compliance.timezone);
   <!-- Pending Online Applications Review Queue -->
   {pendingChildren.length > 0 && (
     <section id="pending" class="sl-card p-4 sm:p-6 mb-6 scroll-mt-20 border-2 border-amber-300 bg-sl-toddler/40">
-      <h2 class="text-lg font-extrabold text-sl-primary mb-3">Pending Online Enrollment Applications ({pendingChildren.length})</h2>
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <h2 class="text-lg font-extrabold text-sl-primary">Pending Online Enrollment Applications ({pendingChildren.length})</h2>
+        <span class="text-xs font-semibold text-sl-muted">Open any application to review full details before approving.</span>
+      </div>
+      <div id="pending-msg" role="status" aria-live="polite" class="hidden mb-3 p-3 rounded-xl text-xs font-bold"></div>
       <div class="space-y-3">
         {pendingChildren.map((child) => {
           const fam = famMap.get(child.familyId);
+          const agr = agrMap.get(child.id);
+          const sched = parseScheduleJson(agr?.scheduleJson);
+          const scheduleSummary = summarizeSchedule(sched);
+          const emergency = allPickups.find((p) => p.childId === child.id && p.isEmergencyContact);
+          const allergyAlert = hasReportedAllergies(child.allergies);
+          const subsidyLabel = isOhio ? 'Ohio PFCC' : pack.subsidy.programName;
+          const env = latestEnvelopeByChild.get(child.id);
+          const sigs = env ? sigsByEnvelope.get(env.id) ?? [] : [];
+          const parentSig = sigs.find((s) => s.signerRole === 'parent' && s.esignConsentAccepted);
+          const readyForAdmin = Boolean(env && env.status === 'awaiting_admin' && parentSig);
+          const parentSvg =
+            parentSig && parentSig.signatureMethod === 'drawn' ? renderSignatureSvgPaths(parentSig.signatureData) : null;
+          const parentTyped =
+            parentSig && parentSig.signatureMethod === 'typed' ? parseTypedSignatureText(parentSig.signatureData) : null;
+          const approvePadId = `admin-approve-${child.id}`;
+
           return (
-            <div class="p-4 rounded-xl bg-white border border-sl-line flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3">
-              <div class="min-w-0">
-                <div class="font-extrabold text-sl-primary">{child.fullLegalName} ({child.classroom})</div>
-                <div class="text-xs text-sl-muted mt-0.5">
-                  DOB: {child.dob} · Start: {child.startDate} · Guardian: <strong>{fam?.primaryGuardianName}</strong> ({fam?.primaryPhone}) · {fam?.paymentSource === 'pfcc' ? (isOhio ? 'Ohio PFCC' : pack.subsidy.programName) : 'Private Pay'}
+            <article class="p-4 rounded-xl bg-white border border-sl-line space-y-3">
+              <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                <div class="min-w-0 space-y-1.5">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <a
+                      href={`/enrollment/applications/${child.id}`}
+                      class="text-base font-extrabold text-sl-primary hover:text-sl-accent underline decoration-sl-line"
+                    >
+                      {child.fullLegalName}
+                    </a>
+                    <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-sl-infant text-sl-primary">
+                      {child.classroom}
+                    </span>
+                    {readyForAdmin ? (
+                      <span class="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900">
+                        ✓ Parent E-Signed — Ready to Counter-Sign
+                      </span>
+                    ) : (
+                      <span class="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-950">
+                        Awaiting Parent E-Signature
+                      </span>
+                    )}
+                    {fam?.paymentSource === 'pfcc' ? (
+                      <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-sl-sun/40 text-sl-primary">
+                        {subsidyLabel}
+                        {fam.pfccCaseNumber ? ` · Case #${fam.pfccCaseNumber}` : ''}
+                      </span>
+                    ) : (
+                      <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                        Private Pay
+                      </span>
+                    )}
+                    {allergyAlert && (
+                      <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-red-100 text-red-900">
+                        Allergy Alert: {child.allergies}
+                      </span>
+                    )}
+                    {child.eveningCareNeeded && (
+                      <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-sl-schoolage text-sl-primary">
+                        Evening Care (7p–12a)
+                      </span>
+                    )}
+                    {!child.emergencyTransportAuthorized && (
+                      <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-red-100 text-red-900">
+                        No Emergency Transport
+                      </span>
+                    )}
+                    {(child.hasHealthCarePlan01236 || child.hasHealthPlan) && (
+                      <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
+                        Health Plan Needed
+                      </span>
+                    )}
+                    <span class="text-[11px] text-sl-muted">Submitted {child.createdAt.slice(0, 10)}</span>
+                  </div>
+
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-1 text-xs text-sl-muted">
+                    <div>
+                      DOB: <strong class="text-sl-ink">{child.dob}</strong> · Requested Start:{' '}
+                      <strong class="text-sl-ink">{child.startDate}</strong>
+                    </div>
+                    <div>
+                      Guardian: <strong class="text-sl-ink">{fam?.primaryGuardianName}</strong> ({fam?.primaryPhone}
+                      {fam?.primaryEmail ? ` · ${fam.primaryEmail}` : ''})
+                    </div>
+                    {fam?.address && (
+                      <div>
+                        Address: <strong class="text-sl-ink">{fam.address}</strong>
+                      </div>
+                    )}
+                    {emergency && (
+                      <div>
+                        Emergency Contact: <strong class="text-sl-ink">{emergency.fullName}</strong> ({emergency.relationship} ·{' '}
+                        {emergency.phone})
+                      </div>
+                    )}
+                    <div class="md:col-span-2">
+                      Requested Schedule: <strong class="text-sl-ink">{scheduleSummary}</strong>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="flex flex-col sm:flex-row lg:flex-col gap-2 shrink-0 w-full sm:w-auto">
+                  <a
+                    href={`/enrollment/applications/${child.id}`}
+                    class="sl-btn-primary text-xs py-2 px-4 w-full sm:w-auto whitespace-nowrap"
+                  >
+                    {readyForAdmin ? 'Review & Counter-Sign →' : 'Review Application →'}
+                  </a>
+                  {!readyForAdmin && (
+                    <>
+                      <button
+                        type="button"
+                        data-resend-sign={child.id}
+                        class="sl-btn-outline text-xs py-2 px-4 w-full sm:w-auto whitespace-nowrap"
+                      >
+                        Copy / Resend Parent E-Signature Link
+                      </button>
+                      <button
+                        type="button"
+                        data-kiosk-sign-code={child.id}
+                        class="sl-btn-sun text-xs py-2 px-4 w-full sm:w-auto whitespace-nowrap"
+                      >
+                        Sign on Front Desk Kiosk
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
-              <button data-approve={child.id} type="button" class="sl-btn-primary text-xs py-2 w-full sm:w-auto">
-                Approve &amp; Activate Enrollment
-              </button>
+
+              <div data-resend-box={child.id} class="hidden p-3 rounded-xl bg-sl-canvas border border-sl-line text-xs space-y-1"></div>
+
+              {readyForAdmin && parentSig && env && (
+                <details class="pt-2 border-t border-sl-line">
+                  <summary class="text-xs font-extrabold text-sl-primary cursor-pointer py-1">
+                    Quick Counter-Sign &amp; Activate Enrollment
+                  </summary>
+                  <form class="approve-esign-form mt-3 space-y-4" data-approve-form={child.id} data-pad-id={approvePadId}>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                      <div class="p-3 rounded-xl bg-sl-canvas border border-sl-line space-y-2">
+                        <div class="font-extrabold text-sl-accent uppercase text-[10px]">
+                          Verified Parent / Guardian E-Signature
+                        </div>
+                        <div class="rounded-lg bg-white border border-dashed border-sl-line p-2.5 min-h-[60px] flex items-center justify-center">
+                          {parentSvg ? (
+                            <svg viewBox={`0 0 ${parentSvg.width} ${parentSvg.height}`} class="w-full max-h-[64px]">
+                              {parentSvg.paths.map((d) => (
+                                <path d={d} fill="none" stroke="#0F4C5C" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+                              ))}
+                            </svg>
+                          ) : (
+                            <span class="text-xl text-sl-primary" style="font-family: 'Brush Script MT', 'Segoe Script', cursive;">
+                              {parentTyped || parentSig.signedName}
+                            </span>
+                          )}
+                        </div>
+                        <div class="text-[11px] text-sl-muted space-y-0.5">
+                          <div><strong>Signer:</strong> {parentSig.signedName} ({parentSig.signerRelationshipOrTitle})</div>
+                          <div><strong>Signed:</strong> <span class="sl-mono">{parentSig.signedAt}</span> · IP: <span class="sl-mono">{parentSig.ipAddress}</span></div>
+                          <div><strong>Doc SHA-256:</strong> <span class="sl-mono">{env.documentHashSha256.slice(0, 20)}…</span></div>
+                        </div>
+                      </div>
+
+                      <div class="p-3 rounded-xl bg-sl-canvas border border-sl-line space-y-2">
+                        <div class="font-extrabold text-sl-accent uppercase text-[10px]">
+                          Medical, Transport &amp; Section 12 File Check
+                        </div>
+                        <div><strong>Allergies:</strong> {child.allergies || 'None known'}</div>
+                        <div>
+                          <strong>Emergency Transport:</strong>{' '}
+                          {child.emergencyTransportAuthorized ? 'Authorized ✓' : `Declined (${child.emergencyTransportDeclinedAction || 'see notes'})`}
+                        </div>
+                        <div>
+                          <label class="block font-bold text-sl-muted mb-1">Confirm / Assign Kiosk PIN (4–6 digits)</label>
+                          <input
+                            name="kioskPin"
+                            value={fam?.kioskPin ?? '1234'}
+                            pattern="\d{4,6}"
+                            inputmode="numeric"
+                            class="sl-input text-xs py-1.5"
+                          />
+                        </div>
+                        <div class="grid grid-cols-2 gap-1.5 pt-1 text-[11px] font-semibold">
+                          <label class="flex items-center gap-1.5"><input type="checkbox" name="checkAttendance" checked class="accent-sl-primary" /> Attendance Agreement</label>
+                          <label class="flex items-center gap-1.5"><input type="checkbox" name="checkHandbook" checked class="accent-sl-primary" /> Handbook Notice</label>
+                          <label class="flex items-center gap-1.5"><input type="checkbox" name="checkHealthPlan" checked={!child.hasHealthPlan} class="accent-sl-primary" /> Health Plan (if needed)</label>
+                          <label class="flex items-center gap-1.5"><input type="checkbox" name="checkPickups" checked class="accent-sl-primary" /> Pickups Verified</label>
+                          <label class="flex items-center gap-1.5"><input type="checkbox" name="checkFee" checked class="accent-sl-primary" /> Fee Agreement</label>
+                        </div>
+                      </div>
+                    </div>
+
+                    <SignaturePad
+                      idPrefix={approvePadId}
+                      signerRole="administrator"
+                      defaultName={currentUser?.name || ''}
+                      centerName={centerName}
+                      attestationText={ADMIN_ATTESTATION_TEXT}
+                    />
+
+                    <div data-approve-err={child.id} class="hidden p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-red-900"></div>
+
+                    <div class="flex justify-end">
+                      <button type="submit" class="sl-btn-primary text-xs py-2.5 px-5">
+                        Counter-Sign &amp; Activate Enrollment
+                      </button>
+                    </div>
+                  </form>
+                </details>
+              )}
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  )}
+
+  <!-- Waitlisted Applications -->
+  {waitlistChildren.length > 0 && (
+    <section id="waitlist" class="sl-card p-4 sm:p-6 mb-6 scroll-mt-20 border border-blue-200 bg-sl-schoolage/40">
+      <h2 class="text-lg font-extrabold text-sl-primary mb-3">Waitlisted Applications ({waitlistChildren.length})</h2>
+      <div class="space-y-2.5">
+        {waitlistChildren.map((child) => {
+          const fam = famMap.get(child.familyId);
+          return (
+            <div class="p-4 rounded-xl bg-white border border-sl-line flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="font-extrabold text-sl-primary">
+                  {child.fullLegalName} <span class="text-xs font-semibold text-sl-muted">({child.classroom})</span>
+                </div>
+                <div class="text-xs text-sl-muted mt-0.5">
+                  DOB: {child.dob} · Requested Start: {child.startDate} · Guardian: <strong>{fam?.primaryGuardianName}</strong> ({fam?.primaryPhone})
+                </div>
+              </div>
+              <a href={`/enrollment/applications/${child.id}`} class="sl-btn-outline text-xs py-2 px-4 w-full sm:w-auto shrink-0">
+                Review Application →
+              </a>
             </div>
           );
         })}
@@ -84,11 +352,24 @@ const today = todayIsoDate(compliance.timezone);
         const agr = agrMap.get(child.id);
         const sched = agr ? (JSON.parse(agr.scheduleJson) as WeeklyScheduleMap) : null;
         const pickups = allPickups.filter((p) => p.childId === child.id);
+        const childPlan = resolveChildBillingPlan(child.billingPlan, fam?.billingFrequency);
+        const effectiveRates = resolveChildEffectiveRates(
+          {
+            ageGroup: child.ageGroup as AgeGroup,
+            billingPlan: child.billingPlan,
+            customWeeklyCents: child.customWeeklyCents,
+            customHourlyCents: child.customHourlyCents,
+            weeklyIncludedHours: child.weeklyIncludedHours,
+          },
+          fam?.billingFrequency,
+          settings
+        );
+        const env = latestEnvelopeByChild.get(child.id);
 
         return (
           <div class="sl-card p-5">
             <div class="flex items-start justify-between gap-3">
-              <div>
+              <div class="min-w-0">
                 <div class="flex items-center gap-2 flex-wrap">
                   <h2 class="text-lg font-extrabold text-sl-primary">{child.fullLegalName}</h2>
                   <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-sl-infant text-sl-primary">{child.classroom}</span>
@@ -96,8 +377,33 @@ const today = todayIsoDate(compliance.timezone);
                     <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-sl-sun/40 text-sl-primary">
                       {isOhio ? 'PFCC' : pack.subsidy.programName} · Copay {formatMoney(fam.pfccWeeklyCopayCents)}/wk
                     </span>
+                  ) : childPlan === 'hourly' ? (
+                    <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-teal-100 text-teal-900">
+                      Private Pay · Drop-In Hourly
+                    </span>
                   ) : (
-                    <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Private Pay</span>
+                    <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                      Private Pay · Weekly (+ Extra Hourly)
+                    </span>
+                  )}
+                  {env?.status === 'completed' ? (
+                    <a
+                      href={`/enrollment/certificate/${child.id}`}
+                      class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-900 hover:bg-emerald-100"
+                    >
+                      ✓ ESIGN Executed · Certificate
+                    </a>
+                  ) : env ? (
+                    <a
+                      href={`/enrollment/certificate/${child.id}`}
+                      class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-amber-900 hover:bg-amber-100"
+                    >
+                      E-Sign {env.status}
+                    </a>
+                  ) : (
+                    <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sl-canvas border border-sl-line text-sl-muted">
+                      Legacy / Paper Record
+                    </span>
                   )}
                 </div>
                 <p class="text-xs text-sl-muted mt-1">
@@ -109,6 +415,12 @@ const today = todayIsoDate(compliance.timezone);
                   </p>
                 )}
               </div>
+              <a
+                href={`/enrollment/applications/${child.id}`}
+                class="sl-btn-outline text-xs py-1.5 px-3 shrink-0 whitespace-nowrap"
+              >
+                View Application
+              </a>
             </div>
 
             <div class="flex flex-wrap items-center gap-2 mt-3 text-xs">
@@ -132,6 +444,31 @@ const today = todayIsoDate(compliance.timezone);
                 <span class="px-2 py-1 rounded-lg bg-red-100 text-red-900 font-bold">
                   60m Late Strikes: {child.late60MinStrikes}/2
                 </span>
+              )}
+              {fam?.paymentSource !== 'pfcc' && (
+                <>
+                  <span class="px-2 py-1 rounded-lg bg-sl-canvas border border-sl-line font-semibold text-sl-primary sl-tabular">
+                    {childPlan === 'hourly'
+                      ? `Drop-In · ${formatMoney(effectiveRates.hourlyCents)}/hr`
+                      : `Weekly · ${formatMoney(effectiveRates.weeklyCents)}/wk (${effectiveRates.weeklyIncludedHours}h incl.) · ${formatMoney(effectiveRates.hourlyCents)}/hr extra`}
+                  </span>
+                  {effectiveRates.hasCustomRates && (
+                    <span class="px-2 py-0.5 rounded-full bg-sl-sun text-sl-ink font-extrabold text-[10px] uppercase tracking-wide">
+                      Custom Rate
+                    </span>
+                  )}
+                  <label class="inline-flex items-center gap-1.5 text-[11px] font-bold text-sl-muted">
+                    <span>Plan:</span>
+                    <select
+                      data-billing-plan-child={child.id}
+                      aria-label={`Billing plan for ${child.fullLegalName}`}
+                      class="rounded-lg border border-sl-line bg-white px-2 py-1 text-[11px] font-bold text-sl-primary"
+                    >
+                      <option value="weekly" selected={childPlan === 'weekly'}>Weekly + Extra Hourly</option>
+                      <option value="hourly" selected={childPlan === 'hourly'}>Drop-In (Hourly)</option>
+                    </select>
+                  </label>
+                </>
               )}
             </div>
 
@@ -186,6 +523,74 @@ const today = todayIsoDate(compliance.timezone);
               </div>
             </details>
 
+            {fam?.paymentSource !== 'pfcc' && (
+              <details class="mt-2 pt-2 border-t border-sl-line text-xs">
+                <summary class="font-bold text-sl-accent cursor-pointer py-1">Billing Plan &amp; Custom Rate Overrides</summary>
+                <form class="billing-config-form mt-3 space-y-2.5" data-child={child.id}>
+                  <div data-billing-config-err={child.id} role="alert" class="hidden p-2 rounded-lg bg-red-50 border border-red-200 text-red-900 text-[11px] font-bold"></div>
+                  <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <div>
+                      <label class="block text-[10px] font-bold text-sl-muted mb-1">Plan</label>
+                      <select name="billingPlan" class="sl-input text-xs !min-h-[38px]">
+                        <option value="weekly" selected={childPlan === 'weekly'}>Weekly + Extra</option>
+                        <option value="hourly" selected={childPlan === 'hourly'}>Drop-In (Hourly)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-sl-muted mb-1">Included Hrs/Wk</label>
+                      <input
+                        name="weeklyIncludedHours"
+                        type="number"
+                        min="1"
+                        max="168"
+                        step="1"
+                        value={child.weeklyIncludedHours ?? ''}
+                        placeholder={String(effectiveRates.centerWeeklyIncludedHours)}
+                        class="sl-input text-xs !min-h-[38px]"
+                      />
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-sl-muted mb-1">Custom $/Wk</label>
+                      <input
+                        name="customWeeklyDollars"
+                        type="number"
+                        min="0"
+                        max="5000"
+                        step="0.01"
+                        value={child.customWeeklyCents !== null && child.customWeeklyCents !== undefined ? (child.customWeeklyCents / 100).toFixed(2) : ''}
+                        placeholder={(effectiveRates.centerWeeklyCents / 100).toFixed(2)}
+                        class="sl-input text-xs !min-h-[38px]"
+                      />
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-sl-muted mb-1">Custom $/Hr</label>
+                      <input
+                        name="customHourlyDollars"
+                        type="number"
+                        min="0"
+                        max="500"
+                        step="0.01"
+                        value={child.customHourlyCents !== null && child.customHourlyCents !== undefined ? (child.customHourlyCents / 100).toFixed(2) : ''}
+                        placeholder={(effectiveRates.centerHourlyCents / 100).toFixed(2)}
+                        class="sl-input text-xs !min-h-[38px]"
+                      />
+                    </div>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <button type="submit" class="sl-btn-primary text-xs !min-h-[36px] py-1.5 px-3">Save Rates</button>
+                    <button
+                      type="button"
+                      data-reset-rates={child.id}
+                      class="sl-btn-outline text-xs !min-h-[36px] py-1.5 px-3"
+                    >
+                      Reset to Center Defaults
+                    </button>
+                    <span class="text-[10px] text-sl-muted">Leave blank to inherit center age-group rates &amp; {effectiveRates.centerWeeklyIncludedHours}h week.</span>
+                  </div>
+                </form>
+              </details>
+            )}
+
             <details class="mt-2 pt-2 border-t border-sl-line text-xs">
               <summary class="font-bold text-sl-accent cursor-pointer py-1">Issue Replacement Signed Attendance Agreement</summary>
               <form class="replace-agr-form mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5" data-child={child.id}>
@@ -205,6 +610,33 @@ const today = todayIsoDate(compliance.timezone);
     </div>
   )}
 
+  {declinedChildren.length > 0 && (
+    <details class="sl-card p-4 sm:p-5 mb-8">
+      <summary class="text-xs font-extrabold text-sl-muted cursor-pointer hover:text-sl-primary">
+        Archived / Declined Applications ({declinedChildren.length})
+      </summary>
+      <div class="mt-3 space-y-2">
+        {declinedChildren.map((child) => {
+          const fam = famMap.get(child.familyId);
+          return (
+            <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sl-line bg-sl-canvas/50 px-3 py-2 text-xs">
+              <div>
+                <span class="font-bold text-sl-primary">{child.fullLegalName}</span>
+                <span class="text-sl-muted">
+                  {' '}
+                  · {child.classroom} · {fam?.primaryGuardianName ?? 'Guardian'} · {child.createdAt.slice(0, 10)}
+                </span>
+              </div>
+              <a href={`/enrollment/applications/${child.id}`} class="font-bold text-sl-accent hover:text-sl-primary underline">
+                View Record →
+              </a>
+            </div>
+          );
+        })}
+      </div>
+    </details>
+  )}
+
   <!-- Direct Admin Enrollment Form -->
   <section id="new-enrollment" class="sl-card p-4 sm:p-8 scroll-mt-20">
     <div class="mb-5">
@@ -216,6 +648,14 @@ const today = todayIsoDate(compliance.timezone);
 
     <div id="enroll-msg" class="hidden mb-4 p-3 rounded-xl text-sm font-bold"></div>
 
+    <div class="mb-6">
+      <EnrollmentDocumentUpload
+        endpoint="/api/enrollment/extract"
+        formSelector="#enroll-form"
+        allowVaultArchive={true}
+      />
+    </div>
+
     <form id="enroll-form" class="space-y-6">
       <div>
         <h3 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent mb-3">1. Scholar Information</h3>
@@ -223,6 +663,10 @@ const today = todayIsoDate(compliance.timezone);
           <div>
             <label class="block text-xs font-bold text-sl-muted mb-1">Child's Full Legal Name *</label>
             <input name="fullLegalName" required class="sl-input" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Preferred Name / Nickname</label>
+            <input name="preferredName" class="sl-input" placeholder="Optional" />
           </div>
           <div>
             <label class="block text-xs font-bold text-sl-muted mb-1">Date of Birth *</label>
@@ -239,16 +683,32 @@ const today = todayIsoDate(compliance.timezone);
             <input name="startDate" type="date" required value={today} class="sl-input" />
           </div>
           <div>
-            <label class="block text-xs font-bold text-sl-muted mb-1">Allergies / Medical Notes</label>
-            <input name="allergies" class="sl-input" placeholder="None known, or list allergies" />
-          </div>
-          <div>
             <label class="block text-xs font-bold text-sl-muted mb-1">Immunization Status</label>
             <select name="immunizationStatus" class="sl-input">
               <option value="pending_30d">Pending ({pack.childHealth.immunizationGraceDays}-day {isOhio ? 'DCY' : 'state'} window)</option>
               <option value="complete">Complete &amp; On File</option>
               <option value="exempt">Lawful Exemption On File</option>
             </select>
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-bold text-sl-muted mb-1">Allergies / Medical Notes</label>
+            <input name="allergies" class="sl-input" placeholder="None known, or list allergies" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">School Name / Grade (if applicable)</label>
+            <div class="grid grid-cols-2 gap-2">
+              <input name="schoolName" placeholder="School" class="sl-input" />
+              <input name="schoolGrade" placeholder="Grade" class="sl-input" />
+            </div>
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-bold text-sl-muted mb-1">Chronic Condition / Diagnosis</label>
+            <input name="chronicConditions" class="sl-input" placeholder="None, or describe condition" />
+          </div>
+          <div class="flex items-end pb-2">
+            <label class="flex items-center gap-2 text-xs font-bold text-sl-ink">
+              <input name="hasHealthPlan" type="checkbox" class="h-4 w-4 accent-sl-primary" /> Health Care Plan ({pack.forms.healthCarePlan})
+            </label>
           </div>
         </div>
       </div>
@@ -258,22 +718,49 @@ const today = todayIsoDate(compliance.timezone);
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
             <label class="block text-xs font-bold text-sl-muted mb-1">Primary Guardian Name *</label>
-            <input name="primaryGuardianName" required class="sl-input" />
+            <input name="primaryGuardianName" id="admin-guardian-name" required class="sl-input" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Relationship *</label>
+            <input name="primaryRelationship" value="Mother" required class="sl-input" />
           </div>
           <div>
             <label class="block text-xs font-bold text-sl-muted mb-1">Primary Phone *</label>
             <input name="primaryPhone" required class="sl-input" />
           </div>
           <div>
-            <label class="block text-xs font-bold text-sl-muted mb-1">Email (for receipts)</label>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Cell Phone (if different)</label>
+            <input name="cellPhone" class="sl-input" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Email (for E-Sign &amp; Receipts)</label>
             <input name="primaryEmail" type="email" class="sl-input" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Home Address</label>
+            <input name="address" class="sl-input" />
           </div>
           <div>
             <label class="block text-xs font-bold text-sl-muted mb-1">Payment Source *</label>
             <select name="paymentSource" class="sl-input">
-              <option value="private_pay">Private Pay (Weekly)</option>
+              <option value="private_pay">Private Pay</option>
               <option value="pfcc">{isOhio ? 'Ohio PFCC / Voucher' : `${pack.subsidy.programName} / Voucher`}</option>
             </select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Private-Pay Billing Plan</label>
+            <select name="billingPlan" class="sl-input">
+              <option value="weekly">Weekly Rate (+ Hourly for Extra Hours)</option>
+              <option value="hourly">Drop-In (Hourly Only)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Custom Rate Overrides (Optional)</label>
+            <div class="grid grid-cols-3 gap-2">
+              <input name="weeklyIncludedHours" type="number" min="1" max="168" step="1" class="sl-input text-xs" placeholder={`${settings?.weeklyIncludedHours ?? 45}h wk`} title="Included weekly hours override" />
+              <input name="customWeeklyDollars" type="number" min="0" max="5000" step="0.01" class="sl-input text-xs" placeholder="$/wk" title="Custom weekly rate override" />
+              <input name="customHourlyDollars" type="number" min="0" max="500" step="0.01" class="sl-input text-xs" placeholder="$/hr" title="Custom hourly rate override" />
+            </div>
           </div>
           <div>
             <label class="block text-xs font-bold text-sl-muted mb-1">
@@ -298,10 +785,28 @@ const today = todayIsoDate(compliance.timezone);
             </div>
           </div>
         </div>
+
+        <details data-guardian2 class="mt-3 rounded-xl border border-sl-line bg-sl-canvas/50 p-3.5 text-xs">
+          <summary class="font-bold text-sl-primary cursor-pointer">Optional: Second Parent / Guardian</summary>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Full Name</label>
+              <input name="secondaryGuardianName" class="sl-input text-xs" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Relationship</label>
+              <input name="secondaryRelationship" class="sl-input text-xs" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Phone</label>
+              <input name="secondaryPhone" class="sl-input text-xs" />
+            </div>
+          </div>
+        </details>
       </div>
 
       <div class="pt-4 border-t border-sl-line">
-        <h3 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent mb-3">3. Emergency Contact &amp; Signed Attendance Hours</h3>
+        <h3 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent mb-3">3. Emergency Contact, Custody &amp; Attendance Hours</h3>
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
             <label class="block text-xs font-bold text-sl-muted mb-1">Nonparent Emergency Contact *</label>
@@ -331,25 +836,286 @@ const today = todayIsoDate(compliance.timezone);
               <input name="eveningCareNeeded" type="checkbox" class="h-4 w-4 accent-sl-primary" /> Evening (7p–12a)
             </label>
           </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Additional Authorized Pickup</label>
+            <input name="additionalPickupName" placeholder="Full name" class="sl-input" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Relationship &amp; Phone</label>
+            <div class="grid grid-cols-2 gap-2">
+              <input name="additionalPickupRel" placeholder="Rel" class="sl-input" />
+              <input name="additionalPickupPhone" placeholder="Phone" class="sl-input" />
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-sl-muted mb-1">Relevant Custody / Court Orders</label>
+            <select name="custodyOrderStatus" class="sl-input">
+              <option value="none_known">None known</option>
+              <option value="copies_attached">Copies attached</option>
+              <option value="will_provide_before_care">Will provide before care</option>
+            </select>
+          </div>
+        </div>
+
+        <details data-optional-support class="mt-3 rounded-xl border border-sl-line bg-sl-canvas/50 p-3.5 text-xs">
+          <summary class="font-bold text-sl-primary cursor-pointer">Optional: Child Routines, Accommodations &amp; Individualized Services</summary>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Child Routines &amp; Comfort</label>
+              <textarea name="childRoutines" rows="2" class="sl-input text-xs"></textarea>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">Special Accommodations</label>
+              <textarea name="accommodations" rows="2" class="sl-input text-xs"></textarea>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-sl-muted mb-1">IEP / IFSP / Service Provider</label>
+              <textarea name="serviceProviderDetails" rows="2" class="sl-input text-xs"></textarea>
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <div class="pt-4 border-t border-sl-line space-y-3">
+        <h3 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent">4. Emergency Medical Transport Authorization</h3>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <label class="flex items-start gap-2.5 p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 cursor-pointer">
+            <input type="radio" name="emergencyTransportAuthorized" value="true" checked class="mt-0.5 accent-sl-primary" />
+            <span class="font-bold text-emerald-950">Parent gives permission for emergency EMS transport &amp; medical care.</span>
+          </label>
+          <label class="flex items-start gap-2.5 p-3 rounded-xl bg-sl-canvas border border-sl-line cursor-pointer">
+            <input type="radio" name="emergencyTransportAuthorized" value="false" class="mt-0.5 accent-sl-primary" />
+            <span class="font-bold text-sl-ink">Parent does NOT give permission (enter action below).</span>
+          </label>
+        </div>
+        <div id="admin-transport-declined-wrap" class="hidden">
+          <textarea name="emergencyTransportDeclinedAction" rows="2" class="sl-input text-xs border-red-300" placeholder="Required: Describe emergency action requested by parent when declining transport"></textarea>
+        </div>
+      </div>
+
+      <!-- Section 11 & 12 Final Activation & Legal E-Signature Mode -->
+      <div class="pt-4 border-t border-sl-line space-y-4">
+        <h3 class="text-sm font-extrabold uppercase tracking-wider text-sl-accent">
+          5. Final Activation &amp; Legal E-Signature Mode
+        </h3>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <label class="flex items-start gap-2.5 p-3.5 rounded-xl bg-sl-infant/40 border-2 border-sl-primary/30 cursor-pointer">
+            <input type="radio" name="activationMode" value="request_parent_signature" checked class="mt-0.5 accent-sl-primary" />
+            <span>
+              <strong class="block text-sl-primary">Send Parent E-Signature Link (Recommended for Remote Families)</strong>
+              <span class="text-sl-muted">Creates pending application &amp; generates a secure signing link for the parent. You counter-sign after they sign.</span>
+            </span>
+          </label>
+          <label class="flex items-start gap-2.5 p-3.5 rounded-xl bg-sl-canvas border border-sl-line cursor-pointer">
+            <input type="radio" name="activationMode" value="dual_sign_activate" class="mt-0.5 accent-sl-primary" />
+            <span>
+              <strong class="block text-sl-primary">In-Person Dual E-Signature &amp; Activate Immediately</strong>
+              <span class="text-sl-muted">Both Parent/Guardian and Administrator sign below right now to activate care immediately.</span>
+            </span>
+          </label>
+        </div>
+
+        <div id="dual-sign-container" class="hidden space-y-4">
+          <div class="p-3.5 rounded-xl bg-sl-canvas border border-sl-line text-xs">
+            <div class="font-extrabold text-sl-primary uppercase text-[11px] mb-2">Section 12 File Check</div>
+            <div class="flex flex-wrap gap-4">
+              <label class="flex items-center gap-1.5"><input type="checkbox" name="newCheckAttendance" checked class="accent-sl-primary" /> Attendance agreement</label>
+              <label class="flex items-center gap-1.5"><input type="checkbox" name="newCheckHandbook" checked class="accent-sl-primary" /> Handbook / notice</label>
+              <label class="flex items-center gap-1.5"><input type="checkbox" name="newCheckHealthPlan" class="accent-sl-primary" /> Health plan if needed</label>
+              <label class="flex items-center gap-1.5"><input type="checkbox" name="newCheckPickups" checked class="accent-sl-primary" /> Approved pickups verified</label>
+              <label class="flex items-center gap-1.5"><input type="checkbox" name="newCheckFee" checked class="accent-sl-primary" /> Fee agreement</label>
+            </div>
+          </div>
+
+          <SignaturePad
+            idPrefix="admin-enroll-parent"
+            signerRole="parent"
+            centerName={centerName}
+            attestationText={PARENT_ATTESTATION_TEXT}
+          />
+          <SignaturePad
+            idPrefix="admin-enroll-admin"
+            signerRole="administrator"
+            defaultName={currentUser?.name || ''}
+            centerName={centerName}
+            attestationText={ADMIN_ATTESTATION_TEXT}
+          />
         </div>
       </div>
 
       <div class="flex justify-end">
-        <button type="submit" class="sl-btn-primary w-full sm:w-auto px-6 py-3">Save Enrollment &amp; Signed Schedule</button>
+        <button type="submit" id="enroll-submit-btn" class="sl-btn-primary w-full sm:w-auto px-6 py-3">
+          Create Packet &amp; Issue Parent E-Signature Link
+        </button>
       </div>
     </form>
   </section>
 
   <script>
-    document.querySelectorAll('[data-approve]').forEach((btn) => {
+    const win = window as unknown as {
+      __sunlarkPrefillSignaturePad?: (idPrefix: string, name?: string, rel?: string) => void;
+      __sunlarkReadSignaturePad?: (idPrefix: string) =>
+        | { ok: true; signature: Record<string, unknown> }
+        | { ok: false; error: string };
+      __sunlarkExtractedUpload?: {
+        file: File | null;
+        extractionMethod: string | null;
+        archiveToVault: boolean;
+      } | null;
+    };
+
+    const pendingMsg = document.getElementById('pending-msg');
+
+    // Resend / Copy signing link for awaiting_parent pending cards
+    document.querySelectorAll<HTMLButtonElement>('[data-resend-sign]').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        const childId = btn.getAttribute('data-approve');
+        const childId = btn.getAttribute('data-resend-sign') || '';
+        const box = document.querySelector<HTMLElement>(`[data-resend-box="${childId}"]`);
+        btn.disabled = true;
+        try {
+          const res = await fetch('/api/enrollment', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'resend_signing_link', childId }),
+          });
+          const data = (await res.json()) as { ok?: boolean; signingUrl?: string; error?: string };
+          if (box) {
+            box.replaceChildren();
+            if (res.ok && data.signingUrl) {
+              const label = document.createElement('div');
+              label.className = 'font-bold text-sl-primary';
+              label.textContent = 'Parent E-Signature Link Ready (sent if email on file):';
+              const row = document.createElement('div');
+              row.className = 'flex flex-wrap items-center gap-2 mt-1';
+              const input = document.createElement('input');
+              input.type = 'text';
+              input.readOnly = true;
+              input.value = data.signingUrl;
+              input.className = 'sl-input text-xs flex-1 sl-mono';
+              const copyBtn = document.createElement('button');
+              copyBtn.type = 'button';
+              copyBtn.className = 'sl-btn-primary text-xs py-1.5 px-3';
+              copyBtn.textContent = 'Copy Link';
+              copyBtn.addEventListener('click', async () => {
+                await navigator.clipboard?.writeText(data.signingUrl!).catch(() => {});
+                copyBtn.textContent = 'Copied ✓';
+              });
+              row.appendChild(input);
+              row.appendChild(copyBtn);
+              box.appendChild(label);
+              box.appendChild(row);
+            } else {
+              box.textContent = data.error || 'Could not generate signing link.';
+            }
+            box.classList.remove('hidden');
+          }
+        } catch {
+          if (pendingMsg) {
+            pendingMsg.textContent = 'Network error while generating e-signature link.';
+            pendingMsg.className = 'mb-3 p-3 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900';
+            pendingMsg.classList.remove('hidden');
+          }
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+
+    // Issue 6-character Kiosk Signing Code for awaiting_parent pending cards
+    document.querySelectorAll<HTMLButtonElement>('[data-kiosk-sign-code]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const childId = btn.getAttribute('data-kiosk-sign-code') || '';
+        const box = document.querySelector<HTMLElement>(`[data-resend-box="${childId}"]`);
+        btn.disabled = true;
+        try {
+          const res = await fetch('/api/enrollment', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'issue_kiosk_signing_code', childId }),
+          });
+          const data = (await res.json()) as {
+            ok?: boolean;
+            kioskSigningCode?: string;
+            expiresAt?: string;
+            error?: string;
+          };
+          if (box) {
+            box.replaceChildren();
+            if (res.ok && data.kioskSigningCode) {
+              const title = document.createElement('div');
+              title.className = 'font-bold text-sl-primary';
+              title.textContent = 'Front Desk Kiosk Signing Code (valid 30 minutes):';
+              const row = document.createElement('div');
+              row.className = 'flex flex-wrap items-center gap-3 mt-1.5';
+              const codeEl = document.createElement('code');
+              codeEl.className = 'sl-mono text-lg font-extrabold tracking-widest px-3 py-1.5 rounded-lg bg-white border-2 border-sl-primary text-sl-primary';
+              codeEl.textContent = data.kioskSigningCode;
+              const hint = document.createElement('span');
+              hint.className = 'text-xs text-sl-muted';
+              hint.textContent = 'On the Front Desk Kiosk tablet, tap "Sign Enrollment Packet" and enter this code.';
+              row.appendChild(codeEl);
+              row.appendChild(hint);
+              box.appendChild(title);
+              box.appendChild(row);
+            } else {
+              box.textContent = data.error || 'Could not generate kiosk signing code.';
+            }
+            box.classList.remove('hidden');
+          }
+        } catch {
+          if (pendingMsg) {
+            pendingMsg.textContent = 'Network error while generating kiosk signing code.';
+            pendingMsg.className = 'mb-3 p-3 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900';
+            pendingMsg.classList.remove('hidden');
+          }
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+
+    // Pending queue: Quick Counter-Sign & Activate forms
+    document.querySelectorAll<HTMLFormElement>('[data-approve-form]').forEach((approveForm) => {
+      approveForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const childId = approveForm.getAttribute('data-approve-form') || '';
+        const padId = approveForm.getAttribute('data-pad-id') || '';
+        const errBox = approveForm.querySelector<HTMLElement>(`[data-approve-err="${childId}"]`);
+        const sigRes = win.__sunlarkReadSignaturePad?.(padId);
+        if (!sigRes || !sigRes.ok) {
+          if (errBox) {
+            errBox.textContent = sigRes?.error || 'Please complete Administrator counter-signature.';
+            errBox.classList.remove('hidden');
+          }
+          return;
+        }
+
+        const fd = new FormData(approveForm);
+        const kioskPin = String(fd.get('kioskPin') || '').trim();
         const res = await fetch('/api/enrollment', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'approve_enrollment', childId }),
+          body: JSON.stringify({
+            action: 'approve_enrollment',
+            childId,
+            kioskPin: /^\d{4,6}$/.test(kioskPin) ? kioskPin : undefined,
+            adminSignature: sigRes.signature,
+            fileChecklist: {
+              attendanceAgreement: fd.get('checkAttendance') === 'on',
+              handbookNotice: fd.get('checkHandbook') === 'on',
+              healthPlanIfNeeded: fd.get('checkHealthPlan') === 'on',
+              approvedPickupsVerified: fd.get('checkPickups') === 'on',
+              feeAgreement: fd.get('checkFee') === 'on',
+            },
+          }),
         });
-        if (res.ok) location.reload();
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (res.ok) {
+          location.reload();
+        } else if (errBox) {
+          errBox.textContent = data.error || 'Could not counter-sign and activate enrollment.';
+          errBox.classList.remove('hidden');
+        }
       });
     });
 
@@ -362,6 +1128,127 @@ const today = todayIsoDate(compliance.timezone);
           body: JSON.stringify({ action: 'update_immunization', childId, immunizationStatus: 'complete' }),
         });
         if (res.ok) location.reload();
+      });
+    });
+
+    document.querySelectorAll('[data-billing-plan-child]').forEach((el) => {
+      const sel = el as unknown as {
+        value: string;
+        disabled: boolean;
+        getAttribute: (name: string) => string | null;
+        addEventListener: (ev: string, fn: () => void) => void;
+      };
+      sel.addEventListener('change', async () => {
+        const childId = sel.getAttribute('data-billing-plan-child');
+        if (!childId) return;
+        sel.disabled = true;
+        const res = await fetch('/api/enrollment', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'update_billing_plan', childId, billingPlan: sel.value }),
+        });
+        if (res.ok) {
+          location.reload();
+        } else {
+          sel.disabled = false;
+        }
+      });
+    });
+
+    document.querySelectorAll('.billing-config-form').forEach((f) => {
+      f.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const form = e.target as HTMLFormElement;
+        const fd = new FormData(form);
+        const childId = form.getAttribute('data-child');
+        if (!childId) return;
+        const errEl = form.querySelector<HTMLElement>(`[data-billing-config-err="${childId}"]`);
+        const submitBtn = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+        const resetBtn = form.querySelector<HTMLButtonElement>('[data-reset-rates]');
+        if (errEl) errEl.classList.add('hidden');
+        if (submitBtn) submitBtn.disabled = true;
+        if (resetBtn) resetBtn.disabled = true;
+        const parseNullableNum = (val: FormDataEntryValue | null) => {
+          const s = String(val ?? '').trim();
+          return s === '' ? null : Number(s);
+        };
+        try {
+          const res = await fetch('/api/enrollment', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'update_billing_config',
+              childId,
+              billingPlan: fd.get('billingPlan') || 'weekly',
+              weeklyIncludedHours: parseNullableNum(fd.get('weeklyIncludedHours')),
+              customWeeklyDollars: parseNullableNum(fd.get('customWeeklyDollars')),
+              customHourlyDollars: parseNullableNum(fd.get('customHourlyDollars')),
+            }),
+          });
+          if (res.ok) {
+            location.reload();
+            return;
+          }
+          const d = (await res.json().catch(() => ({}))) as { error?: string };
+          if (errEl) {
+            errEl.textContent = d.error || 'Unable to save billing rate overrides.';
+            errEl.classList.remove('hidden');
+          }
+        } catch {
+          if (errEl) {
+            errEl.textContent = 'Network error while saving billing rates.';
+            errEl.classList.remove('hidden');
+          }
+        } finally {
+          if (submitBtn) submitBtn.disabled = false;
+          if (resetBtn) resetBtn.disabled = false;
+        }
+      });
+    });
+
+    document.querySelectorAll('[data-reset-rates]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const button = btn as HTMLButtonElement;
+        const childId = button.getAttribute('data-reset-rates');
+        if (!childId) return;
+        const form = button.closest('form') as HTMLFormElement | null;
+        const errEl = form?.querySelector<HTMLElement>(`[data-billing-config-err="${childId}"]`);
+        const submitBtn = form?.querySelector<HTMLButtonElement>('button[type="submit"]');
+        const plan = form ? new FormData(form).get('billingPlan') || 'weekly' : 'weekly';
+        if (errEl) errEl.classList.add('hidden');
+        button.disabled = true;
+        if (submitBtn) submitBtn.disabled = true;
+        try {
+          const res = await fetch('/api/enrollment', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'update_billing_config',
+              childId,
+              billingPlan: plan,
+              weeklyIncludedHours: null,
+              customWeeklyDollars: null,
+              customHourlyDollars: null,
+            }),
+          });
+          if (res.ok) {
+            location.reload();
+            return;
+          }
+          const d = (await res.json().catch(() => ({}))) as { error?: string };
+          if (errEl) {
+            errEl.textContent = d.error || 'Unable to reset billing rates.';
+            errEl.classList.remove('hidden');
+          }
+        } catch {
+          if (errEl) {
+            errEl.textContent = 'Network error while resetting billing rates.';
+            errEl.classList.remove('hidden');
+          }
+        } finally {
+          button.disabled = false;
+          if (submitBtn) submitBtn.disabled = false;
+        }
       });
     });
 
@@ -390,24 +1277,105 @@ const today = todayIsoDate(compliance.timezone);
     const form = document.getElementById('enroll-form') as HTMLFormElement | null;
     const msg = document.getElementById('enroll-msg');
     const ageSel = document.getElementById('age-group-select') as HTMLSelectElement | null;
+    const dualContainer = document.getElementById('dual-sign-container');
+    const submitBtn = document.getElementById('enroll-submit-btn') as HTMLButtonElement | null;
+    const adminDeclinedWrap = document.getElementById('admin-transport-declined-wrap');
+    const adminGuardianInput = document.getElementById('admin-guardian-name') as HTMLInputElement | null;
+
+    adminGuardianInput?.addEventListener('blur', () => {
+      if (adminGuardianInput.value.trim() && win.__sunlarkPrefillSignaturePad) {
+        win.__sunlarkPrefillSignaturePad('admin-enroll-parent', adminGuardianInput.value.trim());
+      }
+    });
+
+    form?.querySelectorAll<HTMLInputElement>('input[name="emergencyTransportAuthorized"]').forEach((r) => {
+      r.addEventListener('change', () => {
+        const declined = form.querySelector<HTMLInputElement>('input[name="emergencyTransportAuthorized"][value="false"]')?.checked;
+        adminDeclinedWrap?.classList.toggle('hidden', !declined);
+      });
+    });
+
+    form?.querySelectorAll<HTMLInputElement>('input[name="activationMode"]').forEach((r) => {
+      r.addEventListener('change', () => {
+        const isDual = form.querySelector<HTMLInputElement>('input[name="activationMode"][value="dual_sign_activate"]')?.checked;
+        dualContainer?.classList.toggle('hidden', !isDual);
+        if (submitBtn) {
+          submitBtn.textContent = isDual
+            ? 'Dual E-Sign & Activate Enrollment Immediately'
+            : 'Create Packet & Issue Parent E-Signature Link';
+        }
+      });
+    });
 
     form?.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!ageSel || !msg) return;
       const fd = new FormData(form);
       const selectedOpt = ageSel.options[ageSel.selectedIndex];
-      const payload = {
+      const activationMode =
+        fd.get('activationMode') === 'dual_sign_activate' ? 'dual_sign_activate' : 'request_parent_signature';
+
+      let parentSignature: Record<string, unknown> | undefined;
+      let adminSignature: Record<string, unknown> | undefined;
+
+      if (activationMode === 'dual_sign_activate') {
+        const pRes = win.__sunlarkReadSignaturePad?.('admin-enroll-parent');
+        if (!pRes || !pRes.ok) {
+          msg.textContent = pRes?.error || 'Parent/Guardian signature is required.';
+          msg.className = 'mb-4 p-4 rounded-xl text-sm font-bold bg-red-50 border border-red-200 text-red-900';
+          msg.classList.remove('hidden');
+          msg.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          return;
+        }
+        const aRes = win.__sunlarkReadSignaturePad?.('admin-enroll-admin');
+        if (!aRes || !aRes.ok) {
+          msg.textContent = aRes?.error || 'Administrator counter-signature is required.';
+          msg.className = 'mb-4 p-4 rounded-xl text-sm font-bold bg-red-50 border border-red-200 text-red-900';
+          msg.classList.remove('hidden');
+          msg.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          return;
+        }
+        parentSignature = pRes.signature;
+        adminSignature = aRes.signature;
+      }
+
+      const addName = String(fd.get('additionalPickupName') || '').trim();
+      const addRel = String(fd.get('additionalPickupRel') || 'Authorized Pickup').trim();
+      const addPhone = String(fd.get('additionalPickupPhone') || '').trim();
+
+      const payload: Record<string, unknown> = {
         fullLegalName: fd.get('fullLegalName'),
+        preferredName: fd.get('preferredName') || undefined,
         dob: fd.get('dob'),
         ageGroup: fd.get('ageGroup'),
         classroom: selectedOpt?.getAttribute('data-room') || 'Infants',
         startDate: fd.get('startDate'),
         allergies: fd.get('allergies'),
+        chronicConditions: fd.get('chronicConditions') || undefined,
+        hasHealthPlan: fd.get('hasHealthPlan') === 'on',
         immunizationStatus: fd.get('immunizationStatus'),
+        schoolName: fd.get('schoolName') || undefined,
+        schoolGrade: fd.get('schoolGrade') || undefined,
         primaryGuardianName: fd.get('primaryGuardianName'),
+        primaryRelationship: fd.get('primaryRelationship') || 'Mother',
         primaryPhone: fd.get('primaryPhone'),
+        cellPhone: fd.get('cellPhone') || undefined,
         primaryEmail: fd.get('primaryEmail'),
+        address: fd.get('address') || undefined,
+        secondaryGuardianName: fd.get('secondaryGuardianName') || undefined,
+        secondaryRelationship: fd.get('secondaryRelationship') || undefined,
+        secondaryPhone: fd.get('secondaryPhone') || undefined,
         paymentSource: fd.get('paymentSource'),
+        billingPlan: fd.get('billingPlan') || 'weekly',
+        weeklyIncludedHours: String(fd.get('weeklyIncludedHours') ?? '').trim()
+          ? Number(fd.get('weeklyIncludedHours'))
+          : null,
+        customWeeklyDollars: String(fd.get('customWeeklyDollars') ?? '').trim()
+          ? Number(fd.get('customWeeklyDollars'))
+          : null,
+        customHourlyDollars: String(fd.get('customHourlyDollars') ?? '').trim()
+          ? Number(fd.get('customHourlyDollars'))
+          : null,
         pfccCaseNumber: fd.get('pfccCaseNumber'),
         kinderConnectId: fd.get('kinderConnectId'),
         pfccWeeklyCopayDollars: Number(fd.get('pfccWeeklyCopayDollars') || 0),
@@ -415,10 +1383,32 @@ const today = todayIsoDate(compliance.timezone);
         emergencyContactName: fd.get('emergencyContactName'),
         emergencyContactRel: fd.get('emergencyContactRel'),
         emergencyContactPhone: fd.get('emergencyContactPhone'),
+        additionalPickups:
+          addName && addPhone.length >= 7 ? [{ fullName: addName, relationship: addRel, phone: addPhone }] : undefined,
+        custodyOrderStatus: fd.get('custodyOrderStatus') || undefined,
+        childRoutines: fd.get('childRoutines') || undefined,
+        accommodations: fd.get('accommodations') || undefined,
+        serviceProviderDetails: fd.get('serviceProviderDetails') || undefined,
         earliestDropOff: fd.get('earliestDropOff'),
         latestPickUp: fd.get('latestPickUp'),
         saturdayCare: fd.get('saturdayCare') === 'on',
         eveningCareNeeded: fd.get('eveningCareNeeded') === 'on',
+        emergencyTransportAuthorized: fd.get('emergencyTransportAuthorized') !== 'false',
+        emergencyTransportDeclinedAction: fd.get('emergencyTransportDeclinedAction') || undefined,
+        extractionMethod: win.__sunlarkExtractedUpload?.extractionMethod || undefined,
+        activationMode,
+        parentSignature,
+        adminSignature,
+        fileChecklist:
+          activationMode === 'dual_sign_activate'
+            ? {
+                attendanceAgreement: fd.get('newCheckAttendance') === 'on',
+                handbookNotice: fd.get('newCheckHandbook') === 'on',
+                healthPlanIfNeeded: fd.get('newCheckHealthPlan') === 'on',
+                approvedPickupsVerified: fd.get('newCheckPickups') === 'on',
+                feeAgreement: fd.get('newCheckFee') === 'on',
+              }
+            : undefined,
       };
 
       const res = await fetch('/api/enrollment', {
@@ -426,12 +1416,76 @@ const today = todayIsoDate(compliance.timezone);
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = (await res.json()) as { error?: string };
+      const data = (await res.json()) as {
+        error?: string;
+        childId?: string;
+        signingUrl?: string;
+        kioskSigningCode?: string;
+        status?: string;
+      };
+
       if (res.ok) {
-        msg.textContent = 'Scholar enrolled & signed attendance agreement saved! Reloading...';
-        msg.className = 'mb-4 p-3 rounded-xl text-sm font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
-        msg.classList.remove('hidden');
-        setTimeout(() => location.reload(), 900);
+        const extracted = win.__sunlarkExtractedUpload;
+        if (extracted?.file && extracted.archiveToVault && data.childId) {
+          const vfd = new FormData();
+          vfd.append('file', extracted.file);
+          vfd.append('entityType', 'child');
+          vfd.append('entityId', data.childId);
+          vfd.append('category', 'enrollment_application');
+          vfd.append('notes', `Source enrollment upload (${extracted.extractionMethod || 'uploaded'})`);
+          await fetch('/api/documents', { method: 'POST', body: vfd }).catch(() => {});
+        }
+
+        msg.replaceChildren();
+        msg.className = 'mb-4 p-4 rounded-xl text-sm font-bold bg-emerald-50 border border-emerald-200 text-emerald-900 space-y-2';
+
+        if (data.signingUrl) {
+          const title = document.createElement('div');
+          title.textContent = 'Pending enrollment created! Share this single-use Parent E-Signature link:';
+          const row = document.createElement('div');
+          row.className = 'flex flex-wrap items-center gap-2';
+          const inp = document.createElement('input');
+          inp.type = 'text';
+          inp.readOnly = true;
+          inp.value = data.signingUrl;
+          inp.className = 'sl-input text-xs flex-1 sl-mono';
+          const copyBtn = document.createElement('button');
+          copyBtn.type = 'button';
+          copyBtn.className = 'sl-btn-primary text-xs py-2 px-3';
+          copyBtn.textContent = 'Copy Link';
+          copyBtn.addEventListener('click', async () => {
+            await navigator.clipboard?.writeText(data.signingUrl!).catch(() => {});
+            copyBtn.textContent = 'Copied ✓';
+          });
+          const reloadBtn = document.createElement('button');
+          reloadBtn.type = 'button';
+          reloadBtn.className = 'sl-btn-outline text-xs py-2 px-3';
+          reloadBtn.textContent = 'Refresh Queue';
+          reloadBtn.addEventListener('click', () => location.reload());
+          row.appendChild(inp);
+          row.appendChild(copyBtn);
+          row.appendChild(reloadBtn);
+          msg.appendChild(title);
+          msg.appendChild(row);
+          if (data.kioskSigningCode) {
+            const kRow = document.createElement('div');
+            kRow.className = 'flex flex-wrap items-center gap-2 pt-2 border-t border-emerald-200 text-xs';
+            const kLabel = document.createElement('span');
+            kLabel.textContent = 'Or sign in person on Front Desk Kiosk (valid 30m):';
+            const kCode = document.createElement('code');
+            kCode.className = 'sl-mono font-extrabold text-sm px-2.5 py-1 rounded bg-white border border-emerald-300 text-sl-primary';
+            kCode.textContent = data.kioskSigningCode;
+            kRow.appendChild(kLabel);
+            kRow.appendChild(kCode);
+            msg.appendChild(kRow);
+          }
+          msg.classList.remove('hidden');
+          msg.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } else {
+          msg.textContent = 'Scholar enrolled & dual-signed enrollment certificate saved! Reloading…';
+          msg.classList.remove('hidden');
+          setTimeout(() => location.reload(), 900);
+        }
       } else {
         msg.textContent = data.error || 'Error saving enrollment.';
         msg.className = 'mb-4 p-3 rounded-xl text-sm font-bold bg-red-50 border border-red-200 text-red-900';

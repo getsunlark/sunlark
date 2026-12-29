@@ -21,6 +21,7 @@ export const MIME_TO_EXTENSION: Record<AllowedMimeType, string> = {
 };
 
 export const DOCUMENT_CATEGORY_LABELS: Record<DocumentCategory, string> = {
+  enrollment_application: 'Enrollment Application (DCY 01234)',
   shot_record: 'Immunization / Shot Record',
   health_plan_01236: 'Health Care Plan (JFS 01236)',
   custody_order: 'Custody / Court Order',

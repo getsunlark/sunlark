@@ -134,6 +134,33 @@ async function main() {
   let receiptId = null;
 
   if (setup.status === 200) {
+    const demoSignatures = (guardianName, signerRelationship = 'Parent / Guardian') => ({
+      activationMode: 'dual_sign_activate',
+      parentSignature: {
+        signedName: guardianName,
+        signerRelationship,
+        signatureMethod: 'typed',
+        signatureData: { typedText: guardianName, fontStyle: 'script' },
+        esignConsentAccepted: true,
+        handbookAcknowledged: true,
+      },
+      adminSignature: {
+        signedName: 'Hannah Reed',
+        signerTitle: 'Center Director / Administrator',
+        signatureMethod: 'typed',
+        signatureData: { typedText: 'Hannah Reed', fontStyle: 'script' },
+        esignConsentAccepted: true,
+        reviewAcknowledged: true,
+      },
+      fileChecklist: {
+        attendanceAgreement: true,
+        handbookNotice: true,
+        healthPlanIfNeeded: true,
+        approvedPickupsVerified: true,
+        feeAgreement: true,
+      },
+    });
+
     // 3. Enroll 2 Generic Families (1 Private Pay + 1 Ohio PFCC)
     const fam1 = await admin.json('/api/enrollment', {
       primaryGuardianName: 'Maya Brooks',
@@ -154,7 +181,11 @@ async function main() {
       emergencyContactPhone: '614-555-0191',
       earliestDropOff: '07:30',
       latestPickUp: '17:30',
+      ...demoSignatures('Maya Brooks', 'Mother'),
     });
+    if (fam1.status !== 200) {
+      throw new Error(`Demo enrollment fam1 failed (${fam1.status}): ${JSON.stringify(fam1.data)}`);
+    }
     familyId = fam1.data?.familyId ?? null;
     childId1 = fam1.data?.childId ?? null;
 
@@ -183,11 +214,15 @@ async function main() {
       earliestDropOff: '08:00',
       latestPickUp: '17:00',
       saturdayCare: false,
+      ...demoSignatures('David Kim', 'Father'),
     });
+    if (fam2.status !== 200) {
+      throw new Error(`Demo enrollment fam2 failed (${fam2.status}): ${JSON.stringify(fam2.data)}`);
+    }
     childId2 = fam2.data?.childId ?? null;
 
     // Seed a third enrolled family for rich Preschool numbers
-    await admin.json('/api/enrollment', {
+    const fam3 = await admin.json('/api/enrollment', {
       primaryGuardianName: 'Rachel Foster',
       primaryPhone: '614-555-0166',
       primaryEmail: 'rachel.foster@example.com',
@@ -206,7 +241,11 @@ async function main() {
       emergencyContactPhone: '614-555-0167',
       earliestDropOff: '08:00',
       latestPickUp: '17:30',
+      ...demoSignatures('Rachel Foster', 'Mother'),
     });
+    if (fam3.status !== 200) {
+      throw new Error(`Demo enrollment fam3 failed (${fam3.status}): ${JSON.stringify(fam3.data)}`);
+    }
 
     // 4. Onboard Staff + State Compliance Logs
     const staff1 = await admin.json('/api/staff', {

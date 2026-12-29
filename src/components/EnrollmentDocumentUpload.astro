@@ -1,0 +1,445 @@
+---
+export interface Props {
+  endpoint: '/api/enrollment/extract' | '/api/public/extract-enrollment';
+  orgSlug?: string;
+  formSelector: string;
+  allowVaultArchive?: boolean;
+}
+
+const {
+  endpoint,
+  orgSlug = '',
+  formSelector,
+  allowVaultArchive = false,
+} = Astro.props;
+---
+
+<section
+  class="rounded-2xl border-2 border-dashed border-sl-primary/35 bg-gradient-to-br from-sl-infant/50 via-white to-sl-canvas p-4 sm:p-5 mb-6 space-y-3"
+  data-enroll-extract-root
+  data-endpoint={endpoint}
+  data-org-slug={orgSlug}
+  data-form-selector={formSelector}
+  data-allow-vault={allowVaultArchive ? 'true' : 'false'}
+>
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div class="min-w-0">
+      <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">
+        Fast Auto-Fill from Enrollment Packet
+      </p>
+      <h2 class="text-base sm:text-lg font-extrabold text-sl-primary">
+        Upload Completed Enrollment Form (PDF, Word DOCX, TXT, or Photo)
+      </h2>
+      <p class="text-xs text-sl-muted mt-0.5 leading-relaxed">
+        Upload a digital or fillable DCY 01234 / childcare enrollment form to automatically extract child, parent, emergency contact, health, schedule, and transport fields for review.
+      </p>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2 shrink-0">
+      <input
+        type="file"
+        data-extract-file-input
+        accept=".pdf,.docx,.txt,.csv,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,image/jpeg,image/png,image/webp"
+        class="sr-only"
+      />
+      <input
+        type="file"
+        data-extract-camera-input
+        accept="image/*"
+        capture="environment"
+        class="sr-only"
+      />
+      <button
+        type="button"
+        data-extract-pick-btn
+        class="sl-btn-primary text-xs px-4 py-2.5"
+      >
+        📄 Choose Enrollment File
+      </button>
+      <button
+        type="button"
+        data-extract-camera-btn
+        class="sl-btn-outline text-xs px-3 py-2.5"
+      >
+        📷 Scan Page
+      </button>
+    </div>
+  </div>
+
+  <!-- Dropzone helper strip -->
+  <div
+    data-extract-dropzone
+    class="rounded-xl border border-sl-line bg-white/80 px-3.5 py-2.5 text-xs text-sl-muted flex flex-wrap items-center justify-between gap-2 transition-colors"
+  >
+    <span>Drag &amp; drop a file here or click <strong>Choose Enrollment File</strong> (Max 10 MiB · PDF, DOCX, TXT, JPG, PNG, WebP).</span>
+    {allowVaultArchive && (
+      <label class="flex items-center gap-2 font-bold text-sl-primary cursor-pointer">
+        <input type="checkbox" data-extract-archive-vault checked class="h-4 w-4 accent-sl-primary" />
+        <span>Archive uploaded file in Child Document Vault on save</span>
+      </label>
+    )}
+  </div>
+
+  <!-- Loading indicator -->
+  <div
+    data-extract-loading
+    class="hidden rounded-xl border border-sl-primary/25 bg-white px-4 py-3 text-xs font-bold text-sl-primary flex items-center gap-2.5"
+    role="status"
+  >
+    <span class="inline-block h-3.5 w-3.5 rounded-full border-2 border-sl-primary border-t-transparent animate-spin" aria-hidden="true"></span>
+    <span>Extracting enrollment fields from document…</span>
+  </div>
+
+  <!-- Extraction Result / Warnings Banner -->
+  <div
+    data-extract-result
+    class="hidden rounded-xl border px-4 py-3 text-xs space-y-2"
+    role="status"
+    aria-live="polite"
+  >
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <span data-extract-badge class="px-2 py-0.5 rounded-full text-[11px] font-extrabold uppercase"></span>
+        <span data-extract-summary class="font-bold text-sl-ink"></span>
+      </div>
+      <button
+        type="button"
+        data-extract-clear
+        class="text-[11px] font-bold text-sl-muted hover:text-red-700 underline cursor-pointer"
+      >
+        Clear Uploaded File
+      </button>
+    </div>
+    <ul data-extract-warnings class="hidden list-disc pl-5 space-y-0.5 text-[11px] text-amber-900"></ul>
+  </div>
+</section>
+
+<script>
+  interface ExtractionResponse {
+    ok?: boolean;
+    error?: string;
+    status?: 'extracted' | 'partial' | 'needs_manual_review';
+    extractionMethod?: string;
+    fileName?: string;
+    pageCount?: number;
+    extractedFieldCount?: number;
+    fields?: Record<string, unknown>;
+    warnings?: string[];
+  }
+
+  function initEnrollmentUpload(root: HTMLElement) {
+    if (root.dataset.initialized === 'true') return;
+    root.dataset.initialized = 'true';
+
+    const endpoint = root.dataset.endpoint || '/api/enrollment/extract';
+    const orgSlug = root.dataset.orgSlug || '';
+    const formSelector = root.dataset.formSelector || '';
+
+    const fileInput = root.querySelector<HTMLInputElement>('[data-extract-file-input]');
+    const cameraInput = root.querySelector<HTMLInputElement>('[data-extract-camera-input]');
+    const pickBtn = root.querySelector<HTMLButtonElement>('[data-extract-pick-btn]');
+    const camBtn = root.querySelector<HTMLButtonElement>('[data-extract-camera-btn]');
+    const dropzone = root.querySelector<HTMLElement>('[data-extract-dropzone]');
+    const loadingEl = root.querySelector<HTMLElement>('[data-extract-loading]');
+    const resultEl = root.querySelector<HTMLElement>('[data-extract-result]');
+    const badgeEl = root.querySelector<HTMLElement>('[data-extract-badge]');
+    const summaryEl = root.querySelector<HTMLElement>('[data-extract-summary]');
+    const warningsEl = root.querySelector<HTMLElement>('[data-extract-warnings]');
+    const clearBtn = root.querySelector<HTMLButtonElement>('[data-extract-clear]');
+    const archiveCheck = root.querySelector<HTMLInputElement>('[data-extract-archive-vault]');
+
+    const win = window as unknown as {
+      __sunlarkExtractedUpload?: {
+        file: File | null;
+        extractionMethod: string | null;
+        archiveToVault: boolean;
+      };
+      __sunlarkPrefillSignaturePad?: (idPrefix: string, name?: string, rel?: string) => void;
+    };
+
+    function setUploadState(file: File | null, method: string | null) {
+      win.__sunlarkExtractedUpload = {
+        file,
+        extractionMethod: method,
+        archiveToVault: Boolean(archiveCheck?.checked),
+      };
+    }
+
+    archiveCheck?.addEventListener('change', () => {
+      if (win.__sunlarkExtractedUpload) {
+        win.__sunlarkExtractedUpload.archiveToVault = archiveCheck.checked;
+      }
+    });
+
+    function applyFieldToForm(form: HTMLFormElement, name: string, value: unknown): boolean {
+      if (value === undefined || value === null || value === '') return false;
+      const el = form.elements.namedItem(name);
+      if (!el) return false;
+
+      if (el instanceof RadioNodeList) {
+        const candidates =
+          typeof value === 'boolean'
+            ? [String(value), value ? 'yes' : 'no']
+            : [String(value)];
+        let matched = false;
+        el.forEach((node) => {
+          if (node instanceof HTMLInputElement && node.type === 'radio') {
+            if (candidates.includes(node.value)) {
+              node.checked = true;
+              node.dispatchEvent(new Event('change', { bubbles: true }));
+              matched = true;
+            }
+          }
+        });
+        return matched;
+      }
+
+      if (el instanceof HTMLInputElement) {
+        if (el.type === 'checkbox') {
+          el.checked = Boolean(value);
+        } else {
+          el.value = String(value);
+        }
+        el.classList.add('ring-2', 'ring-sl-primary/35', 'bg-emerald-50/40');
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      }
+
+      if (el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) {
+        el.value = String(value);
+        el.classList.add('ring-2', 'ring-sl-primary/35', 'bg-emerald-50/40');
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      }
+
+      return false;
+    }
+
+    function applyExtractedToForm(form: HTMLFormElement, fields: Record<string, unknown>): number {
+      let populated = 0;
+
+      // Reveal optional sections if secondary fields were extracted
+      if (fields.secondaryGuardianName || fields.secondaryPhone) {
+        const g2Details = form.querySelector<HTMLDetailsElement>('[data-optional-guardian2]');
+        if (g2Details) g2Details.open = true;
+        const g2Na = form.querySelector<HTMLInputElement>('#g2-na');
+        if (g2Na && g2Na.checked) {
+          g2Na.checked = false;
+          g2Na.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      }
+      if (fields.childRoutines || fields.accommodations || fields.serviceProviderDetails) {
+        const supportDetails = form.querySelector<HTMLDetailsElement>('[data-optional-support]');
+        if (supportDetails) supportDetails.open = true;
+      }
+
+      const aliasMap: Record<string, string[]> = {
+        cellPhone: ['primaryCellPhone'],
+        childRoutines: ['childRoutinesAndComfort'],
+        accommodations: ['accommodationsNeeded'],
+        serviceProviderDetails: ['individualizedServicesDetails'],
+        individualizedServices: ['receivesIndividualizedServices'],
+        emergencyTransportDeclinedAction: ['emergencyTransportAltAction'],
+      };
+
+      for (const [k, v] of Object.entries(fields)) {
+        if (k === 'additionalPickups' && Array.isArray(v) && v.length > 0) {
+          const first = v[0] as { fullName?: string; relationship?: string; phone?: string };
+          if (applyFieldToForm(form, 'additionalPickupName', first.fullName)) populated++;
+          if (applyFieldToForm(form, 'additionalPickupRel', first.relationship)) populated++;
+          if (applyFieldToForm(form, 'additionalPickupPhone', first.phone)) populated++;
+          v.slice(0, 3).forEach((p, idx) => {
+            const row = p as { fullName?: string; relationship?: string; phone?: string };
+            if (applyFieldToForm(form, `pickup_name_${idx}`, row.fullName)) populated++;
+            if (applyFieldToForm(form, `pickup_rel_${idx}`, row.relationship)) populated++;
+            if (applyFieldToForm(form, `pickup_phone_${idx}`, row.phone)) populated++;
+          });
+          continue;
+        }
+        if (k === 'custodyOrderStatus') {
+          const mapped = v === 'will_provide_before_care' ? 'will_provide' : v;
+          if (applyFieldToForm(form, 'custodyOrderStatus', v)) populated++;
+          if (applyFieldToForm(form, 'custodyCourtOrdersStatus', mapped)) populated++;
+          continue;
+        }
+        if (k === 'weeklySchedule' && v && typeof v === 'object') {
+          for (const [dayKey, slot] of Object.entries(v as Record<string, { attending?: boolean; earliest?: string; latest?: string }>)) {
+            const cb = form.querySelector<HTMLInputElement>(`[data-sched-day="${dayKey}"]`);
+            const eIn = form.querySelector<HTMLInputElement>(`[data-sched-earliest="${dayKey}"]`);
+            const lIn = form.querySelector<HTMLInputElement>(`[data-sched-latest="${dayKey}"]`);
+            if (cb && typeof slot?.attending === 'boolean') {
+              cb.checked = slot.attending;
+              cb.dispatchEvent(new Event('change', { bubbles: true }));
+              populated++;
+            }
+            if (eIn && slot?.earliest) eIn.value = slot.earliest;
+            if (lIn && slot?.latest) lIn.value = slot.latest;
+          }
+          continue;
+        }
+
+        if (applyFieldToForm(form, k, v)) populated++;
+        for (const alias of aliasMap[k] ?? []) {
+          applyFieldToForm(form, alias, v);
+        }
+      }
+
+      if (typeof fields.primaryGuardianName === 'string' && win.__sunlarkPrefillSignaturePad) {
+        const rel = typeof fields.primaryRelationship === 'string' ? fields.primaryRelationship : undefined;
+        win.__sunlarkPrefillSignaturePad('pub-parent-sig', fields.primaryGuardianName, rel);
+        win.__sunlarkPrefillSignaturePad('admin-enroll-parent', fields.primaryGuardianName, rel);
+      }
+
+      return populated;
+    }
+
+    function showBanner(
+      kind: 'success' | 'warn' | 'error',
+      badge: string,
+      summary: string,
+      warnings: string[] = []
+    ) {
+      if (!resultEl || !badgeEl || !summaryEl || !warningsEl) return;
+      resultEl.classList.remove('hidden', 'bg-emerald-50', 'border-emerald-200', 'bg-amber-50', 'border-amber-300', 'bg-red-50', 'border-red-200');
+      if (kind === 'success') {
+        resultEl.classList.add('bg-emerald-50', 'border-emerald-200');
+        badgeEl.className = 'px-2 py-0.5 rounded-full text-[11px] font-extrabold uppercase bg-emerald-200 text-emerald-950';
+      } else if (kind === 'warn') {
+        resultEl.classList.add('bg-amber-50', 'border-amber-300');
+        badgeEl.className = 'px-2 py-0.5 rounded-full text-[11px] font-extrabold uppercase bg-amber-200 text-amber-950';
+      } else {
+        resultEl.classList.add('bg-red-50', 'border-red-200');
+        badgeEl.className = 'px-2 py-0.5 rounded-full text-[11px] font-extrabold uppercase bg-red-200 text-red-950';
+      }
+      badgeEl.textContent = badge;
+      summaryEl.textContent = summary;
+
+      warningsEl.replaceChildren();
+      if (warnings.length > 0) {
+        for (const w of warnings) {
+          const li = document.createElement('li');
+          li.textContent = w;
+          warningsEl.appendChild(li);
+        }
+        warningsEl.classList.remove('hidden');
+      } else {
+        warningsEl.classList.add('hidden');
+      }
+    }
+
+    async function processFile(file: File) {
+      if (file.size > 10 * 1024 * 1024) {
+        showBanner('error', 'Too Large', 'File exceeds the 10 MiB limit.');
+        return;
+      }
+
+      loadingEl?.classList.remove('hidden');
+      resultEl?.classList.add('hidden');
+
+      const fd = new FormData();
+      fd.append('file', file);
+      if (orgSlug) fd.append('orgSlug', orgSlug);
+
+      try {
+        const res = await fetch(endpoint, { method: 'POST', body: fd });
+        const data = (await res.json().catch(() => ({}))) as ExtractionResponse;
+
+        if (!res.ok || !data.ok) {
+          setUploadState(null, null);
+          showBanner('error', 'Upload Error', data.error || 'Could not extract data from this file.');
+          return;
+        }
+
+        setUploadState(file, data.extractionMethod || null);
+
+        const form = formSelector ? document.querySelector<HTMLFormElement>(formSelector) : null;
+        let populated = 0;
+        const fields = data.fields || {};
+
+        if (form) {
+          populated = applyExtractedToForm(form, fields);
+        }
+
+        root.dispatchEvent(
+          new CustomEvent('sunlark:enrollment-extracted', {
+            bubbles: true,
+            detail: { file, response: data, populated },
+          })
+        );
+
+        const methodLabel =
+          data.extractionMethod === 'pdf_acroform'
+            ? 'Fillable PDF'
+            : data.extractionMethod === 'pdf_text'
+              ? 'PDF Text'
+              : data.extractionMethod === 'docx_xml'
+                ? 'Word DOCX'
+                : data.extractionMethod === 'plain_text'
+                  ? 'Text File'
+                  : data.extractionMethod === 'ai_vision'
+                    ? 'Vision AI'
+                    : 'Manual Review';
+
+        if (data.status === 'needs_manual_review') {
+          showBanner(
+            'warn',
+            methodLabel,
+            `${data.fileName || file.name} attached — please review or enter fields manually below.`,
+            data.warnings || []
+          );
+        } else {
+          showBanner(
+            data.warnings && data.warnings.length > 0 ? 'warn' : 'success',
+            methodLabel,
+            `Extracted ${data.extractedFieldCount ?? populated} field(s) from ${data.fileName || file.name}. Review highlighted inputs below before signing.`,
+            data.warnings || []
+          );
+        }
+      } catch {
+        setUploadState(null, null);
+        showBanner('error', 'Network Error', 'Could not reach extraction service.');
+      } finally {
+        loadingEl?.classList.add('hidden');
+      }
+    }
+
+    pickBtn?.addEventListener('click', () => fileInput?.click());
+    camBtn?.addEventListener('click', () => cameraInput?.click());
+
+    fileInput?.addEventListener('change', () => {
+      const f = fileInput.files?.[0];
+      if (f) void processFile(f);
+    });
+    cameraInput?.addEventListener('change', () => {
+      const f = cameraInput.files?.[0];
+      if (f) void processFile(f);
+    });
+
+    if (dropzone) {
+      dropzone.addEventListener('dragover', (ev) => {
+        ev.preventDefault();
+        dropzone.classList.add('border-sl-primary', 'bg-sl-infant/40');
+      });
+      dropzone.addEventListener('dragleave', () => {
+        dropzone.classList.remove('border-sl-primary', 'bg-sl-infant/40');
+      });
+      dropzone.addEventListener('drop', (ev) => {
+        ev.preventDefault();
+        dropzone.classList.remove('border-sl-primary', 'bg-sl-infant/40');
+        const f = ev.dataTransfer?.files?.[0];
+        if (f) void processFile(f);
+      });
+    }
+
+    clearBtn?.addEventListener('click', () => {
+      setUploadState(null, null);
+      if (fileInput) fileInput.value = '';
+      if (cameraInput) cameraInput.value = '';
+      resultEl?.classList.add('hidden');
+    });
+  }
+
+  document.querySelectorAll<HTMLElement>('[data-enroll-extract-root]').forEach(initEnrollmentUpload);
+</script>

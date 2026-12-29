@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import {
   extractCustomerId,
@@ -652,7 +653,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     );
   }
 
-  const envMap = locals.runtime.env as unknown as EnvRecord;
+  const envMap = getWorkerEnv(locals) as unknown as EnvRecord;
   const webhookSecret = envMap.STRIPE_WEBHOOK_SECRET;
 
   if (!webhookSecret) {
@@ -688,7 +689,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
   }
 
   try {
-    const result = await processStripeWebhookEvent(locals.runtime.env.DB, event, envMap);
+    const result = await processStripeWebhookEvent(getWorkerEnv(locals).DB, event, envMap);
     return Response.json(result, { status: 200 });
   } catch (err) {
     console.error('[Stripe Webhook] processing failed:', err);

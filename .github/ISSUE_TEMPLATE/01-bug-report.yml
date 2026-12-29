@@ -1,0 +1,55 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in Sunlark (never include real child or family information)
+title: '[Bug]: '
+labels: ['bug']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping improve Sunlark! **Never share real child names, parent contacts, custody notes, passwords, or API keys** — use redacted or fictional examples only.
+  - type: dropdown
+    id: deployment-mode
+    attributes:
+      label: How are you running Sunlark?
+      description: Helps us narrow down Cloud vs. self-hosted environment issues.
+      options:
+        - Managed Cloud (getsunlark.com)
+        - Self-hosted (Cloudflare Workers + D1 + R2)
+        - Local development (bun run dev / wrangler dev)
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or Git Commit
+      description: Optional — e.g., v0.2.0, main@abc1234, or the date you deployed.
+      placeholder: e.g. v0.2.0 or main
+    validations:
+      required: false
+  - type: textarea
+    id: repro-steps
+    attributes:
+      label: Steps to Reproduce
+      description: What did you click or run, what did you expect, and what happened instead?
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. Expected ..., saw ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error Messages or Logs (Redacted)
+      description: Paste any error message, browser console output, or Worker log (with all child/family names and secrets removed).
+      render: text
+    validations:
+      required: false
+  - type: checkboxes
+    id: pii-redaction
+    attributes:
+      label: Privacy & Safety Confirmation
+      options:
+        - label: I confirm this report contains ZERO real child names, family records, center PII, or secrets.
+          required: true

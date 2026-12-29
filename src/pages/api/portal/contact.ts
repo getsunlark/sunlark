@@ -1,9 +1,11 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '@/db';
 import { families } from '@/db/schema';
 import { normalizeUsPhone } from '@/lib/auth';
+import { resolveParentFamilyAccess } from '@/lib/family-access';
 
 const ContactSchema = z.object({
   primaryPhone: z.string().min(7).max(30),
@@ -30,18 +32,14 @@ export const POST: APIRoute = async ({ request, locals }) => {
   }
 
   const d = parsed.data;
-  const db = getDb(locals.runtime.env.DB);
+  const db = getDb(getWorkerEnv(locals).DB);
   const orgId = locals.organization.id;
 
-  const [family] = await db
-    .select()
-    .from(families)
-    .where(and(eq(families.organizationId, orgId), eq(families.linkedUserId, locals.user.id)))
-    .limit(1);
-
-  if (!family) {
+  const access = await resolveParentFamilyAccess(db, orgId, locals.user.id);
+  if (!access || !access.canManageFamily) {
     return Response.json({ error: 'No family record linked to this account.' }, { status: 404 });
   }
+  const family = access.family;
 
   const confirmedAt = new Date().toISOString();
   await db

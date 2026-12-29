@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -26,7 +27,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
   try {
     const role = normalizeScopedRole(locals.memberRole);
-    const baseScoped = createScopedDb(locals.runtime.env.DB, {
+    const baseScoped = createScopedDb(getWorkerEnv(locals).DB, {
       organizationId: locals.organization.id,
       role,
       userId: locals.user.id,
@@ -45,7 +46,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     }
     const family = access.family;
 
-    const parentScoped = createScopedDb(locals.runtime.env.DB, {
+    const parentScoped = createScopedDb(getWorkerEnv(locals).DB, {
       organizationId: locals.organization.id,
       role,
       userId: locals.user.id,

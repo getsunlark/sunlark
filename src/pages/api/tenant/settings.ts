@@ -1,10 +1,10 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '@/db';
 import { organization, tenantSettings } from '@/db/schema';
 import { ClassroomRatioOverridesSchema, getCompliancePack } from '@/lib/compliance';
-import { DEFAULT_SCHOOL_AGE_BREAK_WEEKLY_CENTS } from '@/lib/rules';
 import {
   OptionalCompliancePresetSchema,
   OptionalIanaTimezoneSchema,
@@ -27,8 +27,14 @@ export const SettingsSchema = z.object({
   preschoolWeeklyDollars: z.coerce.number().min(0),
   schoolAgeWeeklyDollars: z.coerce.number().min(0),
   schoolAgeBreakWeeklyDollars: z.coerce.number().min(0).optional(),
+  infantHourlyDollars: z.coerce.number().min(0).optional(),
+  toddlerHourlyDollars: z.coerce.number().min(0).optional(),
+  preschoolHourlyDollars: z.coerce.number().min(0).optional(),
+  schoolAgeHourlyDollars: z.coerce.number().min(0).optional(),
+  weeklyIncludedHours: z.coerce.number().int().min(1).max(168).optional(),
   latePickupFeeDollars: z.coerce.number().min(0),
   lateStrikeMinutes: z.coerce.number().int().min(15).max(180),
+  kioskRequireSignature: z.boolean().optional(),
   kinderBridgeProviderId: z.string().optional(),
   compliancePreset: OptionalCompliancePresetSchema,
   stateCode: OptionalStateCodeSchema,
@@ -99,7 +105,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     }
 
     const d = parsed.data;
-    const db = getDb(locals.runtime.env.DB);
+    const db = getDb(getWorkerEnv(locals).DB);
     const existingSettings =
       locals.tenantSettings ??
       (
@@ -134,12 +140,21 @@ export const POST: APIRoute = async ({ request, locals }) => {
         toddlerWeeklyCents: Math.round(d.toddlerWeeklyDollars * 100),
         preschoolWeeklyCents: Math.round(d.preschoolWeeklyDollars * 100),
         schoolAgeWeeklyCents: Math.round(d.schoolAgeWeeklyDollars * 100),
-        schoolAgeBreakWeeklyCents:
-          d.schoolAgeBreakWeeklyDollars !== undefined
-            ? Math.round(d.schoolAgeBreakWeeklyDollars * 100)
-            : (existingSettings?.schoolAgeBreakWeeklyCents ?? DEFAULT_SCHOOL_AGE_BREAK_WEEKLY_CENTS),
+        ...(d.schoolAgeBreakWeeklyDollars !== undefined
+          ? { schoolAgeBreakWeeklyCents: Math.round(d.schoolAgeBreakWeeklyDollars * 100) }
+          : {}),
+        ...(d.infantHourlyDollars !== undefined ? { infantHourlyCents: Math.round(d.infantHourlyDollars * 100) } : {}),
+        ...(d.toddlerHourlyDollars !== undefined ? { toddlerHourlyCents: Math.round(d.toddlerHourlyDollars * 100) } : {}),
+        ...(d.preschoolHourlyDollars !== undefined
+          ? { preschoolHourlyCents: Math.round(d.preschoolHourlyDollars * 100) }
+          : {}),
+        ...(d.schoolAgeHourlyDollars !== undefined
+          ? { schoolAgeHourlyCents: Math.round(d.schoolAgeHourlyDollars * 100) }
+          : {}),
+        ...(d.weeklyIncludedHours !== undefined ? { weeklyIncludedHours: d.weeklyIncludedHours } : {}),
         latePickupFeeCents: Math.round(d.latePickupFeeDollars * 100),
         lateStrikeMinutes: d.lateStrikeMinutes,
+        ...(d.kioskRequireSignature !== undefined ? { kioskRequireSignature: d.kioskRequireSignature } : {}),
         kinderBridgeProviderId: d.kinderBridgeProviderId || null,
         updatedAt: new Date().toISOString(),
       })

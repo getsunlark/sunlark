@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
+import { computeChildPeriodCharges } from '@/lib/billing-calc';
 import {
   buildBillingRateConfig,
   getCurrentBillingWeek,
@@ -364,5 +365,78 @@ describe('School-Age Break / Summer Billing Rates', () => {
     if (withBreak.success) {
       expect(withBreak.data.schoolAgeBreakWeeklyDollars).toBe(300);
     }
+  });
+
+  it('integrates schoolAgeBreak into computeChildPeriodCharges for weekly, drop-in, and custom-rate scholars', () => {
+    const settings = {
+      infantWeeklyCents: 42500,
+      toddlerWeeklyCents: 37500,
+      preschoolWeeklyCents: 32500,
+      schoolAgeWeeklyCents: 27500,
+      schoolAgeBreakWeeklyCents: 30000,
+      infantHourlyCents: 1600,
+      toddlerHourlyCents: 1600,
+      preschoolHourlyCents: 1300,
+      schoolAgeHourlyCents: 1100,
+      weeklyIncludedHours: 45,
+    };
+    const logs = [
+      // 47 total hours (2 extra hours over 45h)
+      { checkInAt: '2027-06-14T08:00:00Z', checkOutAt: '2027-06-14T18:00:00Z', absentType: null },
+      { checkInAt: '2027-06-15T08:00:00Z', checkOutAt: '2027-06-15T18:00:00Z', absentType: null },
+      { checkInAt: '2027-06-16T08:00:00Z', checkOutAt: '2027-06-16T18:00:00Z', absentType: null },
+      { checkInAt: '2027-06-17T08:00:00Z', checkOutAt: '2027-06-17T18:00:00Z', absentType: null },
+      { checkInAt: '2027-06-18T08:00:00Z', checkOutAt: '2027-06-18T15:00:00Z', absentType: null },
+    ];
+    const breakInfo = { rateCents: 30000, labelSuffix: 'Summer Break 2027' };
+
+    const weeklyRes = computeChildPeriodCharges({
+      child: { id: 'c1', fullLegalName: 'Sam', ageGroup: 'school_age', billingPlan: 'weekly' },
+      schoolAgeBreak: breakInfo,
+      logs,
+      settings,
+      periodStart: '2027-06-14',
+      periodEnd: '2027-06-19',
+    });
+    expect(weeklyRes.schoolAgeBreakApplied).toBe(true);
+    expect(weeklyRes.lines[0]).toMatchObject({
+      kind: 'weekly_tuition',
+      amountCents: 30000,
+      description: 'Weekly School-Age Break Tuition (Summer Break 2027) — Sam (2027-06-14 to 2027-06-19)',
+    });
+    expect(weeklyRes.lines[1]).toMatchObject({
+      kind: 'extra_hours',
+      amountCents: 2200, // 2h * $11/hr
+    });
+
+    // Drop-in hourly child is unaffected by weekly break rate
+    const dropInRes = computeChildPeriodCharges({
+      child: { id: 'c2', fullLegalName: 'Riley', ageGroup: 'school_age', billingPlan: 'hourly' },
+      schoolAgeBreak: breakInfo,
+      logs: [{ checkInAt: '2027-06-14T08:00:00Z', checkOutAt: '2027-06-14T13:00:00Z', absentType: null }],
+      settings,
+      periodStart: '2027-06-14',
+      periodEnd: '2027-06-19',
+    });
+    expect(dropInRes.schoolAgeBreakApplied).toBe(false);
+    expect(dropInRes.lines[0]).toMatchObject({ kind: 'drop_in_hourly', amountCents: 5500 });
+
+    // Per-child custom weekly rate takes precedence over break rate
+    const customRes = computeChildPeriodCharges({
+      child: {
+        id: 'c3',
+        fullLegalName: 'Jordan',
+        ageGroup: 'school_age',
+        billingPlan: 'weekly',
+        customWeeklyCents: 25000,
+      },
+      schoolAgeBreak: breakInfo,
+      logs: [],
+      settings,
+      periodStart: '2027-06-14',
+      periodEnd: '2027-06-19',
+    });
+    expect(customRes.schoolAgeBreakApplied).toBe(false);
+    expect(customRes.lines[0]).toMatchObject({ kind: 'weekly_tuition', amountCents: 25000 });
   });
 });

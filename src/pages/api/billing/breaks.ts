@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -26,7 +27,7 @@ function requireDirector(locals: App.Locals): DirectorAuthResult {
       error: Response.json({ error: 'Administrator access required.' }, { status: 403 }),
     };
   }
-  const scoped = createScopedDb(locals.runtime.env.DB, {
+  const scoped = createScopedDb(getWorkerEnv(locals).DB, {
     organizationId: locals.organization.id,
     role: normalizeScopedRole(locals.memberRole),
     userId: locals.user.id,

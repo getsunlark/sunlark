@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -14,7 +15,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
   const parsed = SwitchSchema.safeParse(await request.json());
   if (!parsed.success) return Response.json({ error: 'Invalid org ID' }, { status: 400 });
 
-  const db = getDb(locals.runtime.env.DB);
+  const db = getDb(getWorkerEnv(locals).DB);
   const [m] = await db
     .select()
     .from(member)

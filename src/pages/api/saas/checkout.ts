@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -35,7 +36,7 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
     return Response.json({ error: 'Forbidden: Director / Administrator access required.' }, { status: 403 });
   }
 
-  const envMap = locals.runtime.env as unknown as EnvRecord;
+  const envMap = getWorkerEnv(locals) as unknown as EnvRecord;
   if (!isStripeConfigured(envMap)) {
     return Response.json(
       {
@@ -67,7 +68,7 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
   if (planKey) linePriceIds.push(priceIdsConfig.plans[planKey]);
   if (addonKey) linePriceIds.push(priceIdsConfig.addons[addonKey]);
 
-  const db = getDb(locals.runtime.env.DB);
+  const db = getDb(getWorkerEnv(locals).DB);
   const [existingSub] = await db
     .select()
     .from(subscriptions)

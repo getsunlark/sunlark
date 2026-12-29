@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { and, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -130,7 +131,7 @@ export const GET: APIRoute = async ({ url, locals }) => {
     return Response.json({ error: 'Valid entityType and entityId query parameters are required.' }, { status: 400 });
   }
 
-  const db = getDb(locals.runtime.env.DB);
+  const db = getDb(getWorkerEnv(locals).DB);
   const orgId = locals.organization.id;
 
   const authz = await authorizeEntityAccess(db, {
@@ -172,8 +173,8 @@ export const GET: APIRoute = async ({ url, locals }) => {
   return Response.json(
     {
       ok: true,
-      storageConfigured: Boolean(getDocsBucket(locals.runtime.env)),
-      encryptionEnabled: Boolean(getEncryptionKey(locals.runtime.env)),
+      storageConfigured: Boolean(getDocsBucket(getWorkerEnv(locals))),
+      encryptionEnabled: Boolean(getEncryptionKey(getWorkerEnv(locals))),
       documents: rows,
     },
     {
@@ -189,7 +190,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     return Response.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const bucket = getDocsBucket(locals.runtime.env);
+  const bucket = getDocsBucket(getWorkerEnv(locals));
   if (!bucket) {
     return Response.json(
       {
@@ -229,7 +230,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     return Response.json({ error: 'Forbidden: Staff compliance categories cannot be uploaded by parents.' }, { status: 403 });
   }
 
-  const db = getDb(locals.runtime.env.DB);
+  const db = getDb(getWorkerEnv(locals).DB);
   const orgId = locals.organization.id;
 
   const authz = await authorizeEntityAccess(db, {
@@ -265,7 +266,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     return Response.json({ error: 'Invalid entity identifier.' }, { status: 400 });
   }
 
-  const encryptionKey = getEncryptionKey(locals.runtime.env);
+  const encryptionKey = getEncryptionKey(getWorkerEnv(locals));
   let payloadBytes: Uint8Array = rawBytes;
   let isEncrypted = false;
   if (encryptionKey) {

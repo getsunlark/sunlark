@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -106,8 +107,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
     }
     validatedImage = imgResult;
 
-    bucket = getDocsBucket(locals.runtime.env);
-    encryptionKey = getEncryptionKey(locals.runtime.env);
+    bucket = getDocsBucket(getWorkerEnv(locals));
+    encryptionKey = getEncryptionKey(getWorkerEnv(locals));
     if (!bucket || !encryptionKey) {
       return Response.json(
         {
@@ -122,7 +123,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
   }
 
   try {
-    const scoped = createScopedDb(locals.runtime.env.DB, {
+    const scoped = createScopedDb(getWorkerEnv(locals).DB, {
       organizationId: locals.organization.id,
       role,
       userId: locals.user.id,

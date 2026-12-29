@@ -1,8 +1,10 @@
 # Adding a State Compliance Pack
 
+> **Informational Baseline — Not Legal Advice:** Sunlark compliance packs, ratios, drill cadences, and readiness scores are an **informational baseline, not legal advice**. Per [AI_POLICY.md](../AI_POLICY.md), never submit unverified AI-generated ratios, drills, or immunization windows—every state pack must cite primary `.gov` / official state administrative code `sourceUrls` in `provenance`.
+
 Sunlark uses declarative **Compliance Packs** under `src/lib/compliance/` to configure state licensing ratios, drill cadences, health/immunization windows, workforce registry labels, quality programs, and subsidy integrations. Built-in presets cover **Ohio (`ohio_dcy`)**, **Pennsylvania (`pennsylvania_dhs`)**, **Texas (`texas_hhsc`)**, and **Generic / Custom US (`generic_us`)**, and every center can also customize classroom ratios in Settings (`classroom_ratios_json`).
 
-Adding support for another state takes three steps.
+Adding support for another state takes three steps. (AI agents can also follow [`.agents/skills/add-state-compliance-pack/SKILL.md`](../.agents/skills/add-state-compliance-pack/SKILL.md).)
 
 ---
 
@@ -78,6 +80,14 @@ export const CALIFORNIA_CCLD_PACK: CompliancePack = {
     portalUrl: null,
     kinderConnectEnabled: false,
   },
+  provenance: {
+    status: 'experimental',
+    sourceUrls: [
+      'https://www.cdss.ca.gov/inforesources/child-care-licensing',
+    ],
+    lastReviewedAt: '2026-12-06',
+    notes: 'Informational baseline — not legal advice; verify current CA CDSS Title 22 rules.',
+  },
 };
 ```
 
@@ -98,11 +108,22 @@ See `src/lib/compliance/packs/pennsylvania-dhs.ts` and `src/lib/compliance/packs
 
 1. Add assertions in `tests/unit/compliance.test.ts` covering:
    - Schema validation and `COMPLIANCE_PACKS` / `COMPLIANCE_PACK_MAP` membership
-   - `getCompliancePack('<preset_id>', '<STATE>')` resolution
+   - `provenance` validation (`status`, `https://` `sourceUrls`, and `lastReviewedAt` rules)
+   - `getCompliancePack('<preset_id>', '<STATE>')` resolution (keep unknown-state fallback assertions on `'ZZ'` so new real state codes never break existing tests)
    - `getRatioForAgeMonths(ageMonths, pack)` boundary ages
    - `computeComplianceReadiness(input, pack)` drill frequencies and `qualityProgram.enabled` behavior
-2. Run typechecking and the unit test suite before opening a PR:
+2. Run targeted compliance unit tests and the full repository check before opening a PR:
 
 ```bash
-npm run typecheck && TZ=UTC npm run test:unit
+bun test tests/unit/compliance.test.ts
+bun run check
 ```
+
+---
+
+## Common Gotchas
+
+- **Exact 4 `defaultClassrooms` IDs:** Every pack must define exactly `Infants`, `Toddlers`, `Preschool`, and `School-Age` in `defaultClassrooms`, and `ratioBands` must be strictly ascending by `maxAgeMonths` ending at `999`.
+- **Client-bundled `COMPLIANCE_PACK_MAP`:** `src/pages/settings.astro` imports `COMPLIANCE_PACK_MAP` into browser JS, so keep `src/lib/compliance/*` free of server-only, Drizzle/D1, Node, or env imports (`bun run check:client-bundle` enforces this).
+- **Use `'ZZ'` for unknown-state fallback tests:** Never assert `getCompliancePack(null, 'CA')` falls back to `generic_us`, or adding California later will break the test.
+- **Ohio `isOhio` UI branches:** Several pages (`src/pages/attendance.astro`, `src/pages/staff.astro`, `src/components/HiringPipelinePanel.astro`) check `const isOhio = pack.id === 'ohio_dcy'` for Ohio-specific labels and KinderConnect exports; audit those branches if your state needs custom portal UI.

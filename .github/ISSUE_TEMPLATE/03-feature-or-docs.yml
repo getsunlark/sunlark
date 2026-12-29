@@ -1,0 +1,28 @@
+name: Feature Request or Docs Improvement
+description: Suggest a workflow improvement for directors, staff, or families, or clarify documentation
+title: '[Feature / Docs]: '
+labels: ['enhancement']
+body:
+  - type: dropdown
+    id: category
+    attributes:
+      label: Request Type
+      options:
+        - Feature Request (Director / Staff / Parent workflow)
+        - Documentation Improvement (setup, self-hosting, or user guide)
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would help your center or team?
+      description: Describe the workflow friction, missing feature, or unclear doc page.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Suggested Solution (Optional)
+      description: How would you expect this to work or read?
+    validations:
+      required: false

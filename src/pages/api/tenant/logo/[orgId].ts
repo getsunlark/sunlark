@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import {
   buildLogoR2Key,
@@ -37,9 +38,9 @@ async function handleLogoRead(
 }
 
 export const GET: APIRoute = async ({ params, locals }) => {
-  return handleLogoRead('GET', params.orgId, locals.runtime.env);
+  return handleLogoRead('GET', params.orgId, getWorkerEnv(locals));
 };
 
 export const HEAD: APIRoute = async ({ params, locals }) => {
-  return handleLogoRead('HEAD', params.orgId, locals.runtime.env);
+  return handleLogoRead('HEAD', params.orgId, getWorkerEnv(locals));
 };

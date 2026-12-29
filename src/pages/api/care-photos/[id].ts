@@ -1,3 +1,4 @@
+import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
 import { eq } from 'drizzle-orm';
 import { children, dailyCareLogs } from '@/db/schema';
@@ -28,7 +29,7 @@ export const GET: APIRoute = async ({ params, locals }) => {
   try {
     const orgId = locals.organization.id;
     const role = normalizeScopedRole(locals.memberRole);
-    const scoped = createScopedDb(locals.runtime.env.DB, {
+    const scoped = createScopedDb(getWorkerEnv(locals).DB, {
       organizationId: orgId,
       role,
       userId: locals.user.id,
@@ -80,7 +81,7 @@ export const GET: APIRoute = async ({ params, locals }) => {
       if (!row.log.photoR2Key.startsWith(`${orgId}/`)) {
         return Response.json({ error: 'Forbidden.' }, { status: 403 });
       }
-      const bucket = getDocsBucket(locals.runtime.env);
+      const bucket = getDocsBucket(getWorkerEnv(locals));
       if (!bucket) {
         return Response.json({ error: 'Photo storage bucket unavailable.' }, { status: 503 });
       }

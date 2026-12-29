@@ -1,0 +1,62 @@
+# Sunlark Cloudflare Workers Secrets & Environment Variables
+# Copy to `.dev.vars` for local `wrangler dev`, or configure in production via:
+#   npx wrangler secret put <NAME>
+#
+# Lines marked `(optional)` are recognized by Appflare's "Install from a repository"
+# parser so optional integrations can be skipped during initial deployment.
+
+# --- Core Security & Encryption ---
+
+# Required in production: 32+ character signing secret for Better Auth sessions.
+# Generate with: openssl rand -base64 32
+BETTER_AUTH_SECRET=
+
+# Recommended: 32-byte base64 key for AES-256-GCM encryption at rest of R2 vault documents
+# and compliance evidence photos (64-char hex or arbitrary passphrase also accepted).
+# Generate with: openssl rand -base64 32
+DOCUMENT_ENCRYPTION_KEY=
+
+# --- Web Push Notifications (RFC 8030 / 8291 / 8292 + Safari 18.4+ Declarative Push) ---
+
+# Required for push alerts: 32-byte unpadded base64url P-256 private key.
+# Public key (VAPID_PUBLIC_KEY) is derived automatically from this private key.
+VAPID_PRIVATE_KEY=
+
+# (optional) Contact URI for Web Push VAPID claims (mailto:ops@example.com or https://example.com).
+VAPID_SUBJECT=
+
+# --- Transactional Email Fallback ---
+
+# (optional) Resend API key used when the native Cloudflare EMAIL binding is absent or fails
+# (for example, on the Workers Free plan or before a sending domain is verified).
+RESEND_API_KEY=
+
+# --- SMS One-Time Passcodes & Parent Alerts (Twilio) ---
+
+# (optional) Twilio Account SID for parent SMS OTP login and outbound alerts.
+TWILIO_ACCOUNT_SID=
+
+# (optional) Twilio Auth Token paired with TWILIO_ACCOUNT_SID.
+TWILIO_AUTH_TOKEN=
+
+# (optional) Twilio E.164 sending phone number (e.g. +15551234567).
+TWILIO_FROM_NUMBER=
+
+# --- Ohio KinderBridge / CCTAP Integration ---
+
+# (optional) Base URL for the certified KinderBridge API endpoint.
+KINDERBRIDGE_API_URL=
+
+# (optional) Provider identifier assigned by KinderBridge / Ohio CCTAP.
+KINDERBRIDGE_PROVIDER_ID=
+
+# (optional) API key for authenticating KinderBridge attendance sync requests.
+KINDERBRIDGE_API_KEY=
+
+# --- Stripe Billing & Tuition Pay Links ---
+
+# (optional) Stripe secret API key for tuition checkout pay links and SaaS billing.
+STRIPE_SECRET_KEY=
+
+# (optional) Stripe webhook signing secret (whsec_...) for verifying webhook signatures.
+STRIPE_WEBHOOK_SECRET=

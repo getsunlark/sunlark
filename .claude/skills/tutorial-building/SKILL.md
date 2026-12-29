@@ -1,6 +1,6 @@
 ---
 name: tutorial-building
-description: Build a parent- or staff-facing, studio-narrated, cursor-following product tutorial MP4 for any feature in Sunlark (Astro 5 + Cloudflare Workers + D1 + Better Auth). Use when asked to create a parent tutorial, staff onboarding walkthrough video, or narrated product demo.
+description: Build a parent- or staff-facing, studio-narrated, cursor-following product tutorial MP4 for any feature in Sunlark (Astro 7 + Cloudflare Workers + D1 + Better Auth). Use when asked to create a parent tutorial, staff onboarding walkthrough video, or narrated product demo.
 ---
 
 # Tutorial Building — Sunlark
@@ -27,7 +27,7 @@ Produces a polished, customer-facing **1920×1080 @ 30fps MP4** with:
 - **uv** (`uv run --with edge-tts --with pillow ...`)
 - **Playwright Chromium** (`channel: 'chromium'`, not headless shell, for `deviceScaleFactor` CDP screencasts)
 - **macOS fonts** for caption rendering: `/System/Library/Fonts/HelveticaNeue.ttc` (fallback `SFNS.ttf`) and `/System/Library/Fonts/Apple Color Emoji.ttc`
-- **Local Sunlark server** running via `npx wrangler dev --port 8795` (against local D1 with migrations applied + `scripts/bootstrap-sunlark-demo.mjs` seeded data)
+- **Local Sunlark server** running via `bunx wrangler dev --port 8795` (against local D1 with migrations applied + `scripts/bootstrap-sunlark-demo.mjs` seeded data)
 
 ---
 
@@ -47,11 +47,11 @@ Before touching Playwright or ffmpeg, write a **4–6 scene storyboard** (target
 
 ---
 
-## Phase 2 — Deterministic Local Environment (Astro 5 + Wrangler + D1)
+## Phase 2 — Deterministic Local Environment (Astro 7 + Wrangler + D1)
 
 Tutorials must be **repeatable and free of flaky state**:
 
-1. **Run against local Wrangler (`npx wrangler dev --port 8795`)** with the migrated local D1 database (`sunlark-db`) and `scripts/bootstrap-sunlark-demo.mjs`:
+1. **Run against local Wrangler (`bunx wrangler dev --port 8795`)** with the migrated local D1 database (`sunlark-db`) and `scripts/bootstrap-sunlark-demo.mjs`:
    - Admin account: `hannah@sunlarkdemo.example` / `SunlarkDemo2026!`
    - Parent account: `maya.brooks@example.com` / `ParentDemo2026!`
    - Kiosk Family PIN: `2468` (Brooks Family — Leo Brooks)
