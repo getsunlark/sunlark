@@ -41,7 +41,7 @@ export const POST: APIRoute = async ({ params, locals, url }) => {
       .where(and(eq(invoices.id, link.invoiceId), eq(invoices.organizationId, link.organizationId)))
       .limit(1);
 
-    if (!inv) {
+    if (!inv || inv.status === 'draft') {
       return Response.json({ error: 'Invoice link not found.' }, { status: 404 });
     }
 

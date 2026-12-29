@@ -547,6 +547,10 @@ export function isDropInHourlyItem(
   return item.accountCode === '4000' && item.description.startsWith('Drop-In Hourly Care');
 }
 
+export function isInvoiceVisibleToParent(status: string): boolean {
+  return status !== 'draft' && status !== 'void';
+}
+
 export function hasWeeklyTuitionBilledForChild(input: {
   childId: string;
   familyId: string;

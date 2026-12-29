@@ -17,6 +17,7 @@ import { computeAttendanceDurationMinutes } from '@/lib/attendance-time';
 import { computeComplianceReadiness, resolveTenantCompliance } from '@/lib/compliance';
 import { getKinderBridgeStatus } from '@/lib/kinderbridge';
 import { renderSignatureSvgPaths } from '@/lib/enrollment-esign';
+import { hasReportedAllergies } from '@/lib/enrollment-review';
 import { formatTime12h, todayIsoDate } from '@/lib/rules';
 import { formatDuration, formatHoursDecimal, formatTime24h, isOvernightShift } from '@/lib/staff-time';
 
@@ -977,7 +978,7 @@ const careCategoryLabels: Record<string, string> = {
             const pickups = pickupsByChild.get(child.id) ?? [];
             const restricted = pickups.filter((p) => p.isRestricted);
             const allowed = pickups.filter((p) => !p.isRestricted);
-            const hasAllergy = Boolean(child.allergies && child.allergies !== 'None known');
+            const hasAllergy = hasReportedAllergies(child.allergies);
             return (
               <div class="p-3.5 rounded-2xl bg-sl-canvas/70 border border-sl-line text-xs space-y-2">
                 <div class="flex items-start justify-between gap-2">
@@ -1027,7 +1028,7 @@ const careCategoryLabels: Record<string, string> = {
                           <span class="font-bold text-sl-ink">
                             {p.fullName} <span class="font-normal text-sl-muted">({p.relationship})</span>
                             {p.isEmergencyContact && (
-                              <span class="ml-1 text-[10px] font-extrabold text-sl-accent">· ICE</span>
+                              <span class="ml-1 text-[10px] font-extrabold text-sl-accent">· Emergency Contact</span>
                             )}
                           </span>
                           <span class="text-sl-muted shrink-0">{p.phone}</span>

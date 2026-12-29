@@ -429,7 +429,7 @@ export const invoices = sqliteTable(
     creditsCents: integer('credits_cents').notNull().default(0),
     totalCents: integer('total_cents').notNull().default(0),
     paidCents: integer('paid_cents').notNull().default(0),
-    status: text('status', { enum: ['open', 'partial', 'paid', 'waived', 'void'] }).notNull().default('open'),
+    status: text('status', { enum: ['draft', 'open', 'partial', 'paid', 'waived', 'void'] }).notNull().default('open'),
     notes: text('notes'),
     createdAt: text('created_at').notNull(),
   },

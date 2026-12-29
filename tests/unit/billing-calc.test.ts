@@ -9,6 +9,7 @@ import {
   hasWeeklyTuitionBilledForChild,
   hourlyRateForAge,
   isDropInHourlyItem,
+  isInvoiceVisibleToParent,
   isWeeklyTuitionItem,
   resolveChildBillingPlan,
   resolveChildEffectiveRates,
@@ -577,5 +578,14 @@ describe('Billing Coverage & Deduplication Helpers', () => {
         existingInvoices: invoices,
       })
     ).toBe(true);
+  });
+
+  it('hides draft and void invoices from parent portal visibility', () => {
+    expect(isInvoiceVisibleToParent('draft')).toBe(false);
+    expect(isInvoiceVisibleToParent('void')).toBe(false);
+    expect(isInvoiceVisibleToParent('open')).toBe(true);
+    expect(isInvoiceVisibleToParent('partial')).toBe(true);
+    expect(isInvoiceVisibleToParent('paid')).toBe(true);
+    expect(isInvoiceVisibleToParent('waived')).toBe(true);
   });
 });

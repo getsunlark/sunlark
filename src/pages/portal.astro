@@ -25,6 +25,7 @@ import { createScopedDb, normalizeScopedRole } from '@/db/scoped';
 import { getOrgInitials, resolveTenantAccent } from '@/lib/brand';
 import {
   DEFAULT_WEEKLY_INCLUDED_HOURS,
+  isInvoiceVisibleToParent,
   resolveChildBillingPlan,
   resolveChildEffectiveRates,
 } from '@/lib/billing-calc';
@@ -69,7 +70,7 @@ const [
   recentAttendance,
   todayAttendance,
   familyPickups,
-  familyInvoices,
+  rawFamilyInvoices,
   familyPayLinks,
   familyPayments,
   recentCareLogs,
@@ -255,6 +256,7 @@ for (const env of familyEnvelopes) {
     envelopeByChild.set(env.childId, env);
   }
 }
+const familyInvoices = rawFamilyInvoices.filter((i) => isInvoiceVisibleToParent(i.status));
 const childMap = new Map(familyChildren.map((c) => [c.id, c]));
 const openBalanceCents = familyInvoices.reduce((s, i) => s + Math.max(0, i.totalCents - i.paidCents), 0);
 

@@ -51,7 +51,7 @@ const [[inv], [org], [settings], [family], items, paymentRows] = await Promise.a
     .orderBy(desc(payments.paidAt)),
 ]);
 
-if (!inv || !org) {
+if (!inv || !org || inv.status === 'draft') {
   return new Response('Invoice not found.', { status: 404 });
 }
 

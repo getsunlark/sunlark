@@ -15,6 +15,7 @@ import {
 } from '@/db/schema';
 import { createScopedDb, normalizeScopedRole } from '@/db/scoped';
 import { computeComplianceReadiness, resolveTenantCompliance } from '@/lib/compliance';
+import { hasReportedAllergies } from '@/lib/enrollment-review';
 import { getSunlarkEdition } from '@/lib/entitlements';
 import { formatMoney, formatTime12h, todayIsoDate } from '@/lib/rules';
 
@@ -138,6 +139,8 @@ for (const line of allLedgerLines) {
 
 const pfccCount = allFamilies.filter((f) => f.paymentSource === 'pfcc' && f.status === 'active').length;
 const privateCount = allFamilies.filter((f) => f.paymentSource === 'private_pay' && f.status === 'active').length;
+const draftInvoices = openInvoices.filter((i) => i.status === 'draft');
+const draftTotalCents = draftInvoices.reduce((s, i) => s + i.totalCents, 0);
 
 const employeeMap = new Map(allEmployees.map((e) => [e.id, e]));
 const outOfRatioClassrooms = classroomStats.filter((c) => !c.inRatio).map((c) => c.id);
@@ -370,6 +373,13 @@ const showLaunchChecklist = isDirector && activeChildren.length === 0;
         <p class="text-[11px] sm:text-xs text-sl-muted mt-2">
           Rev {formatMoney(totalRevenueCents)} · Exp {formatMoney(totalExpenseCents)}
         </p>
+        {draftInvoices.length > 0 && (
+          <p class="text-[11px] font-bold text-indigo-800 mt-1">
+            <a href="/billing" class="hover:underline">
+              Drafts pending release: {formatMoney(draftTotalCents)} ({draftInvoices.length})
+            </a>
+          </p>
+        )}
       </div>
     )}
   </div>
@@ -697,7 +707,7 @@ const showLaunchChecklist = isDirector && activeChildren.length === 0;
                 <div class="flex items-start justify-between gap-2">
                   <div class="font-extrabold text-sm text-sl-primary">
                     {child.fullLegalName}
-                    {child.allergies && child.allergies !== 'None known' && (
+                    {hasReportedAllergies(child.allergies) && (
                       <span class="ml-1.5 inline-block text-[10px] font-extrabold bg-amber-100 text-amber-900 px-1.5 py-0.5 rounded">
                         ALLERGY
                       </span>
@@ -733,7 +743,7 @@ const showLaunchChecklist = isDirector && activeChildren.length === 0;
                   <tr>
                     <td class="py-3 font-bold text-sl-ink">
                       {child.fullLegalName}
-                      {child.allergies && child.allergies !== 'None known' && (
+                      {hasReportedAllergies(child.allergies) && (
                         <span class="ml-1.5 inline-block text-[10px] font-extrabold bg-amber-100 text-amber-900 px-1.5 py-0.5 rounded">
                           ALLERGY
                         </span>
