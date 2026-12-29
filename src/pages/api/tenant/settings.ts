@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { getDb } from '@/db';
 import { organization, tenantSettings } from '@/db/schema';
 import { ClassroomRatioOverridesSchema, getCompliancePack } from '@/lib/compliance';
+import { DEFAULT_SCHOOL_AGE_BREAK_WEEKLY_CENTS } from '@/lib/rules';
 import {
   OptionalCompliancePresetSchema,
   OptionalIanaTimezoneSchema,
@@ -25,6 +26,7 @@ export const SettingsSchema = z.object({
   toddlerWeeklyDollars: z.coerce.number().min(0),
   preschoolWeeklyDollars: z.coerce.number().min(0),
   schoolAgeWeeklyDollars: z.coerce.number().min(0),
+  schoolAgeBreakWeeklyDollars: z.coerce.number().min(0).optional(),
   latePickupFeeDollars: z.coerce.number().min(0),
   lateStrikeMinutes: z.coerce.number().int().min(15).max(180),
   kinderBridgeProviderId: z.string().optional(),
@@ -132,6 +134,10 @@ export const POST: APIRoute = async ({ request, locals }) => {
         toddlerWeeklyCents: Math.round(d.toddlerWeeklyDollars * 100),
         preschoolWeeklyCents: Math.round(d.preschoolWeeklyDollars * 100),
         schoolAgeWeeklyCents: Math.round(d.schoolAgeWeeklyDollars * 100),
+        schoolAgeBreakWeeklyCents:
+          d.schoolAgeBreakWeeklyDollars !== undefined
+            ? Math.round(d.schoolAgeBreakWeeklyDollars * 100)
+            : (existingSettings?.schoolAgeBreakWeeklyCents ?? DEFAULT_SCHOOL_AGE_BREAK_WEEKLY_CENTS),
         latePickupFeeCents: Math.round(d.latePickupFeeDollars * 100),
         lateStrikeMinutes: d.lateStrikeMinutes,
         kinderBridgeProviderId: d.kinderBridgeProviderId || null,

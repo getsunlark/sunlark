@@ -35,6 +35,7 @@ export type ManagedTableName =
   | 'kiosk_devices'
   | 'invoices'
   | 'payments'
+  | 'school_break_periods'
   | 'ledger_accounts'
   | 'journal_entries'
   | 'journal_lines'
@@ -88,6 +89,7 @@ const TENANT_WRITABLE_TABLES: readonly ManagedTableName[] = [
   'kiosk_devices',
   'invoices',
   'payments',
+  'school_break_periods',
   'ledger_accounts',
   'journal_entries',
   'journal_lines',

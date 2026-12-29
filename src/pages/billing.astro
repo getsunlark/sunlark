@@ -1,23 +1,67 @@
 ---
-import { desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq } from 'drizzle-orm';
 import AppLayout from '@/layouts/AppLayout.astro';
 import { getDb } from '@/db';
-import { families, invoices, payments } from '@/db/schema';
+import { children, families, invoices, payments, schoolBreakPeriods } from '@/db/schema';
+import {
+  buildBillingRateConfig,
+  getCurrentBillingWeek,
+  resolveSchoolAgeBillingRate,
+} from '@/lib/billing-rates';
+import { resolveTenantCompliance } from '@/lib/compliance';
 import { formatMoney, todayIsoDate } from '@/lib/rules';
 
 const org = Astro.locals.organization!;
+const settings = Astro.locals.tenantSettings;
 const user = Astro.locals.user!;
 const db = getDb(Astro.locals.runtime.env.DB);
 const orgId = org.id;
+const compliance = resolveTenantCompliance(settings);
+const rateConfig = buildBillingRateConfig(settings);
 
-const [allInvoices, allPayments, allFamilies] = await Promise.all([
+const [allInvoices, allPayments, allFamilies, allActiveChildren, breakPeriods] = await Promise.all([
   db.select().from(invoices).where(eq(invoices.organizationId, orgId)).orderBy(desc(invoices.createdAt)),
   db.select().from(payments).where(eq(payments.organizationId, orgId)).orderBy(desc(payments.paidAt)),
   db.select().from(families).where(eq(families.organizationId, orgId)),
+  db
+    .select()
+    .from(children)
+    .where(and(eq(children.organizationId, orgId), eq(children.status, 'active'))),
+  db
+    .select()
+    .from(schoolBreakPeriods)
+    .where(eq(schoolBreakPeriods.organizationId, orgId))
+    .orderBy(asc(schoolBreakPeriods.startDate), asc(schoolBreakPeriods.name)),
 ]);
 
 const famMap = new Map(allFamilies.map((f) => [f.id, f]));
-const today = todayIsoDate();
+const privateSchoolAgeCount = allActiveChildren.filter((c) => {
+  const fam = famMap.get(c.familyId);
+  return c.ageGroup === 'school_age' && fam?.status === 'active' && fam.paymentSource === 'private_pay';
+}).length;
+
+const today = todayIsoDate(compliance.timezone);
+const defaultWeek = getCurrentBillingWeek(today);
+const initialResolution = resolveSchoolAgeBillingRate({
+  periodStart: defaultWeek.periodStart,
+  periodEnd: defaultWeek.periodEnd,
+  config: rateConfig,
+  breakPeriods,
+  override: 'auto',
+});
+
+const billingRateContextJson = JSON.stringify({
+  config: rateConfig,
+  breakPeriods: breakPeriods.map((bp) => ({
+    id: bp.id,
+    name: bp.name,
+    startDate: bp.startDate,
+    endDate: bp.endDate,
+    weeklyRateCents: bp.weeklyRateCents,
+    notes: bp.notes,
+  })),
+  privateSchoolAgeCount,
+});
 ---
 
 <AppLayout title="Billing, Invoices & Receipts" activeNav="billing">
@@ -26,33 +70,178 @@ const today = todayIsoDate();
       <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">Private-Pay Tuition · Ohio PFCC Copayments · Instant Receipts</p>
       <h1 class="text-2xl sm:text-3xl font-extrabold text-sl-primary mt-0.5">Billing, Invoicing &amp; Payment Receipts</h1>
     </div>
-    <a href="/books" class="sl-btn-outline text-sm w-full sm:w-auto">View Double-Entry Books →</a>
+    <div class="flex flex-wrap gap-2 w-full sm:w-auto">
+      <a href="#school-breaks" class="sl-btn-outline text-sm flex-1 sm:flex-none">Break Calendar ({breakPeriods.length})</a>
+      <a href="/books" class="sl-btn-outline text-sm flex-1 sm:flex-none">View Double-Entry Books →</a>
+    </div>
   </div>
 
   <!-- 1-Click Weekly Billing Run -->
   <section class="sl-card p-4 sm:p-6 mb-6 bg-gradient-to-r from-white to-sl-canvas">
     <h2 class="text-lg font-extrabold text-sl-primary">One-Click Weekly Billing Run</h2>
     <p class="text-xs text-sl-muted mt-0.5">
-      Uses your center's configured weekly tuition rates, appends unbilled late-pickup fees, bills Ohio PFCC weekly copayments (auto-waived on 0-hour weeks per OAC 5180:6-1-09), and posts balanced double-entry journal entries.
+      Uses your center's configured weekly tuition rates (auto-switching School-Age to the Break / Summer rate when 3+ Mon–Fri weekdays fall inside a scheduled break), appends unbilled late-pickup fees, bills Ohio PFCC weekly copayments (auto-waived on 0-hour weeks per OAC 5180:6-1-09), and posts balanced double-entry journal entries.
     </p>
 
     <div id="run-msg" class="hidden mt-3 p-3 rounded-xl text-sm font-bold"></div>
 
-    <form id="weekly-run-form" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-4 items-end">
+    <script type="application/json" id="billing-rate-context" set:html={billingRateContextJson}></script>
+
+    <form id="weekly-run-form" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 mt-4 items-end">
       <div>
         <label class="block text-xs font-bold text-sl-muted mb-1">Week Start (Mon)</label>
-        <input name="periodStart" type="date" value={today} required class="sl-input" />
+        <input name="periodStart" id="run-period-start" type="date" value={defaultWeek.periodStart} required class="sl-input" />
       </div>
       <div>
         <label class="block text-xs font-bold text-sl-muted mb-1">Week End (Sat)</label>
-        <input name="periodEnd" type="date" value={today} required class="sl-input" />
+        <input name="periodEnd" id="run-period-end" type="date" value={defaultWeek.periodEnd} required class="sl-input" />
       </div>
       <div>
         <label class="block text-xs font-bold text-sl-muted mb-1">Due Date</label>
-        <input name="dueDate" type="date" value={today} required class="sl-input" />
+        <input name="dueDate" type="date" value={defaultWeek.dueDate} required class="sl-input" />
+      </div>
+      <div>
+        <label class="block text-xs font-bold text-sl-muted mb-1">School-Age Rate</label>
+        <select name="schoolAgeRateMode" id="run-school-age-mode" class="sl-input bg-white">
+          <option value="auto">Auto (from Break Calendar)</option>
+          <option value="break">Force Break / Summer Rate</option>
+          <option value="regular">Force Regular School-Year Rate</option>
+        </select>
       </div>
       <button type="submit" class="sl-btn-sun py-2.5 text-sm w-full">Run Weekly Billing</button>
     </form>
+
+    <div
+      id="school-age-rate-preview"
+      class:list={[
+        'mt-3 p-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2',
+        initialResolution.appliedMode === 'break'
+          ? 'bg-amber-50 border-amber-300 text-amber-950'
+          : 'bg-white border-sl-line text-sl-ink',
+      ]}
+    >
+      <div id="school-age-rate-preview-text">
+        {initialResolution.appliedMode === 'break' ? (
+          <>
+            <strong>School-Age Break Rate Preview: {formatMoney(initialResolution.rateCents)}/wk</strong> — Auto-detected from <strong>{initialResolution.labelSuffix}</strong> ({initialResolution.totalBreakWeekdaysInPeriod} of {initialResolution.totalWeekdaysInPeriod} weekdays in break) · {privateSchoolAgeCount} active private-pay school-age scholar(s).
+          </>
+        ) : (
+          <>
+            <strong>School-Age Regular Rate Preview: {formatMoney(initialResolution.rateCents)}/wk</strong>
+            {initialResolution.totalBreakWeekdaysInPeriod > 0
+              ? ` — Only ${initialResolution.totalBreakWeekdaysInPeriod} of ${initialResolution.totalWeekdaysInPeriod} weekdays overlap a break (3+ required for auto-switch). Use "Force Break / Summer Rate" to override.`
+              : ' — No school break overlaps this week.'}
+            {' '}· {privateSchoolAgeCount} active private-pay school-age scholar(s).
+          </>
+        )}
+      </div>
+      <a href="#school-breaks" class="font-bold text-sl-accent hover:underline whitespace-nowrap">
+        Edit Break Calendar →
+      </a>
+    </div>
+  </section>
+
+  <!-- School-Age Break & Summer Calendar -->
+  <section id="school-breaks" class="sl-card p-4 sm:p-6 mb-6 scroll-mt-20">
+    <div class="flex flex-wrap items-start justify-between gap-3 mb-4">
+      <div>
+        <h2 class="text-lg font-extrabold text-sl-primary">School-Age Break &amp; Summer Calendar</h2>
+        <p class="text-xs text-sl-muted mt-0.5">
+          Schedule Summer, Winter, or Spring breaks when school-age scholars attend full-time. Any billing week with <strong>3+ weekdays (Mon–Fri)</strong> inside a break automatically uses the break rate.
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <span class="px-2.5 py-1 rounded-full bg-sl-canvas border border-sl-line font-bold text-sl-ink">
+          School Year: {formatMoney(rateConfig.schoolAgeWeeklyCents)}/wk
+        </span>
+        <span class="px-2.5 py-1 rounded-full bg-amber-100 border border-amber-300 font-bold text-amber-950">
+          Default Break: {formatMoney(rateConfig.schoolAgeBreakWeeklyCents)}/wk
+        </span>
+        <a href="/settings#tuition-rates" class="font-bold text-sl-accent hover:underline whitespace-nowrap">
+          Edit Default Rates →
+        </a>
+      </div>
+    </div>
+
+    <div id="break-msg" class="hidden mb-3 p-3 rounded-xl text-xs font-bold"></div>
+
+    <form id="break-period-form" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end p-4 rounded-xl bg-sl-canvas/60 border border-sl-line mb-4">
+      <div class="lg:col-span-2">
+        <label class="block text-xs font-bold text-sl-muted mb-1">Break Name *</label>
+        <input name="name" required minlength="2" maxlength="80" class="sl-input bg-white" placeholder="e.g., Summer Break 2027" />
+      </div>
+      <div>
+        <label class="block text-xs font-bold text-sl-muted mb-1">Start Date *</label>
+        <input name="startDate" type="date" required class="sl-input bg-white" />
+      </div>
+      <div>
+        <label class="block text-xs font-bold text-sl-muted mb-1">End Date *</label>
+        <input name="endDate" type="date" required class="sl-input bg-white" />
+      </div>
+      <div>
+        <label class="block text-xs font-bold text-sl-muted mb-1">Custom Rate ($/wk)</label>
+        <input
+          name="weeklyRateDollars"
+          type="number"
+          step="0.01"
+          min="0"
+          max="10000"
+          class="sl-input bg-white"
+          placeholder={`Default ${(rateConfig.schoolAgeBreakWeeklyCents / 100).toFixed(0)}`}
+        />
+      </div>
+      <button type="submit" class="sl-btn-primary py-2.5 text-sm w-full">+ Add Break</button>
+      <div class="sm:col-span-2 lg:col-span-6">
+        <label class="block text-xs font-bold text-sl-muted mb-1">Notes (Optional)</label>
+        <input name="notes" maxlength="240" class="sl-input bg-white text-xs" placeholder="e.g., Full-day camp hours 6:30 a.m.–6:00 p.m., CMSD school calendar" />
+      </div>
+    </form>
+
+    {breakPeriods.length === 0 ? (
+      <p class="text-xs text-sl-muted py-4 text-center">
+        No school break periods scheduled yet. Add Summer, Winter, or Spring Break dates above to automate School-Age break billing.
+      </p>
+    ) : (
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+        {breakPeriods.map((bp) => {
+          const isCustom = bp.weeklyRateCents !== null;
+          const effectiveCents = bp.weeklyRateCents ?? rateConfig.schoolAgeBreakWeeklyCents;
+          return (
+            <div class="p-3.5 rounded-xl border border-sl-line bg-white flex flex-col justify-between gap-2 text-xs">
+              <div>
+                <div class="flex items-start justify-between gap-2">
+                  <div class="font-extrabold text-sm text-sl-primary">{bp.name}</div>
+                  <span
+                    class:list={[
+                      'shrink-0 text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase',
+                      isCustom
+                        ? 'bg-purple-100 text-sl-primary'
+                        : 'bg-amber-100 text-amber-950',
+                    ]}
+                  >
+                    {formatMoney(effectiveCents)}/wk · {isCustom ? 'Custom' : 'Default'}
+                  </span>
+                </div>
+                <div class="text-sl-muted mt-1 font-semibold">
+                  {bp.startDate} → {bp.endDate}
+                </div>
+                {bp.notes && <p class="text-[11px] text-sl-muted mt-1">{bp.notes}</p>}
+              </div>
+              <div class="flex justify-end pt-2 border-t border-sl-line/70">
+                <button
+                  type="button"
+                  data-delete-break={bp.id}
+                  data-break-name={bp.name}
+                  class="text-xs font-bold text-red-700 hover:underline cursor-pointer"
+                >
+                  Remove
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    )}
   </section>
 
   <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -67,13 +256,21 @@ const today = todayIsoDate();
             {allInvoices.map((inv) => {
               const fam = famMap.get(inv.familyId);
               const balance = Math.max(0, inv.totalCents - inv.paidCents);
+              const isBreakRate = Boolean(inv.notes?.includes('School-Age Break Rate'));
               return (
                 <div class="sl-mobile-card text-xs">
                   <div class="flex items-start justify-between gap-2">
                     <div class="min-w-0">
                       <div class="font-extrabold text-sm text-sl-primary">{inv.invoiceNumber}</div>
                       <div class="font-bold text-sl-ink mt-0.5">{fam?.primaryGuardianName ?? 'Family'}</div>
-                      <div class="text-[11px] text-sl-muted capitalize">{inv.billingType.replace(/_/g, ' ')}</div>
+                      <div class="flex flex-wrap items-center gap-1.5 mt-0.5">
+                        <span class="text-[11px] text-sl-muted capitalize">{inv.billingType.replace(/_/g, ' ')}</span>
+                        {isBreakRate && (
+                          <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-950 uppercase">
+                            Break Rate
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <span
                       class:list={[
@@ -115,12 +312,20 @@ const today = todayIsoDate();
                 {allInvoices.map((inv) => {
                   const fam = famMap.get(inv.familyId);
                   const balance = Math.max(0, inv.totalCents - inv.paidCents);
+                  const isBreakRate = Boolean(inv.notes?.includes('School-Age Break Rate'));
                   return (
                     <tr>
                       <td class="py-3 font-bold text-sl-primary whitespace-nowrap">{inv.invoiceNumber}</td>
                       <td class="py-3">
                         <div class="font-bold text-sl-ink">{fam?.primaryGuardianName ?? 'Family'}</div>
-                        <div class="text-[11px] text-sl-muted">{inv.billingType.replace(/_/g, ' ')}</div>
+                        <div class="flex flex-wrap items-center gap-1.5 mt-0.5">
+                          <span class="text-[11px] text-sl-muted">{inv.billingType.replace(/_/g, ' ')}</span>
+                          {isBreakRate && (
+                            <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-950 uppercase">
+                              Break Rate
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td class="py-3 text-xs text-sl-muted whitespace-nowrap">{inv.periodStart} → {inv.periodEnd}</td>
                       <td class="py-3 font-bold tabular-nums">{formatMoney(inv.totalCents)}</td>
@@ -227,6 +432,96 @@ const today = todayIsoDate();
   </div>
 
   <script>
+    import {
+      resolveSchoolAgeBillingRate,
+      type BillingRateConfig,
+      type SchoolAgeRateOverride,
+      type SchoolBreakPeriodLike,
+    } from '@/lib/billing-rates';
+    import { formatMoney } from '@/lib/rules';
+
+    const ctxEl = document.getElementById('billing-rate-context');
+    const billingCtx = ctxEl
+      ? (JSON.parse(ctxEl.textContent || '{}') as {
+          config: BillingRateConfig;
+          breakPeriods: SchoolBreakPeriodLike[];
+          privateSchoolAgeCount: number;
+        })
+      : null;
+
+    const startInput = document.getElementById('run-period-start') as HTMLInputElement | null;
+    const endInput = document.getElementById('run-period-end') as HTMLInputElement | null;
+    const modeSelect = document.getElementById('run-school-age-mode') as HTMLSelectElement | null;
+    const previewBox = document.getElementById('school-age-rate-preview');
+    const previewText = document.getElementById('school-age-rate-preview-text');
+
+    function updateRatePreview() {
+      if (!billingCtx || !startInput || !endInput || !modeSelect || !previewBox || !previewText) return;
+      const periodStart = startInput.value;
+      const periodEnd = endInput.value;
+      const override = (modeSelect.value || 'auto') as SchoolAgeRateOverride;
+      if (!periodStart || !periodEnd || periodEnd < periodStart) {
+        previewBox.className = 'mt-3 p-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 bg-red-50 border-red-200 text-red-900';
+        previewText.textContent = 'Week End must be on or after Week Start to preview school-age rates.';
+        return;
+      }
+
+      const res = resolveSchoolAgeBillingRate({
+        periodStart,
+        periodEnd,
+        config: billingCtx.config,
+        breakPeriods: billingCtx.breakPeriods,
+        override,
+      });
+
+      const scholarSuffix = ` · ${billingCtx.privateSchoolAgeCount} active private-pay school-age scholar(s).`;
+      previewText.textContent = '';
+
+      const title = document.createElement('strong');
+      if (res.appliedMode === 'break') {
+        previewBox.className = 'mt-3 p-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 bg-amber-50 border-amber-300 text-amber-950';
+        title.textContent = `School-Age Break Rate Preview: ${formatMoney(res.rateCents)}/wk`;
+        previewText.appendChild(title);
+        if (res.rateSource === 'break_override') {
+          const detail = res.matchedBreak
+            ? ` — Manual override using ${res.matchedBreak.period.name} (${res.totalBreakWeekdaysInPeriod} of ${res.totalWeekdaysInPeriod} weekdays in break)`
+            : ' — Manual override using center default break rate';
+          previewText.appendChild(document.createTextNode(detail + scholarSuffix));
+        } else {
+          previewText.appendChild(
+            document.createTextNode(
+              ` — Auto-detected from ${res.labelSuffix} (${res.totalBreakWeekdaysInPeriod} of ${res.totalWeekdaysInPeriod} weekdays in break)` +
+                scholarSuffix
+            )
+          );
+        }
+      } else {
+        previewBox.className = 'mt-3 p-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 bg-white border-sl-line text-sl-ink';
+        title.textContent = `School-Age Regular Rate Preview: ${formatMoney(res.rateCents)}/wk`;
+        previewText.appendChild(title);
+        if (res.rateSource === 'regular_override') {
+          previewText.appendChild(
+            document.createTextNode(' — Manual override to regular school-year rate' + scholarSuffix)
+          );
+        } else if (res.totalBreakWeekdaysInPeriod > 0) {
+          previewText.appendChild(
+            document.createTextNode(
+              ` — Only ${res.totalBreakWeekdaysInPeriod} of ${res.totalWeekdaysInPeriod} weekdays overlap a break (3+ required for auto-switch). Use "Force Break / Summer Rate" to override.` +
+                scholarSuffix
+            )
+          );
+        } else {
+          previewText.appendChild(
+            document.createTextNode(' — No school break overlaps this week.' + scholarSuffix)
+          );
+        }
+      }
+    }
+
+    startInput?.addEventListener('change', updateRatePreview);
+    endInput?.addEventListener('change', updateRatePreview);
+    modeSelect?.addEventListener('change', updateRatePreview);
+
     const invSel = document.getElementById('pay-invoice-select') as HTMLSelectElement | null;
     const amtInput = document.getElementById('pay-amount') as HTMLInputElement | null;
     function syncAmount() {
@@ -247,21 +542,92 @@ const today = todayIsoDate();
           periodStart: fd.get('periodStart'),
           periodEnd: fd.get('periodEnd'),
           dueDate: fd.get('dueDate'),
+          schoolAgeRateMode: fd.get('schoolAgeRateMode') || 'auto',
         }),
       });
-      const d = (await res.json()) as { created?: number; waivedPfcc?: number; skipped?: number; error?: string };
+      const d = (await res.json()) as {
+        created?: number;
+        waivedPfcc?: number;
+        skipped?: number;
+        schoolAgeRate?: {
+          appliedMode: 'regular' | 'break';
+          rateCents: number;
+          breakName: string | null;
+          schoolAgeChildrenBilled: number;
+        };
+        error?: string;
+      };
       const msg = document.getElementById('run-msg');
       if (!msg) return;
       if (res.ok) {
-        msg.textContent = `Weekly billing complete! Created ${d.created ?? 0} invoice(s), waived ${d.waivedPfcc ?? 0} PFCC copay(s), skipped ${d.skipped ?? 0}.`;
+        let breakNote = '';
+        if (d.schoolAgeRate && d.schoolAgeRate.appliedMode === 'break' && d.schoolAgeRate.schoolAgeChildrenBilled > 0) {
+          breakNote = ` School-Age Break Rate (${formatMoney(d.schoolAgeRate.rateCents)}/wk${d.schoolAgeRate.breakName ? ` · ${d.schoolAgeRate.breakName}` : ''}) applied to ${d.schoolAgeRate.schoolAgeChildrenBilled} scholar(s).`;
+        }
+        msg.textContent = `Weekly billing complete! Created ${d.created ?? 0} invoice(s), waived ${d.waivedPfcc ?? 0} PFCC copay(s), skipped ${d.skipped ?? 0}.${breakNote}`;
         msg.className = 'mt-3 p-3 rounded-xl text-sm font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
         msg.classList.remove('hidden');
-        setTimeout(() => location.reload(), 1200);
+        setTimeout(() => location.reload(), 1400);
       } else {
         msg.textContent = d.error || 'Billing run failed.';
         msg.className = 'mt-3 p-3 rounded-xl text-sm font-bold bg-red-50 border border-red-200 text-red-900';
         msg.classList.remove('hidden');
       }
+    });
+
+    document.getElementById('break-period-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.target as HTMLFormElement;
+      const fd = new FormData(form);
+      const rawRate = String(fd.get('weeklyRateDollars') ?? '').trim();
+      const res = await fetch('/api/billing/breaks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: fd.get('name'),
+          startDate: fd.get('startDate'),
+          endDate: fd.get('endDate'),
+          weeklyRateDollars: rawRate === '' ? null : Number(rawRate),
+          notes: fd.get('notes'),
+        }),
+      });
+      const d = (await res.json()) as { error?: string };
+      const msg = document.getElementById('break-msg');
+      if (!msg) return;
+      if (res.ok) {
+        msg.textContent = 'School break period added! Reloading...';
+        msg.className = 'mb-3 p-3 rounded-xl text-xs font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+        msg.classList.remove('hidden');
+        setTimeout(() => location.reload(), 800);
+      } else {
+        msg.textContent = d.error || 'Could not add break period.';
+        msg.className = 'mb-3 p-3 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900';
+        msg.classList.remove('hidden');
+      }
+    });
+
+    document.querySelectorAll('[data-delete-break]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.getAttribute('data-delete-break');
+        const name = btn.getAttribute('data-break-name') || 'this break period';
+        if (!id || !window.confirm(`Remove "${name}" from the break calendar?`)) return;
+        const res = await fetch('/api/billing/breaks', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id }),
+        });
+        if (res.ok) {
+          location.reload();
+        } else {
+          const d = (await res.json()) as { error?: string };
+          const msg = document.getElementById('break-msg');
+          if (msg) {
+            msg.textContent = d.error || 'Failed to remove break period.';
+            msg.className = 'mb-3 p-3 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900';
+            msg.classList.remove('hidden');
+          }
+        }
+      });
     });
 
     document.getElementById('payment-form')?.addEventListener('submit', async (e) => {

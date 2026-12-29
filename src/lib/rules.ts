@@ -14,6 +14,8 @@ export const TUITION_RATES_CENTS: Record<AgeGroup, { weekly: number; hourly: num
   school_age: { weekly: 27500, hourly: 1100, label: 'School-Age' },
 };
 
+export const DEFAULT_SCHOOL_AGE_BREAK_WEEKLY_CENTS = 30000;
+
 export const FEES_CENTS = {
   registration: 0,
   latePickupPerOccurrence: 5000, // $50 per child per occurrence

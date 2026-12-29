@@ -33,8 +33,9 @@ Open the Dashboard each morning to monitor real-time safety and finances:
 ---
 
 ## 4. Weekly Billing, Payments & Official Receipts (`/billing`)
-* **One-Click Weekly Billing Run:** Select the Monday–Saturday period and due date, then click **Run Weekly Billing**:
-  * **Private Pay:** Bills your center's configured weekly tuition (`$425 / $375 / $325 / $275` default) plus any unbilled `$50` late-pickup fees.
+* **School-Age Break & Summer Rates:** Set your default School-Age Break weekly rate (default `$300/wk` vs. `$275/wk` school-year) under **Settings → Weekly Tuition Rates**, then add named break date ranges (Summer, Winter, Spring) in **School-Age Break & Summer Calendar** on `/billing` (each break can optionally override the weekly rate).
+* **One-Click Weekly Billing Run:** Select the Monday–Saturday period and due date, verify the live School-Age Rate preview, and click **Run Weekly Billing**:
+  * **Private Pay:** Bills your center's configured weekly tuition (`$425 / $375 / $325 / $275` default) plus any unbilled `$50` late-pickup fees. When **3 or more weekdays (Mon–Fri)** of the billing period fall inside a scheduled break, School-Age scholars automatically switch to the break rate (or use the **School-Age Rate** dropdown to force Break or Regular for that run).
   * **Ohio PFCC:** Bills the county-assigned weekly copayment and **automatically waives the weekly copayment** on weeks with 0 attendance hours (only absent/PD days) per **Ohio OAC 5180:6-1-09**. Never balance-bills the private-vs-state gap.
   * Automatically posts balanced double-entry journal entries (`Debit AR / Credit Revenue`).
 * **Recording Payments & Issuing Receipts:** Select an open invoice, enter amount & method (`Zelle`, `Cash`, `Check`, `Card`, `ACH`, `Ohio PFCC State EFT`), and click **Log Payment & Generate Receipt**. Click **Print PDF ↗** to open the official letterhead receipt (`/receipts/[id]`) with IRS Form 2441 details.

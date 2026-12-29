@@ -34,6 +34,7 @@ describe('ScopedDb — Application-Level RLS Policy Matrix', () => {
       'families',
       'invoices',
       'payments',
+      'school_break_periods',
       'ledger_accounts',
       'journal_entries',
       'journal_lines',
@@ -102,6 +103,8 @@ describe('ScopedDb — Application-Level RLS Policy Matrix', () => {
     expect(() => parentScoped.read('daily_care_logs')).not.toThrow();
     expect(() => parentScoped.read('invoices')).not.toThrow();
     expect(() => parentScoped.write('invoices')).toThrow(ScopedDbForbiddenError);
+    expect(() => parentScoped.read('school_break_periods')).toThrow(ScopedDbForbiddenError);
+    expect(() => parentScoped.write('school_break_periods')).toThrow(ScopedDbForbiddenError);
   });
 
   it('blocks kiosk tablets from billing, books, documents, compliance, and hiring tables', () => {
@@ -110,6 +113,7 @@ describe('ScopedDb — Application-Level RLS Policy Matrix', () => {
     const forbiddenForKiosk: ManagedTableName[] = [
       'invoices',
       'payments',
+      'school_break_periods',
       'ledger_accounts',
       'journal_entries',
       'journal_lines',
@@ -123,6 +127,13 @@ describe('ScopedDb — Application-Level RLS Policy Matrix', () => {
       expect(() => kioskScoped.read(table)).toThrow(ScopedDbForbiddenError);
       expect(() => kioskScoped.write(table)).toThrow(ScopedDbForbiddenError);
     }
+
+    const ownerScoped = new ScopedDb(FAKE_DB, { organizationId: 'org-1', role: 'owner', userId: 'u-owner' });
+    const adminScoped = new ScopedDb(FAKE_DB, { organizationId: 'org-1', role: 'admin', userId: 'u-admin' });
+    expect(() => ownerScoped.read('school_break_periods')).not.toThrow();
+    expect(() => ownerScoped.write('school_break_periods')).not.toThrow();
+    expect(() => adminScoped.read('school_break_periods')).not.toThrow();
+    expect(() => adminScoped.write('school_break_periods')).not.toThrow();
 
     expect(() => kioskScoped.write('attendance_logs')).not.toThrow();
     expect(() => kioskScoped.write('employee_time_logs')).not.toThrow();
