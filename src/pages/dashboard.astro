@@ -606,11 +606,27 @@ const showLaunchChecklist = isDirector && activeChildren.length === 0;
         <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">Floating Coverage &amp; Break Relief</p>
         <h2 class="text-base font-extrabold text-sl-primary">1-Tap Teacher Room Transfer</h2>
       </div>
-      <span class="text-xs font-semibold text-sl-muted">{activeShifts.length} clocked-in shift(s)</span>
+      <div class="flex flex-wrap items-center gap-3">
+        {isDirector && (
+          <a href="/staff#timeclock" class="text-xs font-bold text-sl-accent hover:underline">
+            Log / Manage Staff Hours →
+          </a>
+        )}
+        <span class="text-xs font-semibold text-sl-muted">{activeShifts.length} clocked-in shift(s)</span>
+      </div>
     </div>
     <div id="room-transfer-msg" class="hidden mb-3 p-2.5 rounded-xl text-xs font-bold"></div>
     {activeShifts.length === 0 ? (
-      <p class="text-xs text-sl-muted py-2">No staff currently clocked in at the kiosk.</p>
+      <p class="text-xs text-sl-muted py-2">
+        {isDirector ? (
+          <>
+            No staff currently clocked in. Clock someone in or log hours on the{' '}
+            <a href="/staff#timeclock" class="font-bold text-sl-accent hover:underline">Staff page</a>.
+          </>
+        ) : (
+          'No staff currently clocked in at the kiosk.'
+        )}
+      </p>
     ) : (
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
         {activeShifts.map(({ shift }, idx) => {

@@ -395,6 +395,10 @@ export const POST: APIRoute = async ({ request, locals }) => {
         classroom: data.classroom,
         handoffNotes: null,
         totalMinutes: 0,
+        source: 'kiosk',
+        loggedBy: null,
+        updatedBy: null,
+        updatedAt: null,
       });
 
       return Response.json({ ok: true, id, clockInAt: now });

@@ -1,6 +1,6 @@
 ---
 import { getWorkerEnv } from '@/lib/cf-env';
-import { desc, eq } from 'drizzle-orm';
+import { asc, desc, eq } from 'drizzle-orm';
 import AppLayout from '@/layouts/AppLayout.astro';
 import HiringPipelinePanel from '@/components/HiringPipelinePanel.astro';
 import DocumentVaultCard from '@/components/DocumentVaultCard.astro';
@@ -8,27 +8,38 @@ import { getDb } from '@/db';
 import { employees, employeeTimeLogs, staffComplianceLogs } from '@/db/schema';
 import { resolveTenantCompliance } from '@/lib/compliance';
 import { formatMoney, formatTime12h, todayIsoDate } from '@/lib/rules';
+import {
+  formatDuration,
+  formatHoursDecimal,
+  formatTime24h,
+  isOvernightShift,
+} from '@/lib/staff-time';
 
 const org = Astro.locals.organization!;
 const settings = Astro.locals.tenantSettings;
 const compliance = resolveTenantCompliance(settings);
 const pack = compliance.pack;
 const classrooms = compliance.classrooms;
+const timeZone = compliance.timezone;
 const isOhio = pack.id === 'ohio_dcy';
 const bgShort = isOhio ? 'BCI/FBI' : 'Clearance';
 const db = getDb(getWorkerEnv(Astro.locals).DB);
 const orgId = org.id;
-const today = todayIsoDate(compliance.timezone);
+const today = todayIsoDate(timeZone);
 
 const [allEmployees, timeLogs, complianceLogs] = await Promise.all([
-  db.select().from(employees).where(eq(employees.organizationId, orgId)),
+  db
+    .select()
+    .from(employees)
+    .where(eq(employees.organizationId, orgId))
+    .orderBy(asc(employees.fullName)),
   db
     .select({ log: employeeTimeLogs, employee: employees })
     .from(employeeTimeLogs)
     .innerJoin(employees, eq(employeeTimeLogs.employeeId, employees.id))
     .where(eq(employeeTimeLogs.organizationId, orgId))
     .orderBy(desc(employeeTimeLogs.shiftDate), desc(employeeTimeLogs.clockInAt))
-    .limit(50),
+    .limit(100),
   db
     .select({ log: staffComplianceLogs, employee: employees })
     .from(staffComplianceLogs)
@@ -37,6 +48,21 @@ const [allEmployees, timeLogs, complianceLogs] = await Promise.all([
     .orderBy(desc(staffComplianceLogs.createdAt))
     .limit(50),
 ]);
+
+const classroomOptionSet = new Set<string>([...classrooms.map((c) => c.id), 'Office / Float']);
+for (const emp of allEmployees) {
+  if (emp.assignedClassroom?.trim()) classroomOptionSet.add(emp.assignedClassroom.trim());
+}
+for (const entry of timeLogs) {
+  if (entry.log.classroom?.trim()) classroomOptionSet.add(entry.log.classroom.trim());
+}
+const classroomOptions = Array.from(classroomOptionSet);
+
+const initialTotalMinutes = timeLogs.reduce(
+  (sum, entry) => sum + (entry.log.clockOutAt ? entry.log.totalMinutes : 0),
+  0
+);
+const initialOpenCount = timeLogs.filter((entry) => !entry.log.clockOutAt).length;
 ---
 
 <AppLayout title="Staff, State Compliance Logs & Timeclock" activeNav="staff">
@@ -48,6 +74,7 @@ const [allEmployees, timeLogs, complianceLogs] = await Promise.all([
       <h1 class="text-2xl sm:text-3xl font-extrabold text-sl-primary mt-0.5">Staff Onboarding, State Compliance &amp; Timeclock</h1>
     </div>
     <div class="grid grid-cols-1 sm:flex sm:flex-wrap gap-2 w-full sm:w-auto">
+      <a href="#timeclock" class="sl-btn-primary text-xs sm:text-sm">⏱ Log Staff Hours</a>
       <a href="/api/staff/export-compliance" class="sl-btn-outline text-xs sm:text-sm">↓ State Inspection Compliance CSV</a>
       <a href="/api/staff/export-payroll" class="sl-btn-sun text-xs sm:text-sm">↓ Export Payroll Hours CSV</a>
     </div>
@@ -95,6 +122,15 @@ const [allEmployees, timeLogs, complianceLogs] = await Promise.all([
                   {bgShort}: {emp.bciFbiStatus}
                 </span>
               </div>
+              <div class="mt-2.5 pt-2 border-t border-sl-line/80 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  data-quick-log-employee={emp.id}
+                  class="sl-btn-outline text-xs py-2 px-3 min-h-[44px] w-full justify-center"
+                >
+                  ⏱ Log Hours for {emp.fullName.split(' ')[0]}
+                </button>
+              </div>
               <details class="mt-2.5 pt-2 border-t border-sl-line/80">
                 <summary class="font-bold text-sl-accent cursor-pointer">Staff Document Vault (CPR, {bgShort}, TB)</summary>
                 <div class="mt-2">
@@ -122,6 +158,7 @@ const [allEmployees, timeLogs, complianceLogs] = await Promise.all([
                 <th class="pb-2 font-bold">{pack.staff.registryLabel}</th>
                 <th class="pb-2 font-bold">State Clearances</th>
                 <th class="pb-2 font-bold">CPR Expiry</th>
+                <th class="pb-2 font-bold text-right">Hours</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-sl-line/60">
@@ -151,6 +188,15 @@ const [allEmployees, timeLogs, complianceLogs] = await Promise.all([
                     </div>
                   </td>
                   <td class="py-3 text-xs font-semibold text-sl-ink">{emp.cprExpiresAt ?? 'Not set'}</td>
+                  <td class="py-3 text-right">
+                    <button
+                      type="button"
+                      data-quick-log-employee={emp.id}
+                      class="sl-btn-outline text-xs py-1.5 px-2.5 whitespace-nowrap"
+                    >
+                      ⏱ Log Hours
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -159,6 +205,426 @@ const [allEmployees, timeLogs, complianceLogs] = await Promise.all([
       </>
     )}
   </section>
+
+  <!-- Staff Timeclock & Manager Hours Logging (Prominent above Compliance Log & Onboarding) -->
+  <div
+    id="timeclock"
+    data-today={today}
+    data-timezone={timeZone}
+    class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6 scroll-mt-20"
+  >
+    <section class="sl-card p-4 sm:p-5 lg:col-span-2">
+      <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-4">
+        <div>
+          <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">Kiosk + Manager Entries · Live Ratios &amp; Payroll</p>
+          <h2 class="text-base font-extrabold text-sl-primary">Staff Timeclock &amp; Shift Log</h2>
+        </div>
+        <div
+          id="time-summary-badge"
+          class="text-xs font-bold px-3 py-1.5 rounded-xl bg-sl-canvas border border-sl-line text-sl-primary tabular-nums shrink-0"
+        >
+          {timeLogs.length} shift(s) · {formatDuration(initialTotalMinutes)} ({formatHoursDecimal(initialTotalMinutes)} hrs){initialOpenCount > 0 ? ` · ${initialOpenCount} active` : ''}
+        </div>
+      </div>
+
+      <!-- Client-side Filters -->
+      <div class="flex flex-col sm:flex-row sm:items-center gap-2 mb-4 pb-3 border-b border-sl-line">
+        <select id="time-filter-employee" aria-label="Filter shifts by staff member" class="sl-input text-xs sm:max-w-[240px]">
+          <option value="">All Staff ({allEmployees.length})</option>
+          {allEmployees.map((emp) => (
+            <option value={emp.id}>{emp.fullName}</option>
+          ))}
+        </select>
+        <div class="inline-flex rounded-xl border border-sl-line bg-sl-canvas p-0.5 self-start">
+          <button
+            type="button"
+            id="time-filter-all"
+            aria-pressed="true"
+            class="px-3 py-1.5 text-xs font-bold rounded-lg bg-white text-sl-primary shadow-xs cursor-pointer min-h-[36px]"
+          >
+            All Shifts
+          </button>
+          <button
+            type="button"
+            id="time-filter-open"
+            aria-pressed="false"
+            class="px-3 py-1.5 text-xs font-bold rounded-lg text-sl-muted hover:text-sl-primary cursor-pointer min-h-[36px]"
+          >
+            On Shift Only ({initialOpenCount})
+          </button>
+        </div>
+      </div>
+
+      <div id="time-list-msg" class="hidden mb-3 p-2.5 rounded-xl text-xs font-bold"></div>
+
+      {timeLogs.length === 0 ? (
+        <p class="text-xs text-sl-muted py-8 text-center">
+          No shift timeclock entries yet. Use <strong>Log Staff Hours</strong> to record a shift or clock a team member in.
+        </p>
+      ) : (
+        <>
+          <p id="time-filter-empty" class="hidden text-xs text-sl-muted py-6 text-center">
+            No shifts match your current filter.
+          </p>
+
+          <!-- Mobile Timeclock Cards -->
+          <div class="md:hidden space-y-2.5" id="time-cards-mobile">
+            {timeLogs.map(({ log, employee }) => {
+              const isOpen = !log.clockOutAt;
+              const isManual = log.source === 'manual';
+              const clockIn24 = formatTime24h(log.clockInAt, timeZone);
+              const clockOut24 = formatTime24h(log.clockOutAt, timeZone);
+              const overnight = isOvernightShift(log.shiftDate, log.clockOutAt, timeZone);
+              return (
+                <div
+                  class="sl-mobile-card text-xs"
+                  data-time-row="mobile"
+                  data-employee-id={employee.id}
+                  data-is-open={isOpen ? 'true' : 'false'}
+                  data-minutes={String(log.clockOutAt ? log.totalMinutes : 0)}
+                >
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0">
+                      <div class="font-extrabold text-sm text-sl-primary">{employee.fullName}</div>
+                      <div class="text-[11px] text-sl-muted">{log.shiftDate} · {log.classroom}</div>
+                    </div>
+                    <div class="flex flex-col items-end gap-1 shrink-0">
+                      <span
+                        class:list={[
+                          'text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full',
+                          isManual ? 'bg-sl-toddler text-sl-ink border border-amber-300' : 'bg-white text-sl-muted border border-sl-line',
+                        ]}
+                      >
+                        {isManual ? 'Manager' : 'Kiosk'}
+                      </span>
+                      {isOpen ? (
+                        <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">On Shift</span>
+                      ) : (
+                        <span class="text-[11px] font-extrabold text-sl-primary tabular-nums">
+                          {formatDuration(log.totalMinutes)} ({formatHoursDecimal(log.totalMinutes)}h)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div class="mt-2 pt-2 border-t border-sl-line/80 flex flex-wrap items-center justify-between gap-2">
+                    <span class="font-semibold text-sl-ink">
+                      {formatTime12h(log.clockInAt, timeZone)} →{' '}
+                      {log.clockOutAt ? formatTime12h(log.clockOutAt, timeZone) : <span class="text-emerald-700 font-bold">Active</span>}
+                      {overnight && <span class="ml-1 text-[10px] font-bold text-sl-accent">(+1d)</span>}
+                    </span>
+                  </div>
+
+                  {(log.loggedBy || log.updatedBy || log.handoffNotes) && (
+                    <div class="mt-1.5 text-[11px] text-sl-muted space-y-0.5">
+                      {log.handoffNotes && <p class="text-sl-ink">{log.handoffNotes}</p>}
+                      {log.loggedBy && <div>Logged by <strong class="text-sl-ink">{log.loggedBy}</strong></div>}
+                      {log.updatedBy && <div>Edited by <strong class="text-sl-ink">{log.updatedBy}</strong></div>}
+                    </div>
+                  )}
+
+                  <div class="mt-2.5 pt-2 border-t border-sl-line/80 flex flex-wrap gap-2">
+                    {isOpen && (
+                      <button
+                        type="button"
+                        data-open-time-modal="clockout"
+                        data-log-id={log.id}
+                        data-employee-name={employee.fullName}
+                        data-shift-date={log.shiftDate}
+                        data-classroom={log.classroom}
+                        data-clock-in-24={clockIn24}
+                        data-clock-out-24={clockOut24}
+                        data-overnight="false"
+                        data-notes={log.handoffNotes ?? ''}
+                        data-is-open="true"
+                        class="sl-btn-primary text-xs py-2 px-3 min-h-[44px] flex-1"
+                      >
+                        Clock Out
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      data-open-time-modal="edit"
+                      data-log-id={log.id}
+                      data-employee-name={employee.fullName}
+                      data-shift-date={log.shiftDate}
+                      data-classroom={log.classroom}
+                      data-clock-in-24={clockIn24}
+                      data-clock-out-24={clockOut24}
+                      data-overnight={overnight ? 'true' : 'false'}
+                      data-notes={log.handoffNotes ?? ''}
+                      data-is-open={isOpen ? 'true' : 'false'}
+                      class="sl-btn-outline text-xs py-2 px-3 min-h-[44px] flex-1"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      data-delete-time-log={log.id}
+                      data-employee-name={employee.fullName}
+                      data-shift-date={log.shiftDate}
+                      class="inline-flex items-center justify-center rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-bold text-red-700 hover:bg-red-50 min-h-[44px] cursor-pointer"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <!-- Desktop Timeclock Table -->
+          <div class="hidden md:block sl-table-wrap">
+            <table class="w-full text-sm text-left">
+              <thead>
+                <tr class="border-b border-sl-line text-xs uppercase text-sl-muted">
+                  <th class="pb-2 font-bold">Date</th>
+                  <th class="pb-2 font-bold">Employee</th>
+                  <th class="pb-2 font-bold">Classroom</th>
+                  <th class="pb-2 font-bold">In / Out</th>
+                  <th class="pb-2 font-bold">Hours</th>
+                  <th class="pb-2 font-bold">Source &amp; Notes</th>
+                  <th class="pb-2 font-bold text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-sl-line/60" id="time-table-desktop">
+                {timeLogs.map(({ log, employee }) => {
+                  const isOpen = !log.clockOutAt;
+                  const isManual = log.source === 'manual';
+                  const clockIn24 = formatTime24h(log.clockInAt, timeZone);
+                  const clockOut24 = formatTime24h(log.clockOutAt, timeZone);
+                  const overnight = isOvernightShift(log.shiftDate, log.clockOutAt, timeZone);
+                  return (
+                    <tr
+                      data-time-row="desktop"
+                      data-summary-row="true"
+                      data-employee-id={employee.id}
+                      data-is-open={isOpen ? 'true' : 'false'}
+                      data-minutes={String(log.clockOutAt ? log.totalMinutes : 0)}
+                    >
+                      <td class="py-2.5 text-xs font-semibold whitespace-nowrap align-top">{log.shiftDate}</td>
+                      <td class="py-2.5 font-bold text-sl-primary align-top">{employee.fullName}</td>
+                      <td class="py-2.5 text-xs align-top">{log.classroom}</td>
+                      <td class="py-2.5 text-xs whitespace-nowrap align-top">
+                        <div>
+                          {formatTime12h(log.clockInAt, timeZone)} →{' '}
+                          {log.clockOutAt ? (
+                            <>
+                              {formatTime12h(log.clockOutAt, timeZone)}
+                              {overnight && <span class="ml-1 text-[10px] font-bold text-sl-accent">(+1d)</span>}
+                            </>
+                          ) : (
+                            <span class="inline-block px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">
+                              On Shift
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td class="py-2.5 text-xs whitespace-nowrap align-top tabular-nums">
+                        {isOpen ? (
+                          <span class="font-bold text-emerald-700">Active</span>
+                        ) : (
+                          <div>
+                            <div class="font-extrabold text-sl-primary">{formatDuration(log.totalMinutes)}</div>
+                            <div class="text-[11px] text-sl-muted">{formatHoursDecimal(log.totalMinutes)} hrs</div>
+                          </div>
+                        )}
+                      </td>
+                      <td class="py-2.5 text-xs align-top max-w-[200px]">
+                        <div class="flex flex-wrap items-center gap-1 mb-0.5">
+                          <span
+                            class:list={[
+                              'text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded-full',
+                              isManual ? 'bg-sl-toddler text-sl-ink border border-amber-300' : 'bg-sl-canvas text-sl-muted border border-sl-line',
+                            ]}
+                          >
+                            {isManual ? 'Manager' : 'Kiosk'}
+                          </span>
+                        </div>
+                        {log.handoffNotes && <div class="text-sl-ink">{log.handoffNotes}</div>}
+                        {log.loggedBy && (
+                          <div class="text-[10px] text-sl-muted">Logged by {log.loggedBy}</div>
+                        )}
+                        {log.updatedBy && (
+                          <div class="text-[10px] text-sl-muted">Edited by {log.updatedBy}</div>
+                        )}
+                        {!log.handoffNotes && !log.loggedBy && !log.updatedBy && (
+                          <span class="text-sl-muted">—</span>
+                        )}
+                      </td>
+                      <td class="py-2.5 text-right whitespace-nowrap align-top">
+                        <div class="inline-flex items-center gap-1.5">
+                          {isOpen && (
+                            <button
+                              type="button"
+                              data-open-time-modal="clockout"
+                              data-log-id={log.id}
+                              data-employee-name={employee.fullName}
+                              data-shift-date={log.shiftDate}
+                              data-classroom={log.classroom}
+                              data-clock-in-24={clockIn24}
+                              data-clock-out-24={clockOut24}
+                              data-overnight="false"
+                              data-notes={log.handoffNotes ?? ''}
+                              data-is-open="true"
+                              class="px-2.5 py-1 rounded-lg bg-sl-primary text-white text-[11px] font-bold hover:bg-sl-primary-hover cursor-pointer"
+                            >
+                              Clock Out
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            data-open-time-modal="edit"
+                            data-log-id={log.id}
+                            data-employee-name={employee.fullName}
+                            data-shift-date={log.shiftDate}
+                            data-classroom={log.classroom}
+                            data-clock-in-24={clockIn24}
+                            data-clock-out-24={clockOut24}
+                            data-overnight={overnight ? 'true' : 'false'}
+                            data-notes={log.handoffNotes ?? ''}
+                            data-is-open={isOpen ? 'true' : 'false'}
+                            class="px-2.5 py-1 rounded-lg border border-sl-line bg-white text-sl-primary text-[11px] font-bold hover:bg-sl-canvas cursor-pointer"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            data-delete-time-log={log.id}
+                            data-employee-name={employee.fullName}
+                            data-shift-date={log.shiftDate}
+                            class="px-2.5 py-1 rounded-lg border border-red-200 bg-white text-red-700 text-[11px] font-bold hover:bg-red-50 cursor-pointer"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </section>
+
+    <!-- Manager Log Staff Hours Card -->
+    <section class="sl-card p-4 sm:p-5 border-2 border-sl-accent/25 bg-gradient-to-br from-white to-sl-toddler/35">
+      <div class="mb-3">
+        <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">Site Manager Entry</p>
+        <h2 class="text-base font-extrabold text-sl-primary">Log Staff Hours</h2>
+        <p class="text-xs text-sl-muted mt-1">
+          Log completed shifts or clock in staff who need help with the front-desk tablet. Entries update live classroom ratios and the Payroll CSV immediately.
+        </p>
+      </div>
+
+      <div id="time-log-msg" role="status" aria-live="polite" class="hidden mb-3 p-2.5 rounded-xl text-xs font-bold"></div>
+
+      {allEmployees.length === 0 ? (
+        <p class="text-xs text-sl-muted py-4">Add a staff member first before logging hours.</p>
+      ) : (
+        <form id="time-log-form" class="space-y-2.5">
+          <div>
+            <label for="time-log-employee" class="block text-[11px] font-bold text-sl-muted mb-0.5">Employee *</label>
+            <select id="time-log-employee" name="employeeId" required class="sl-input text-xs bg-white">
+              <option value="">Select Employee *</option>
+              {allEmployees.map((emp) => (
+                <option
+                  value={emp.id}
+                  data-classroom={emp.assignedClassroom}
+                  data-prelim={emp.dcyPreliminaryApproved ? 'true' : 'false'}
+                >
+                  {emp.fullName} ({emp.assignedClassroom})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div
+            id="time-log-prelim-warn"
+            class="hidden p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-[11px] font-semibold"
+          >
+            ⚠ State Preliminary Approval is not on file for this employee. You can still log hours already worked for accurate payroll, but verify compliance before scheduling near children.
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <label for="time-log-date" class="block text-[11px] font-bold text-sl-muted mb-0.5">Shift Date *</label>
+              <input id="time-log-date" name="shiftDate" type="date" value={today} required class="sl-input text-xs bg-white" />
+            </div>
+            <div>
+              <label for="time-log-classroom" class="block text-[11px] font-bold text-sl-muted mb-0.5">Classroom *</label>
+              <select id="time-log-classroom" name="classroom" required class="sl-input text-xs bg-white">
+                {classroomOptions.map((room) => (
+                  <option value={room}>{room}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <div class="flex items-center justify-between mb-0.5">
+                <label for="time-log-in" class="text-[11px] font-bold text-sl-muted">Clock In *</label>
+                <button type="button" id="btn-in-now" class="text-[10px] font-extrabold text-sl-accent hover:underline cursor-pointer">
+                  Now
+                </button>
+              </div>
+              <input id="time-log-in" name="clockInTime" type="time" value="08:00" required class="sl-input text-xs bg-white" />
+            </div>
+            <div>
+              <div class="flex items-center justify-between mb-0.5">
+                <label for="time-log-out" class="text-[11px] font-bold text-sl-muted">Clock Out (Optional)</label>
+                <button type="button" id="btn-out-now" class="text-[10px] font-extrabold text-sl-accent hover:underline cursor-pointer">
+                  Now
+                </button>
+              </div>
+              <input id="time-log-out" name="clockOutTime" type="time" class="sl-input text-xs bg-white" />
+            </div>
+          </div>
+
+          <p class="text-[11px] text-sl-muted">
+            Leave Clock Out blank to start an active <strong>On Shift</strong> clock-in. Times use center timezone (<code>{timeZone}</code>).
+          </p>
+
+          <label class="flex items-center gap-2 text-xs font-semibold text-sl-ink cursor-pointer">
+            <input id="time-log-overnight" name="overnight" type="checkbox" class="h-4 w-4 accent-sl-primary" />
+            Ends next day (overnight shift)
+          </label>
+
+          <div
+            id="time-log-duration"
+            class="p-2.5 rounded-xl bg-white border border-sl-line text-xs font-bold text-sl-primary tabular-nums"
+          >
+            Active shift (no clock-out yet)
+          </div>
+
+          <div>
+            <label for="time-log-notes" class="block text-[11px] font-bold text-sl-muted mb-0.5">Notes / Handoff Notes</label>
+            <input
+              id="time-log-notes"
+              name="handoffNotes"
+              maxlength="500"
+              class="sl-input text-xs bg-white"
+              placeholder="e.g., Logged by site manager — forgot tablet PIN"
+            />
+          </div>
+
+          <button type="submit" id="btn-save-time-log" class="sl-btn-primary w-full py-2.5 text-sm sm:text-xs">
+            Save Staff Hours
+          </button>
+          <button
+            type="button"
+            id="btn-clock-in-now"
+            class="sl-btn-sun w-full py-2.5 text-sm sm:text-xs"
+          >
+            ⚡ Clock In Now
+          </button>
+        </form>
+      )}
+    </section>
+  </div>
 
   <!-- State Staff Compliance Audit Log + Log New Verification -->
   <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
@@ -265,129 +731,576 @@ const [allEmployees, timeLogs, complianceLogs] = await Promise.all([
     </section>
   </div>
 
-  <!-- Timeclock Shifts + Onboard New Staff -->
-  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-    <section class="sl-card p-4 sm:p-5 lg:col-span-2">
-      <h2 class="text-base font-extrabold text-sl-primary mb-4">Staff Timeclock &amp; Shift Handoff Log</h2>
-      {timeLogs.length === 0 ? (
-        <p class="text-xs text-sl-muted py-6 text-center">No shift timeclock entries yet.</p>
-      ) : (
-        <>
-          <!-- Mobile Timeclock Cards -->
-          <div class="md:hidden space-y-2.5">
-            {timeLogs.map(({ log, employee }) => (
-              <div class="sl-mobile-card text-xs">
-                <div class="flex items-start justify-between gap-2">
-                  <div class="min-w-0">
-                    <div class="font-extrabold text-sl-primary">{employee.fullName}</div>
-                    <div class="text-[11px] text-sl-muted">{log.shiftDate} · {log.classroom}</div>
-                  </div>
-                  <div class="text-right shrink-0 font-semibold">
-                    {formatTime12h(log.clockInAt)} → {log.clockOutAt ? formatTime12h(log.clockOutAt) : <span class="text-emerald-700 font-bold">On Shift</span>}
-                  </div>
-                </div>
-                {log.handoffNotes && (
-                  <p class="text-[11px] text-sl-muted mt-1.5 pt-1.5 border-t border-sl-line/80">{log.handoffNotes}</p>
-                )}
-              </div>
-            ))}
-          </div>
-
-          <!-- Desktop Timeclock Table -->
-          <div class="hidden md:block sl-table-wrap">
-            <table class="w-full text-sm text-left">
-              <thead>
-                <tr class="border-b border-sl-line text-xs uppercase text-sl-muted">
-                  <th class="pb-2 font-bold">Date</th>
-                  <th class="pb-2 font-bold">Employee</th>
-                  <th class="pb-2 font-bold">Classroom</th>
-                  <th class="pb-2 font-bold">In / Out</th>
-                  <th class="pb-2 font-bold">Handoff Notes</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-sl-line/60">
-                {timeLogs.map(({ log, employee }) => (
-                  <tr>
-                    <td class="py-2.5 text-xs font-semibold whitespace-nowrap">{log.shiftDate}</td>
-                    <td class="py-2.5 font-bold text-sl-primary">{employee.fullName}</td>
-                    <td class="py-2.5 text-xs">{log.classroom}</td>
-                    <td class="py-2.5 text-xs whitespace-nowrap">
-                      {formatTime12h(log.clockInAt)} → {log.clockOutAt ? formatTime12h(log.clockOutAt) : <span class="text-emerald-700 font-bold">On Shift</span>}
-                    </td>
-                    <td class="py-2.5 text-xs text-sl-muted">{log.handoffNotes ?? '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>
-      )}
-    </section>
-
-    <section class="sl-card p-4 sm:p-5">
-      <h2 class="text-base font-extrabold text-sl-primary mb-3">Onboard New Staff Member</h2>
-      <div id="staff-msg" class="hidden mb-3 p-3 rounded-xl text-xs font-bold"></div>
-      <form id="staff-form" class="space-y-3">
+  <!-- Onboard New Staff Member -->
+  <section class="sl-card p-4 sm:p-5 max-w-2xl">
+    <h2 class="text-base font-extrabold text-sl-primary mb-3">Onboard New Staff Member</h2>
+    <div id="staff-msg" class="hidden mb-3 p-3 rounded-xl text-xs font-bold"></div>
+    <form id="staff-form" class="space-y-3">
+      <div>
+        <label class="block text-xs font-bold text-sl-muted mb-1">Full Legal Name *</label>
+        <input name="fullName" required class="sl-input" />
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
         <div>
-          <label class="block text-xs font-bold text-sl-muted mb-1">Full Legal Name *</label>
-          <input name="fullName" required class="sl-input" />
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <div>
-            <label class="block text-xs font-bold text-sl-muted mb-1">Role</label>
-            <select name="role" class="sl-input">
-              <option value="child_care_staff">Child Care Staff</option>
-              <option value="lead_teacher">Lead Teacher</option>
-              <option value="assistant">Assistant</option>
-              <option value="administrator">Administrator</option>
-              <option value="substitute">Substitute</option>
-              <option value="kitchen">Kitchen</option>
-              <option value="office">Office</option>
-            </select>
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-sl-muted mb-1">Classroom</label>
-            <select name="assignedClassroom" class="sl-input">
-              {classrooms.map((c) => <option value={c.id}>{c.id}</option>)}
-              <option value="Office / Float">Office / Float</option>
-            </select>
-          </div>
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <div>
-            <label class="block text-xs font-bold text-sl-muted mb-1">Phone *</label>
-            <input name="phone" type="tel" required class="sl-input" />
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-sl-muted mb-1">Hourly Rate ($) *</label>
-            <input name="hourlyRateDollars" type="number" step="0.25" value="18.00" required class="sl-input" />
-          </div>
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <div>
-            <label class="block text-xs font-bold text-sl-muted mb-1">Kiosk PIN (4 digits) *</label>
-            <input name="kioskPin" required pattern="\d{4,6}" inputmode="numeric" class="sl-input" />
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-sl-muted mb-1">{pack.staff.registryLabel}</label>
-            <input name="oprId" class="sl-input" />
-          </div>
+          <label class="block text-xs font-bold text-sl-muted mb-1">Role</label>
+          <select name="role" class="sl-input">
+            <option value="child_care_staff">Child Care Staff</option>
+            <option value="lead_teacher">Lead Teacher</option>
+            <option value="assistant">Assistant</option>
+            <option value="administrator">Administrator</option>
+            <option value="substitute">Substitute</option>
+            <option value="kitchen">Kitchen</option>
+            <option value="office">Office</option>
+          </select>
         </div>
         <div>
-          <label class="block text-xs font-bold text-sl-muted mb-1">CPR / First Aid Expiration</label>
-          <input name="cprExpiresAt" type="date" class="sl-input" />
+          <label class="block text-xs font-bold text-sl-muted mb-1">Classroom</label>
+          <select name="assignedClassroom" class="sl-input">
+            {classrooms.map((c) => <option value={c.id}>{c.id}</option>)}
+            <option value="Office / Float">Office / Float</option>
+          </select>
         </div>
-        <div class="space-y-2 pt-1 text-xs font-semibold text-sl-ink">
-          <label class="flex items-center gap-2"><input name="dcyPreliminaryApproved" type="checkbox" class="h-4 w-4 accent-sl-primary" /> State Preliminary Approval on file</label>
-          <label class="flex items-center gap-2"><input name="dcyEligibleAlone" type="checkbox" class="h-4 w-4 accent-sl-primary" /> Eligible to be alone with children</label>
-          <label class="flex items-center gap-2"><input name="tbVerified" type="checkbox" class="h-4 w-4 accent-sl-primary" /> TB / Immunizations verified</label>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div>
+          <label class="block text-xs font-bold text-sl-muted mb-1">Phone *</label>
+          <input name="phone" type="tel" required class="sl-input" />
         </div>
-        <button type="submit" class="sl-btn-primary w-full py-2.5 text-sm">Add Staff Member</button>
+        <div>
+          <label class="block text-xs font-bold text-sl-muted mb-1">Hourly Rate ($) *</label>
+          <input name="hourlyRateDollars" type="number" step="0.25" value="18.00" required class="sl-input" />
+        </div>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div>
+          <label class="block text-xs font-bold text-sl-muted mb-1">Kiosk PIN (4 digits) *</label>
+          <input name="kioskPin" required pattern="\d{4,6}" inputmode="numeric" class="sl-input" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-sl-muted mb-1">{pack.staff.registryLabel}</label>
+          <input name="oprId" class="sl-input" />
+        </div>
+      </div>
+      <div>
+        <label class="block text-xs font-bold text-sl-muted mb-1">CPR / First Aid Expiration</label>
+        <input name="cprExpiresAt" type="date" class="sl-input" />
+      </div>
+      <div class="space-y-2 pt-1 text-xs font-semibold text-sl-ink">
+        <label class="flex items-center gap-2"><input name="dcyPreliminaryApproved" type="checkbox" class="h-4 w-4 accent-sl-primary" /> State Preliminary Approval on file</label>
+        <label class="flex items-center gap-2"><input name="dcyEligibleAlone" type="checkbox" class="h-4 w-4 accent-sl-primary" /> Eligible to be alone with children</label>
+        <label class="flex items-center gap-2"><input name="tbVerified" type="checkbox" class="h-4 w-4 accent-sl-primary" /> TB / Immunizations verified</label>
+      </div>
+      <button type="submit" class="sl-btn-primary w-full py-2.5 text-sm">Add Staff Member</button>
+    </form>
+  </section>
+
+  <!-- Accessible Edit / Clock-Out Modal -->
+  <div
+    id="edit-time-modal"
+    class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-sl-primary/50 backdrop-blur-[2px]"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="edit-time-modal-title"
+  >
+    <div id="edit-time-backdrop" class="absolute inset-0"></div>
+    <div class="relative z-10 w-full max-w-md bg-white rounded-2xl border border-sl-line shadow-2xl p-5 sm:p-6">
+      <div class="flex items-start justify-between gap-3 mb-4">
+        <div class="min-w-0">
+          <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">Manager Time Adjustment</p>
+          <h3 id="edit-time-modal-title" class="text-lg font-extrabold text-sl-primary truncate">Edit Shift</h3>
+        </div>
+        <button
+          type="button"
+          id="edit-time-close"
+          aria-label="Close shift editor"
+          class="min-h-[44px] min-w-[44px] rounded-full bg-sl-canvas border border-sl-line flex items-center justify-center text-sl-primary font-extrabold text-lg cursor-pointer shrink-0"
+        >
+          ×
+        </button>
+      </div>
+
+      <div id="edit-time-msg" role="alert" aria-live="assertive" class="hidden mb-3 p-2.5 rounded-xl text-xs font-bold"></div>
+
+      <form id="edit-time-form" class="space-y-3">
+        <input type="hidden" id="edit-time-id" name="timeLogId" />
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label for="edit-time-date" class="block text-xs font-bold text-sl-muted mb-1">Shift Date *</label>
+            <input id="edit-time-date" name="shiftDate" type="date" required class="sl-input text-xs" />
+          </div>
+          <div>
+            <label for="edit-time-classroom" class="block text-xs font-bold text-sl-muted mb-1">Classroom *</label>
+            <select id="edit-time-classroom" name="classroom" required class="sl-input text-xs">
+              {classroomOptions.map((room) => (
+                <option value={room}>{room}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label for="edit-time-in" class="block text-xs font-bold text-sl-muted mb-1">Clock In *</label>
+            <input id="edit-time-in" name="clockInTime" type="time" required class="sl-input text-xs" />
+          </div>
+          <div>
+            <label for="edit-time-out" class="block text-xs font-bold text-sl-muted mb-1">Clock Out</label>
+            <input id="edit-time-out" name="clockOutTime" type="time" class="sl-input text-xs" />
+          </div>
+        </div>
+
+        <label class="flex items-center gap-2 text-xs font-semibold text-sl-ink cursor-pointer">
+          <input id="edit-time-overnight" name="overnight" type="checkbox" class="h-4 w-4 accent-sl-primary" />
+          Ends next day (overnight shift)
+        </label>
+
+        <div>
+          <label for="edit-time-notes" class="block text-xs font-bold text-sl-muted mb-1">Notes / Handoff Notes</label>
+          <input id="edit-time-notes" name="handoffNotes" maxlength="500" class="sl-input text-xs" />
+        </div>
+
+        <div class="flex flex-col sm:flex-row gap-2 pt-2">
+          <button type="button" id="btn-modal-clockout-now" class="hidden sl-btn-sun text-xs py-2.5 flex-1">
+            ⚡ Clock Out Now
+          </button>
+          <button type="submit" id="btn-modal-save" class="sl-btn-primary text-xs py-2.5 flex-1">
+            Save Changes
+          </button>
+          <button type="button" id="btn-modal-cancel" class="sl-btn-outline text-xs py-2.5">
+            Cancel
+          </button>
+        </div>
       </form>
-    </section>
+    </div>
   </div>
 
   <script>
+    const timeclockRoot = document.getElementById('timeclock');
+    const tenantTz = timeclockRoot?.getAttribute('data-timezone') || 'America/New_York';
+
+    function currentTime24InZone(tz: string): string {
+      const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: tz,
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      }).formatToParts(new Date());
+      const rawH = Number(parts.find((p) => p.type === 'hour')?.value ?? '0');
+      const h = rawH === 24 ? 0 : rawH;
+      const m = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
+      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    }
+
+    function formatMins(mins: number): string {
+      const safe = Math.max(0, Math.round(mins));
+      const h = Math.floor(safe / 60);
+      const m = safe % 60;
+      return h === 0 ? `${m}m` : `${h}h ${String(m).padStart(2, '0')}m`;
+    }
+
+    function setBanner(el: HTMLElement | null, text: string, isError: boolean) {
+      if (!el) return;
+      el.textContent = text;
+      el.className = isError
+        ? 'mb-3 p-2.5 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900'
+        : 'mb-3 p-2.5 rounded-xl text-xs font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+      el.classList.remove('hidden');
+    }
+
+    // --- Manager Log Staff Hours Form ---
+    const empSel = document.getElementById('time-log-employee') as HTMLSelectElement | null;
+    const roomSel = document.getElementById('time-log-classroom') as HTMLSelectElement | null;
+    const dateInput = document.getElementById('time-log-date') as HTMLInputElement | null;
+    const inInput = document.getElementById('time-log-in') as HTMLInputElement | null;
+    const outInput = document.getElementById('time-log-out') as HTMLInputElement | null;
+    const overnightCheck = document.getElementById('time-log-overnight') as HTMLInputElement | null;
+    const notesInput = document.getElementById('time-log-notes') as HTMLInputElement | null;
+    const prelimWarn = document.getElementById('time-log-prelim-warn');
+    const durationBox = document.getElementById('time-log-duration');
+    const timeLogMsg = document.getElementById('time-log-msg');
+
+    function syncSelectedEmployee() {
+      const opt = empSel?.selectedOptions[0];
+      if (!opt || !opt.value) {
+        prelimWarn?.classList.add('hidden');
+        return;
+      }
+      const room = opt.getAttribute('data-classroom') || '';
+      const prelimOk = opt.getAttribute('data-prelim') === 'true';
+      if (room && roomSel) {
+        const hasOption = Array.from(roomSel.options).some((o) => o.value === room);
+        if (!hasOption) {
+          const added = document.createElement('option');
+          added.value = room;
+          added.textContent = room;
+          roomSel.appendChild(added);
+        }
+        roomSel.value = room;
+      }
+      prelimWarn?.classList.toggle('hidden', prelimOk);
+    }
+
+    function updateDurationPreview() {
+      if (!durationBox) return;
+      const inVal = inInput?.value || '';
+      const outVal = outInput?.value || '';
+      const overnight = Boolean(overnightCheck?.checked);
+      if (!outVal) {
+        durationBox.textContent = 'Active shift (no clock-out yet)';
+        durationBox.className = 'p-2.5 rounded-xl bg-white border border-sl-line text-xs font-bold text-sl-primary tabular-nums';
+        return;
+      }
+      if (!inVal) {
+        durationBox.textContent = 'Enter a clock-in time to calculate duration.';
+        durationBox.className = 'p-2.5 rounded-xl bg-white border border-sl-line text-xs font-semibold text-sl-muted tabular-nums';
+        return;
+      }
+      const [ih, im] = inVal.split(':').map(Number);
+      const [oh, om] = outVal.split(':').map(Number);
+      const startM = ih * 60 + im;
+      const endM = oh * 60 + om + (overnight ? 24 * 60 : 0);
+      const diff = endM - startM;
+      if (diff <= 0) {
+        durationBox.textContent = 'Clock-out must be after clock-in (check "Ends next day" for overnight shifts).';
+        durationBox.className = 'p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-red-900 tabular-nums';
+        return;
+      }
+      if (diff > 24 * 60) {
+        durationBox.textContent = 'A single shift cannot exceed 24 hours.';
+        durationBox.className = 'p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-red-900 tabular-nums';
+        return;
+      }
+      durationBox.textContent = `Shift duration: ${formatMins(diff)} (${(diff / 60).toFixed(2)} hrs)`;
+      durationBox.className = 'p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-900 tabular-nums';
+    }
+
+    empSel?.addEventListener('change', syncSelectedEmployee);
+    inInput?.addEventListener('input', updateDurationPreview);
+    outInput?.addEventListener('input', updateDurationPreview);
+    overnightCheck?.addEventListener('change', updateDurationPreview);
+    updateDurationPreview();
+
+    document.getElementById('btn-in-now')?.addEventListener('click', () => {
+      if (inInput) {
+        inInput.value = currentTime24InZone(tenantTz);
+        updateDurationPreview();
+      }
+    });
+    document.getElementById('btn-out-now')?.addEventListener('click', () => {
+      if (outInput) {
+        outInput.value = currentTime24InZone(tenantTz);
+        updateDurationPreview();
+      }
+    });
+
+    // Quick "Log Hours" buttons from the Team Roster
+    document.querySelectorAll<HTMLButtonElement>('[data-quick-log-employee]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const empId = btn.getAttribute('data-quick-log-employee');
+        if (!empId || !empSel) return;
+        empSel.value = empId;
+        syncSelectedEmployee();
+        timeclockRoot?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        setTimeout(() => inInput?.focus(), 350);
+      });
+    });
+
+    document.getElementById('time-log-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const saveBtn = document.getElementById('btn-save-time-log') as HTMLButtonElement | null;
+      if (!empSel?.value) {
+        setBanner(timeLogMsg, 'Please select an employee.', true);
+        return;
+      }
+      if (saveBtn) saveBtn.disabled = true;
+      try {
+        const res = await fetch('/api/staff/time-logs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            employeeId: empSel.value,
+            classroom: roomSel?.value || '',
+            shiftDate: dateInput?.value || '',
+            clockInTime: inInput?.value || '',
+            clockOutTime: outInput?.value || '',
+            overnight: Boolean(overnightCheck?.checked),
+            handoffNotes: notesInput?.value || '',
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as { error?: string; totalMinutes?: number; clockOutAt?: string | null };
+        if (res.ok) {
+          const msgText = data.clockOutAt
+            ? `Saved ${formatMins(data.totalMinutes || 0)} (${((data.totalMinutes || 0) / 60).toFixed(2)} hrs)! Reloading…`
+            : 'Staff clocked in! Updating live ratios…';
+          setBanner(timeLogMsg, msgText, false);
+          setTimeout(() => location.reload(), 650);
+        } else {
+          setBanner(timeLogMsg, data.error || 'Could not save staff hours.', true);
+          if (saveBtn) saveBtn.disabled = false;
+        }
+      } catch {
+        setBanner(timeLogMsg, 'Network error saving staff hours.', true);
+        if (saveBtn) saveBtn.disabled = false;
+      }
+    });
+
+    document.getElementById('btn-clock-in-now')?.addEventListener('click', async () => {
+      const btn = document.getElementById('btn-clock-in-now') as HTMLButtonElement | null;
+      if (!empSel?.value) {
+        setBanner(timeLogMsg, 'Please select an employee first.', true);
+        empSel?.focus();
+        return;
+      }
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch('/api/staff/time-logs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            employeeId: empSel.value,
+            classroom: roomSel?.value || '',
+            clockInNow: true,
+            handoffNotes: notesInput?.value || '',
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (res.ok) {
+          setBanner(timeLogMsg, 'Clocked in now! Updating live ratios…', false);
+          setTimeout(() => location.reload(), 650);
+        } else {
+          setBanner(timeLogMsg, data.error || 'Could not clock employee in.', true);
+          if (btn) btn.disabled = false;
+        }
+      } catch {
+        setBanner(timeLogMsg, 'Network error clocking employee in.', true);
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    // --- Client-Side Filters & Live Summary ---
+    const filterEmp = document.getElementById('time-filter-employee') as HTMLSelectElement | null;
+    const filterAllBtn = document.getElementById('time-filter-all');
+    const filterOpenBtn = document.getElementById('time-filter-open');
+    const summaryBadge = document.getElementById('time-summary-badge');
+    const filterEmpty = document.getElementById('time-filter-empty');
+    let openOnly = false;
+
+    function applyTimeFilters() {
+      const empId = filterEmp?.value || '';
+      const allRows = document.querySelectorAll<HTMLElement>('[data-time-row]');
+      let count = 0;
+      let totalMins = 0;
+      let activeCount = 0;
+
+      allRows.forEach((row) => {
+        const matchEmp = !empId || row.getAttribute('data-employee-id') === empId;
+        const isOpen = row.getAttribute('data-is-open') === 'true';
+        const matchStatus = !openOnly || isOpen;
+        const visible = matchEmp && matchStatus;
+        row.classList.toggle('hidden', !visible);
+        if (visible && row.getAttribute('data-summary-row') === 'true') {
+          count += 1;
+          if (isOpen) activeCount += 1;
+          else totalMins += Number(row.getAttribute('data-minutes') || '0');
+        }
+      });
+
+      filterEmpty?.classList.toggle('hidden', count > 0);
+      if (summaryBadge) {
+        const base = `${count} shift(s) · ${formatMins(totalMins)} (${(totalMins / 60).toFixed(2)} hrs)`;
+        summaryBadge.textContent = activeCount > 0 ? `${base} · ${activeCount} active` : base;
+      }
+
+      if (filterAllBtn && filterOpenBtn) {
+        filterAllBtn.setAttribute('aria-pressed', openOnly ? 'false' : 'true');
+        filterOpenBtn.setAttribute('aria-pressed', openOnly ? 'true' : 'false');
+        filterAllBtn.className = openOnly
+          ? 'px-3 py-1.5 text-xs font-bold rounded-lg text-sl-muted hover:text-sl-primary cursor-pointer min-h-[36px]'
+          : 'px-3 py-1.5 text-xs font-bold rounded-lg bg-white text-sl-primary shadow-xs cursor-pointer min-h-[36px]';
+        filterOpenBtn.className = openOnly
+          ? 'px-3 py-1.5 text-xs font-bold rounded-lg bg-white text-sl-primary shadow-xs cursor-pointer min-h-[36px]'
+          : 'px-3 py-1.5 text-xs font-bold rounded-lg text-sl-muted hover:text-sl-primary cursor-pointer min-h-[36px]';
+      }
+    }
+
+    filterEmp?.addEventListener('change', applyTimeFilters);
+    filterAllBtn?.addEventListener('click', () => {
+      openOnly = false;
+      applyTimeFilters();
+    });
+    filterOpenBtn?.addEventListener('click', () => {
+      openOnly = true;
+      applyTimeFilters();
+    });
+
+    // --- Delete Time Log ---
+    const listMsg = document.getElementById('time-list-msg');
+    document.querySelectorAll<HTMLButtonElement>('[data-delete-time-log]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.getAttribute('data-delete-time-log');
+        const empName = btn.getAttribute('data-employee-name') || 'this employee';
+        const shiftDate = btn.getAttribute('data-shift-date') || '';
+        if (!id) return;
+        if (!window.confirm(`Delete shift entry for ${empName} on ${shiftDate}? This cannot be undone.`)) {
+          return;
+        }
+        btn.disabled = true;
+        try {
+          const res = await fetch('/api/staff/time-logs', {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ timeLogId: id }),
+          });
+          const data = (await res.json().catch(() => ({}))) as { error?: string };
+          if (res.ok) {
+            setBanner(listMsg, 'Shift entry deleted. Reloading…', false);
+            setTimeout(() => location.reload(), 450);
+          } else {
+            btn.disabled = false;
+            setBanner(listMsg, data.error || 'Could not delete shift entry.', true);
+          }
+        } catch {
+          btn.disabled = false;
+          setBanner(listMsg, 'Network error deleting shift entry.', true);
+        }
+      });
+    });
+
+    // --- Accessible Edit / Clock-Out Modal ---
+    const modal = document.getElementById('edit-time-modal');
+    const modalTitle = document.getElementById('edit-time-modal-title');
+    const modalMsg = document.getElementById('edit-time-msg');
+    const modalId = document.getElementById('edit-time-id') as HTMLInputElement | null;
+    const modalDate = document.getElementById('edit-time-date') as HTMLInputElement | null;
+    const modalRoom = document.getElementById('edit-time-classroom') as HTMLSelectElement | null;
+    const modalIn = document.getElementById('edit-time-in') as HTMLInputElement | null;
+    const modalOut = document.getElementById('edit-time-out') as HTMLInputElement | null;
+    const modalOvernight = document.getElementById('edit-time-overnight') as HTMLInputElement | null;
+    const modalNotes = document.getElementById('edit-time-notes') as HTMLInputElement | null;
+    const modalClockOutNowBtn = document.getElementById('btn-modal-clockout-now');
+    let lastModalTrigger: HTMLElement | null = null;
+
+    function openEditModal(trigger: HTMLElement) {
+      lastModalTrigger = trigger;
+      const mode = trigger.getAttribute('data-open-time-modal') || 'edit';
+      const empName = trigger.getAttribute('data-employee-name') || 'Staff Member';
+      const isOpen = trigger.getAttribute('data-is-open') === 'true';
+      const room = trigger.getAttribute('data-classroom') || '';
+
+      if (modalTitle) {
+        modalTitle.textContent = mode === 'clockout' ? `Clock Out — ${empName}` : `Edit Shift — ${empName}`;
+      }
+      if (modalMsg) modalMsg.classList.add('hidden');
+      if (modalId) modalId.value = trigger.getAttribute('data-log-id') || '';
+      if (modalDate) modalDate.value = trigger.getAttribute('data-shift-date') || '';
+      if (modalRoom && room) {
+        const hasOpt = Array.from(modalRoom.options).some((o) => o.value === room);
+        if (!hasOpt) {
+          const added = document.createElement('option');
+          added.value = room;
+          added.textContent = room;
+          modalRoom.appendChild(added);
+        }
+        modalRoom.value = room;
+      }
+      if (modalIn) modalIn.value = trigger.getAttribute('data-clock-in-24') || '';
+      if (modalOut) {
+        modalOut.value =
+          mode === 'clockout'
+            ? currentTime24InZone(tenantTz)
+            : trigger.getAttribute('data-clock-out-24') || '';
+      }
+      if (modalOvernight) modalOvernight.checked = trigger.getAttribute('data-overnight') === 'true';
+      if (modalNotes) modalNotes.value = trigger.getAttribute('data-notes') || '';
+      modalClockOutNowBtn?.classList.toggle('hidden', !isOpen);
+
+      modal?.classList.remove('hidden');
+      document.body.style.overflow = 'hidden';
+      requestAnimationFrame(() => (mode === 'clockout' ? modalOut : modalIn)?.focus());
+    }
+
+    function closeEditModal() {
+      modal?.classList.add('hidden');
+      document.body.style.overflow = '';
+      lastModalTrigger?.focus();
+      lastModalTrigger = null;
+    }
+
+    document.querySelectorAll<HTMLButtonElement>('[data-open-time-modal]').forEach((btn) => {
+      btn.addEventListener('click', () => openEditModal(btn));
+    });
+    document.getElementById('edit-time-close')?.addEventListener('click', closeEditModal);
+    document.getElementById('edit-time-backdrop')?.addEventListener('click', closeEditModal);
+    document.getElementById('btn-modal-cancel')?.addEventListener('click', closeEditModal);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && modal && !modal.classList.contains('hidden')) {
+        e.preventDefault();
+        closeEditModal();
+      }
+    });
+
+    modalClockOutNowBtn?.addEventListener('click', async () => {
+      const timeLogId = modalId?.value || '';
+      if (!timeLogId) return;
+      (modalClockOutNowBtn as HTMLButtonElement).disabled = true;
+      try {
+        const res = await fetch('/api/staff/time-logs', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            timeLogId,
+            clockOutNow: true,
+            handoffNotes: modalNotes?.value ?? '',
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as { error?: string; totalMinutes?: number };
+        if (res.ok) {
+          setBanner(modalMsg, `Clocked out (${formatMins(data.totalMinutes || 0)})! Reloading…`, false);
+          setTimeout(() => location.reload(), 550);
+        } else {
+          setBanner(modalMsg, data.error || 'Could not clock out shift.', true);
+          (modalClockOutNowBtn as HTMLButtonElement).disabled = false;
+        }
+      } catch {
+        setBanner(modalMsg, 'Network error clocking out shift.', true);
+        (modalClockOutNowBtn as HTMLButtonElement).disabled = false;
+      }
+    });
+
+    document.getElementById('edit-time-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const saveBtn = document.getElementById('btn-modal-save') as HTMLButtonElement | null;
+      if (saveBtn) saveBtn.disabled = true;
+      try {
+        const res = await fetch('/api/staff/time-logs', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            timeLogId: modalId?.value || '',
+            shiftDate: modalDate?.value || '',
+            classroom: modalRoom?.value || '',
+            clockInTime: modalIn?.value || '',
+            clockOutTime: modalOut?.value ?? '',
+            overnight: Boolean(modalOvernight?.checked),
+            handoffNotes: modalNotes?.value ?? '',
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (res.ok) {
+          setBanner(modalMsg, 'Shift updated! Reloading…', false);
+          setTimeout(() => location.reload(), 550);
+        } else {
+          setBanner(modalMsg, data.error || 'Could not update shift.', true);
+          if (saveBtn) saveBtn.disabled = false;
+        }
+      } catch {
+        setBanner(modalMsg, 'Network error updating shift.', true);
+        if (saveBtn) saveBtn.disabled = false;
+      }
+    });
+
+    // --- Compliance & Onboarding Forms ---
     document.getElementById('compliance-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const form = e.target as HTMLFormElement;

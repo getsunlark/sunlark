@@ -98,6 +98,15 @@ describe('D1 SQLite Migration Chain', () => {
     expect(envColNames.has('kiosk_sign_code_hash')).toBe(true);
     expect(envColNames.has('kiosk_sign_code_expires_at')).toBe(true);
 
+    const timeLogCols = db
+      .query("PRAGMA table_info('employee_time_logs')")
+      .all() as Array<{ name: string }>;
+    const timeLogColNames = new Set(timeLogCols.map((c) => c.name));
+    expect(timeLogColNames.has('source')).toBe(true);
+    expect(timeLogColNames.has('logged_by')).toBe(true);
+    expect(timeLogColNames.has('updated_by')).toBe(true);
+    expect(timeLogColNames.has('updated_at')).toBe(true);
+
     db.close();
   });
 });
