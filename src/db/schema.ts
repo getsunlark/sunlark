@@ -395,6 +395,10 @@ export const employeeTimeLogs = sqliteTable(
     classroom: text('classroom').notNull(),
     handoffNotes: text('handoff_notes'),
     totalMinutes: integer('total_minutes').notNull().default(0),
+    source: text('source', { enum: ['kiosk', 'manual'] }).notNull().default('kiosk'),
+    loggedBy: text('logged_by'),
+    updatedBy: text('updated_by'),
+    updatedAt: text('updated_at'),
   },
   (t) => [index('idx_time_org_date').on(t.organizationId, t.shiftDate)]
 );

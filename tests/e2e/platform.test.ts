@@ -803,6 +803,104 @@ describe('Sunlark — Full-Stack Multi-Tenant E2E & Security Suite', () => {
       photoDataUrl: 'data:image/png;base64,VGhpcyBpcyBub3QgYSBQTkcgZmlsZSBhdCBhbGw=',
     });
     expect(spoofedPhoto.status).toBe(400);
+
+    // Manager Staff Hours Logging (/api/staff/time-logs) — CRUD, audit trail, RBAC & tenant isolation
+    const manualShift = await t1.json<{
+      ok: boolean;
+      id: string;
+      source: string;
+      loggedBy: string;
+      totalMinutes: number;
+    }>('/api/staff/time-logs', {
+      employeeId: staffId,
+      classroom: 'Infants',
+      shiftDate: '2026-11-20',
+      clockInTime: '08:00',
+      clockOutTime: '16:30',
+      handoffNotes: 'Logged by manager — tablet assistance',
+    });
+    expect(manualShift.status).toBe(200);
+    expect(manualShift.data.source).toBe('manual');
+    expect(manualShift.data.loggedBy).toBe('Hannah Reed');
+    expect(manualShift.data.totalMinutes).toBe(510);
+
+    // Manager clocks in unapproved staff (should succeed with open shift) & duplicate open shift returns 409
+    const clockInNowRes = await t1.json<{ ok: boolean; id: string; clockOutAt: string | null }>('/api/staff/time-logs', {
+      employeeId: unapprovedStaffId,
+      classroom: 'Toddlers',
+      clockInNow: true,
+    });
+    expect(clockInNowRes.status).toBe(200);
+    expect(clockInNowRes.data.clockOutAt).toBeNull();
+
+    const dupOpenRes = await t1.json('/api/staff/time-logs', {
+      employeeId: unapprovedStaffId,
+      classroom: 'Toddlers',
+      clockInNow: true,
+    });
+    expect(dupOpenRes.status).toBe(409);
+
+    // Manager clocks out the active shift
+    const clockOutNowRes = await t1.json<{ ok: boolean; clockOutAt: string; updatedBy: string }>(
+      '/api/staff/time-logs',
+      {
+        timeLogId: clockInNowRes.data.id,
+        clockOutNow: true,
+      },
+      'PATCH'
+    );
+    expect(clockOutNowRes.status).toBe(200);
+    expect(clockOutNowRes.data.clockOutAt).toBeTruthy();
+    expect(clockOutNowRes.data.updatedBy).toBe('Hannah Reed');
+
+    // Manager edits the manual shift's times
+    const editShiftRes = await t1.json<{ ok: boolean; totalMinutes: number; updatedBy: string }>(
+      '/api/staff/time-logs',
+      {
+        timeLogId: manualShift.data.id,
+        clockInTime: '08:00',
+        clockOutTime: '17:00',
+        handoffNotes: 'Adjusted end time to 5:00 PM',
+      },
+      'PATCH'
+    );
+    expect(editShiftRes.status).toBe(200);
+    expect(editShiftRes.data.totalMinutes).toBe(540);
+    expect(editShiftRes.data.updatedBy).toBe('Hannah Reed');
+
+    // /staff page renders manager hours form & logged entry; payroll CSV includes audit metadata
+    const staffPageHtml = await (await t1.req('/staff')).text();
+    expect(staffPageHtml).toContain('Log Staff Hours');
+    expect(staffPageHtml).toContain('Adjusted end time to 5:00 PM');
+
+    const payrollCsv = await (await t1.req('/api/staff/export-payroll')).text();
+    expect(payrollCsv).toContain('Source,Logged / Edited By');
+    expect(payrollCsv).toContain('"manual"');
+    expect(payrollCsv).toContain('Hannah Reed');
+
+    // Cross-tenant isolation: Tenant 2 gets 404 editing or deleting Tenant 1's shift
+    expect(
+      (await t2.json('/api/staff/time-logs', { timeLogId: manualShift.data.id, clockOutTime: '15:00' }, 'PATCH')).status
+    ).toBe(404);
+    expect((await t2.json('/api/staff/time-logs', { timeLogId: manualShift.data.id }, 'DELETE')).status).toBe(404);
+
+    // RBAC: staff and parent roles get 403 on all /api/staff/time-logs methods
+    for (const restrictedClient of [staffClient, parentClient]) {
+      expect((await restrictedClient.req('/api/staff/time-logs')).status).toBe(403);
+      expect(
+        (await restrictedClient.json('/api/staff/time-logs', { employeeId: staffId, classroom: 'Infants', clockInNow: true })).status
+      ).toBe(403);
+      expect(
+        (await restrictedClient.json('/api/staff/time-logs', { timeLogId: manualShift.data.id, clockOutNow: true }, 'PATCH')).status
+      ).toBe(403);
+      expect(
+        (await restrictedClient.json('/api/staff/time-logs', { timeLogId: manualShift.data.id }, 'DELETE')).status
+      ).toBe(403);
+    }
+
+    // Director deletes the test shift cleanly
+    const delShiftRes = await t1.json<{ ok: boolean }>('/api/staff/time-logs', { timeLogId: manualShift.data.id }, 'DELETE');
+    expect(delShiftRes.status).toBe(200);
   });
 
   it('extracts enrollment documents, enforces 422 Parent E-Signature activation gate, and verifies signed certificates', async () => {

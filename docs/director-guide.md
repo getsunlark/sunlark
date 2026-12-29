@@ -43,6 +43,7 @@ Open the Dashboard each morning to monitor real-time safety and finances:
 
 ## 5. Staff Onboarding, State Compliance & Timeclock (`/staff`)
 * **Onboard Staff:** Add new hires with role, classroom, hourly rate, 4-digit Kiosk PIN, OPR ID, and clearances. **Safety Guard:** Employees without **State Preliminary Approval** checked are blocked from clocking in on the front-desk tablet.
+* **Manager Staff Hours Logging & Corrections (`#timeclock`):** Site managers (`owner`/`admin`) can log completed shifts, clock staff in/out directly from the web portal (including staff who need help with the front-desk kiosk tablet), filter by employee or active shifts, and edit or delete entries with full audit tracking (`source = manual`, `Logged by` / `Edited by`). All manager entries update live classroom ratios immediately and appear with audit columns in the Payroll Hours CSV.
 * **Immutable State Compliance Log:** Record BCI/FBI checks, OPR verifications, CPR/First Aid renewals, TB/MMR/Tdap verifications, Annual EPRP reviews, and Handbook acknowledgments. Every entry records who verified it, effective date, expiration date, and notes.
 * **Exports:**
   * **↓ State Inspection Compliance CSV** (`/api/staff/export-compliance`) — ready for Ohio DCY licensing visits.
