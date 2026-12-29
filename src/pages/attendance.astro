@@ -8,14 +8,17 @@ import {
   childIncidentLogs,
   children,
   dailyCareLogs,
+  families,
   familyMessages,
   safetyDrills,
 } from '@/db/schema';
 import { createScopedDb, normalizeScopedRole } from '@/db/scoped';
+import { computeAttendanceDurationMinutes } from '@/lib/attendance-time';
 import { computeComplianceReadiness, resolveTenantCompliance } from '@/lib/compliance';
 import { getKinderBridgeStatus } from '@/lib/kinderbridge';
 import { renderSignatureSvgPaths } from '@/lib/enrollment-esign';
 import { formatTime12h, todayIsoDate } from '@/lib/rules';
+import { formatDuration, formatHoursDecimal, formatTime24h, isOvernightShift } from '@/lib/staff-time';
 
 const org = Astro.locals.organization!;
 const settings = Astro.locals.tenantSettings;
@@ -32,7 +35,7 @@ const scoped = createScopedDb(getWorkerEnv(Astro.locals).DB, {
 const kbStatus = getKinderBridgeStatus(getWorkerEnv(Astro.locals) as unknown as Record<string, string>);
 const today = todayIsoDate(timeZone);
 
-const [logs, orgChildren, incidents, careLogs, allPickups, recentDrills, recentMessages] = await Promise.all([
+const [logs, orgChildren, orgFamilies, incidents, careLogs, allPickups, recentDrills, recentMessages] = await Promise.all([
   scoped
     .read('attendance_logs')
     .select({ log: attendanceLogs, child: children })
@@ -46,6 +49,9 @@ const [logs, orgChildren, incidents, careLogs, allPickups, recentDrills, recentM
     .select()
     .from(children)
     .where(scoped.orgScope(children)),
+  isDirector
+    ? scoped.read('families').select({ id: families.id, primaryGuardianName: families.primaryGuardianName }).from(families).where(scoped.orgScope(families))
+    : Promise.resolve([]),
   scoped
     .read('child_incident_logs')
     .select({ incident: childIncidentLogs, child: children })
@@ -84,6 +90,12 @@ const [logs, orgChildren, incidents, careLogs, allPickups, recentDrills, recentM
 ]);
 
 const activeChildren = orgChildren.filter((c) => c.status === 'active');
+const familyGuardianById = new Map(orgFamilies.map((f) => [f.id, f.primaryGuardianName]));
+const openLogCount = logs.filter(({ log }) => !log.absentType && !log.checkOutAt).length;
+const totalAttMinutes = logs.reduce(
+  (sum, { log }) => sum + (log.absentType ? 0 : computeAttendanceDurationMinutes(log.checkInAt, log.checkOutAt)),
+  0
+);
 const pickupsByChild = new Map<string, typeof allPickups>();
 for (const p of allPickups) {
   const list = pickupsByChild.get(p.childId) ?? [];
@@ -271,32 +283,184 @@ const careCategoryLabels: Record<string, string> = {
     )
   )}
 
+  <!-- Manager Scholar Hours & Manual Check-In (Director Only) -->
+  {isDirector && (
+    <section
+      id="manual-attendance"
+      data-today={today}
+      data-timezone={timeZone}
+      class="sl-card p-4 sm:p-6 mb-6 scroll-mt-20 border border-sl-line bg-gradient-to-r from-white to-sl-canvas/60"
+    >
+      <div class="flex flex-wrap items-start justify-between gap-3 mb-4">
+        <div class="min-w-0">
+          <p class="text-[11px] font-extrabold uppercase tracking-wider text-sl-accent">
+            Forgotten PIN / Kiosk Recovery · Feeds Ratios &amp; Billing
+          </p>
+          <h2 class="text-lg font-extrabold text-sl-primary mt-0.5">
+            Log Scholar Hours / Manual Check-In
+          </h2>
+          <p class="text-xs text-sl-muted mt-0.5 max-w-3xl">
+            Record missed sign-ins or full day hours when a family forgets to use the front-desk kiosk or their PIN. Leave Pick-Up Time blank to keep the scholar checked in for live ratios.
+          </p>
+        </div>
+        <div id="att-duration-preview" class="text-xs font-extrabold px-3 py-1.5 rounded-full bg-white border border-sl-line text-sl-primary tabular-nums">
+          Open check-in (or set Pick-Up Time)
+        </div>
+      </div>
+
+      <div id="att-manual-msg" role="status" aria-live="polite" class="hidden mb-3 p-3 rounded-xl text-xs font-bold"></div>
+
+      <form id="manual-attendance-form" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+        <div>
+          <label for="ma-child" class="block text-xs font-bold text-sl-muted mb-1">Scholar *</label>
+          <select id="ma-child" name="childId" required class="sl-input text-sm bg-white">
+            {activeChildren.length === 0 ? (
+              <option value="">No active scholars enrolled</option>
+            ) : (
+              activeChildren.map((c) => (
+                <option value={c.id} data-guardian={familyGuardianById.get(c.familyId) ?? ''}>
+                  {c.fullLegalName} ({c.classroom})
+                </option>
+              ))
+            )}
+          </select>
+        </div>
+        <div>
+          <label for="ma-date" class="block text-xs font-bold text-sl-muted mb-1">Service Date *</label>
+          <input id="ma-date" name="serviceDate" type="date" value={today} required class="sl-input bg-white" />
+        </div>
+        <div>
+          <label for="ma-in" class="block text-xs font-bold text-sl-muted mb-1">Drop-Off Time *</label>
+          <input id="ma-in" name="checkInTime" type="time" value="08:00" required class="sl-input bg-white" />
+        </div>
+        <div>
+          <label for="ma-out" class="block text-xs font-bold text-sl-muted mb-1">Pick-Up Time (optional)</label>
+          <input id="ma-out" name="checkOutTime" type="time" class="sl-input bg-white" />
+        </div>
+        <div>
+          <label for="ma-drop-by" class="block text-xs font-bold text-sl-muted mb-1">Dropped Off By</label>
+          <input id="ma-drop-by" name="dropOffBy" maxlength="120" class="sl-input bg-white" placeholder="Parent / Guardian name" />
+        </div>
+        <div>
+          <label for="ma-pick-by" class="block text-xs font-bold text-sl-muted mb-1">Picked Up By</label>
+          <input id="ma-pick-by" name="pickUpBy" maxlength="120" class="sl-input bg-white" placeholder="Same as drop-off if blank" />
+        </div>
+        <div>
+          <label for="ma-notes" class="block text-xs font-bold text-sl-muted mb-1">Reason / Notes</label>
+          <input id="ma-notes" name="notes" maxlength="500" class="sl-input bg-white" placeholder="e.g., Parent forgot kiosk PIN" />
+        </div>
+        <div class="flex items-center gap-2 min-h-[44px]">
+          <label class="flex items-center gap-2 text-xs font-bold text-sl-ink cursor-pointer">
+            <input id="ma-overnight" name="overnight" type="checkbox" class="h-4 w-4 accent-sl-primary" />
+            Ends next day
+          </label>
+        </div>
+        <div class="sm:col-span-2 lg:col-span-4 flex flex-wrap gap-2 pt-1">
+          <button type="submit" disabled={activeChildren.length === 0} class="sl-btn-primary text-sm px-5 py-2.5">
+            Save Scholar Hours
+          </button>
+          <button
+            type="button"
+            id="btn-ma-checkin-now"
+            disabled={activeChildren.length === 0}
+            class="sl-btn-outline text-sm px-4 py-2.5"
+          >
+            ⚡ Check In Now
+          </button>
+        </div>
+      </form>
+    </section>
+  )}
+
   <!-- Attendance Register + DCY 01299 Incident Log -->
   <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
     <section class="sl-card p-4 sm:p-5 lg:col-span-2">
-      <h2 class="text-base font-extrabold text-sl-primary mb-4">Minute-Level Attendance Log</h2>
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
+        <h2 class="text-base font-extrabold text-sl-primary">Minute-Level Attendance Log</h2>
+        <div
+          id="att-summary-badge"
+          class="text-xs font-bold px-3 py-1.5 rounded-xl bg-sl-canvas border border-sl-line text-sl-primary tabular-nums shrink-0"
+        >
+          {logs.length} entr{logs.length === 1 ? 'y' : 'ies'} · {formatDuration(totalAttMinutes)} ({formatHoursDecimal(totalAttMinutes)} hrs){openLogCount > 0 ? ` · ${openLogCount} in building` : ''}
+        </div>
+      </div>
+
+      {logs.length > 0 && (
+        <div class="flex flex-col sm:flex-row sm:items-center gap-2 mb-4 pb-3 border-b border-sl-line">
+          <select id="att-filter-child" aria-label="Filter attendance by scholar" class="sl-input text-xs sm:max-w-[240px]">
+            <option value="">All Scholars ({activeChildren.length})</option>
+            {orgChildren.map((c) => (
+              <option value={c.id}>{c.fullLegalName}</option>
+            ))}
+          </select>
+          <div class="inline-flex rounded-xl border border-sl-line bg-sl-canvas p-0.5 self-start">
+            <button
+              type="button"
+              id="att-filter-all"
+              aria-pressed="true"
+              class="px-3 py-1.5 text-xs font-bold rounded-lg bg-white text-sl-primary shadow-xs cursor-pointer min-h-[36px]"
+            >
+              All Entries
+            </button>
+            <button
+              type="button"
+              id="att-filter-open"
+              aria-pressed="false"
+              class="px-3 py-1.5 text-xs font-bold rounded-lg text-sl-muted hover:text-sl-primary cursor-pointer min-h-[36px]"
+            >
+              In Building Only ({openLogCount})
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div id="att-list-msg" class="hidden mb-3 p-2.5 rounded-xl text-xs font-bold"></div>
+
       {logs.length === 0 ? (
         <p class="text-xs text-sl-muted py-6 text-center">
           {pack.subsidy.kinderConnectEnabled
-            ? 'No attendance logged yet. Pair a front-desk tablet or import KinderConnect CSV.'
-            : 'No attendance logged yet. Pair a front-desk tablet to start tracking attendance.'}
+            ? 'No attendance logged yet. Pair a front-desk tablet, log hours above, or import KinderConnect CSV.'
+            : 'No attendance logged yet. Pair a front-desk tablet or log hours above.'}
         </p>
       ) : (
         <>
+          <p id="att-filter-empty" class="hidden text-xs text-sl-muted py-6 text-center">
+            No attendance records match your current filter.
+          </p>
+
           <!-- Mobile Attendance Cards -->
           <div class="md:hidden space-y-2.5">
             {logs.map(({ log, child }) => {
               const inSig = log.checkInSignatureJson ? renderSignatureSvgPaths(log.checkInSignatureJson) : null;
               const outSig = log.checkOutSignatureJson ? renderSignatureSvgPaths(log.checkOutSignatureJson) : null;
+              const isOpen = !log.absentType && !log.checkOutAt;
+              const isManual = log.source === 'manual';
+              const durMins = log.absentType ? 0 : computeAttendanceDurationMinutes(log.checkInAt, log.checkOutAt);
+              const checkIn24 = formatTime24h(log.checkInAt, timeZone);
+              const checkOut24 = formatTime24h(log.checkOutAt, timeZone);
+              const overnight = isOvernightShift(log.serviceDate, log.checkOutAt, timeZone);
               return (
-                <div class="sl-mobile-card text-xs">
+                <div
+                  class="sl-mobile-card text-xs"
+                  data-att-row="mobile"
+                  data-child-id={child.id}
+                  data-is-open={isOpen ? 'true' : 'false'}
+                  data-minutes={String(durMins)}
+                >
                   <div class="flex items-start justify-between gap-2">
                     <div class="min-w-0">
                       <div class="font-extrabold text-sm text-sl-primary">{child.fullLegalName}</div>
                       <div class="text-[11px] text-sl-muted">{log.serviceDate} · {child.classroom}</div>
                     </div>
-                    <span class="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-sl-line text-sl-muted">
-                      {log.source === 'kinderconnect_csv' ? 'KinderConnect' : log.source}
+                    <span
+                      class:list={[
+                        'shrink-0 text-[10px] font-extrabold px-2 py-0.5 rounded-full border uppercase',
+                        isManual
+                          ? 'bg-sl-toddler text-sl-ink border-amber-300'
+                          : 'bg-white text-sl-muted border-sl-line',
+                      ]}
+                    >
+                      {log.source === 'kinderconnect_csv' ? 'KinderConnect' : isManual ? 'Manager' : log.source}
                     </span>
                   </div>
                   <div class="mt-2 pt-2 border-t border-sl-line/80 flex flex-wrap items-center justify-between gap-2">
@@ -306,8 +470,16 @@ const careCategoryLabels: Record<string, string> = {
                       ) : (
                         <>
                           <div>
-                            <strong>{formatTime12h(log.checkInAt)}</strong> →{' '}
-                            {log.checkOutAt ? <strong>{formatTime12h(log.checkOutAt)}</strong> : <span class="text-emerald-700 font-bold">In Building</span>}
+                            <strong>{formatTime12h(log.checkInAt, timeZone)}</strong> →{' '}
+                            {log.checkOutAt ? (
+                              <>
+                                <strong>{formatTime12h(log.checkOutAt, timeZone)}</strong>
+                                {overnight && <span class="ml-1 text-[10px] font-bold text-sl-accent">(+1d)</span>}
+                                <span class="ml-1.5 text-[11px] font-bold text-sl-primary tabular-nums">({formatDuration(durMins)})</span>
+                              </>
+                            ) : (
+                              <span class="text-emerald-700 font-bold">In Building</span>
+                            )}
                           </div>
                           {(log.dropOffBy || log.pickUpBy) && (
                             <div class="text-[11px] text-sl-muted">
@@ -357,6 +529,64 @@ const careCategoryLabels: Record<string, string> = {
                       )}
                     </div>
                   </div>
+                  {(log.loggedBy || log.updatedBy || (isManual && log.notes)) && (
+                    <div class="mt-1.5 text-[11px] text-sl-muted space-y-0.5">
+                      {isManual && log.notes && <p class="text-sl-ink">{log.notes}</p>}
+                      {log.loggedBy && <div>Logged by <strong class="text-sl-ink">{log.loggedBy}</strong></div>}
+                      {log.updatedBy && <div>Edited by <strong class="text-sl-ink">{log.updatedBy}</strong></div>}
+                    </div>
+                  )}
+                  {isDirector && (
+                    <div class="mt-2.5 pt-2 border-t border-sl-line/80 flex flex-wrap gap-2">
+                      {isOpen && (
+                        <button
+                          type="button"
+                          data-open-att-modal="checkout"
+                          data-log-id={log.id}
+                          data-child-name={child.fullLegalName}
+                          data-service-date={log.serviceDate}
+                          data-check-in-24={checkIn24}
+                          data-check-out-24={checkOut24}
+                          data-overnight="false"
+                          data-drop-by={log.dropOffBy ?? ''}
+                          data-pick-by={log.pickUpBy ?? ''}
+                          data-notes={log.notes ?? ''}
+                          data-is-open="true"
+                          class="sl-btn-primary text-xs py-2 px-3 min-h-[40px] flex-1"
+                        >
+                          Check Out
+                        </button>
+                      )}
+                      {!log.absentType && (
+                        <button
+                          type="button"
+                          data-open-att-modal="edit"
+                          data-log-id={log.id}
+                          data-child-name={child.fullLegalName}
+                          data-service-date={log.serviceDate}
+                          data-check-in-24={checkIn24}
+                          data-check-out-24={checkOut24}
+                          data-overnight={overnight ? 'true' : 'false'}
+                          data-drop-by={log.dropOffBy ?? ''}
+                          data-pick-by={log.pickUpBy ?? ''}
+                          data-notes={log.notes ?? ''}
+                          data-is-open={isOpen ? 'true' : 'false'}
+                          class="sl-btn-outline text-xs py-2 px-3 min-h-[40px] flex-1"
+                        >
+                          Edit
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        data-delete-att-log={log.id}
+                        data-child-name={child.fullLegalName}
+                        data-service-date={log.serviceDate}
+                        class="inline-flex items-center justify-center rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-bold text-red-700 hover:bg-red-50 min-h-[40px] cursor-pointer"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -373,25 +603,47 @@ const careCategoryLabels: Record<string, string> = {
                   <th class="pb-2 font-bold">Out</th>
                   <th class="pb-2 font-bold">Policy</th>
                   <th class="pb-2 font-bold">Source</th>
+                  {isDirector && <th class="pb-2 font-bold text-right">Actions</th>}
                 </tr>
               </thead>
               <tbody class="divide-y divide-sl-line/60">
                 {logs.map(({ log, child }) => {
                   const inSig = log.checkInSignatureJson ? renderSignatureSvgPaths(log.checkInSignatureJson) : null;
                   const outSig = log.checkOutSignatureJson ? renderSignatureSvgPaths(log.checkOutSignatureJson) : null;
+                  const isOpen = !log.absentType && !log.checkOutAt;
+                  const isManual = log.source === 'manual';
+                  const durMins = log.absentType ? 0 : computeAttendanceDurationMinutes(log.checkInAt, log.checkOutAt);
+                  const checkIn24 = formatTime24h(log.checkInAt, timeZone);
+                  const checkOut24 = formatTime24h(log.checkOutAt, timeZone);
+                  const overnight = isOvernightShift(log.serviceDate, log.checkOutAt, timeZone);
                   return (
-                    <tr>
-                      <td class="py-3 font-semibold text-sl-ink whitespace-nowrap">{log.serviceDate}</td>
+                    <tr
+                      data-att-row="desktop"
+                      data-child-id={child.id}
+                      data-is-open={isOpen ? 'true' : 'false'}
+                      data-minutes={String(durMins)}
+                    >
+                      <td class="py-3 font-semibold text-sl-ink whitespace-nowrap">
+                        <div>{log.serviceDate}</div>
+                        {!log.absentType && log.checkOutAt && (
+                          <div class="text-[11px] font-bold text-sl-primary tabular-nums">{formatDuration(durMins)}</div>
+                        )}
+                      </td>
                       <td class="py-3 font-bold text-sl-primary">
                         {child.fullLegalName}
                         <div class="text-[11px] font-normal text-sl-muted">{child.classroom}</div>
+                        {isManual && log.notes && (
+                          <div class="text-[11px] font-normal text-sl-ink max-w-[200px] truncate" title={log.notes}>
+                            {log.notes}
+                          </div>
+                        )}
                       </td>
                       <td class="py-3">
                         {log.absentType ? (
                           <span class="text-amber-700 font-bold uppercase text-xs">{log.absentType}</span>
                         ) : (
                           <div class="space-y-1">
-                            <div>{formatTime12h(log.checkInAt)}</div>
+                            <div>{formatTime12h(log.checkInAt, timeZone)}</div>
                             {log.dropOffBy && <div class="text-[11px] text-sl-muted">{log.dropOffBy}</div>}
                             {inSig && (
                               <svg
@@ -411,7 +663,10 @@ const careCategoryLabels: Record<string, string> = {
                       <td class="py-3">
                         {log.checkOutAt ? (
                           <div class="space-y-1">
-                            <div>{formatTime12h(log.checkOutAt)}</div>
+                            <div>
+                              {formatTime12h(log.checkOutAt, timeZone)}
+                              {overnight && <span class="ml-1 text-[10px] font-bold text-sl-accent">(+1d)</span>}
+                            </div>
                             {log.pickUpBy && <div class="text-[11px] text-sl-muted">{log.pickUpBy}</div>}
                             {outSig && (
                               <svg
@@ -442,10 +697,76 @@ const careCategoryLabels: Record<string, string> = {
                         )}
                       </td>
                       <td class="py-3">
-                        <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sl-canvas border border-sl-line text-sl-muted">
-                          {log.source === 'kinderconnect_csv' ? 'KinderConnect' : log.source}
+                        <span
+                          class:list={[
+                            'text-[11px] font-extrabold px-2 py-0.5 rounded-full border',
+                            isManual
+                              ? 'bg-sl-toddler text-sl-ink border-amber-300'
+                              : 'bg-sl-canvas border-sl-line text-sl-muted',
+                          ]}
+                        >
+                          {log.source === 'kinderconnect_csv' ? 'KinderConnect' : isManual ? 'Manager' : log.source}
                         </span>
+                        {log.loggedBy && (
+                          <div class="text-[10px] text-sl-muted mt-0.5">By {log.loggedBy}</div>
+                        )}
+                        {log.updatedBy && (
+                          <div class="text-[10px] text-sl-muted">Ed: {log.updatedBy}</div>
+                        )}
                       </td>
+                      {isDirector && (
+                        <td class="py-3 text-right whitespace-nowrap">
+                          <div class="inline-flex items-center gap-1">
+                            {isOpen && (
+                              <button
+                                type="button"
+                                data-open-att-modal="checkout"
+                                data-log-id={log.id}
+                                data-child-name={child.fullLegalName}
+                                data-service-date={log.serviceDate}
+                                data-check-in-24={checkIn24}
+                                data-check-out-24={checkOut24}
+                                data-overnight="false"
+                                data-drop-by={log.dropOffBy ?? ''}
+                                data-pick-by={log.pickUpBy ?? ''}
+                                data-notes={log.notes ?? ''}
+                                data-is-open="true"
+                                class="text-[11px] font-bold px-2 py-1 rounded-lg bg-sl-primary text-white hover:opacity-90 cursor-pointer"
+                              >
+                                Out
+                              </button>
+                            )}
+                            {!log.absentType && (
+                              <button
+                                type="button"
+                                data-open-att-modal="edit"
+                                data-log-id={log.id}
+                                data-child-name={child.fullLegalName}
+                                data-service-date={log.serviceDate}
+                                data-check-in-24={checkIn24}
+                                data-check-out-24={checkOut24}
+                                data-overnight={overnight ? 'true' : 'false'}
+                                data-drop-by={log.dropOffBy ?? ''}
+                                data-pick-by={log.pickUpBy ?? ''}
+                                data-notes={log.notes ?? ''}
+                                data-is-open={isOpen ? 'true' : 'false'}
+                                class="text-[11px] font-bold px-2 py-1 rounded-lg border border-sl-line bg-white text-sl-primary hover:bg-sl-canvas cursor-pointer"
+                              >
+                                Edit
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              data-delete-att-log={log.id}
+                              data-child-name={child.fullLegalName}
+                              data-service-date={log.serviceDate}
+                              class="text-[11px] font-bold px-2 py-1 rounded-lg border border-red-200 bg-white text-red-700 hover:bg-red-50 cursor-pointer"
+                            >
+                              Del
+                            </button>
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -1311,5 +1632,338 @@ const careCategoryLabels: Record<string, string> = {
         msgEl.classList.remove('hidden');
       }
     });
+
+    // Manager Scholar Hours / Attendance Filter & Modal
+    const maChildSel = document.getElementById('ma-child') as HTMLSelectElement | null;
+    const maInInput = document.getElementById('ma-in') as HTMLInputElement | null;
+    const maOutInput = document.getElementById('ma-out') as HTMLInputElement | null;
+    const maOvernightInput = document.getElementById('ma-overnight') as HTMLInputElement | null;
+    const maDropByInput = document.getElementById('ma-drop-by') as HTMLInputElement | null;
+    const maDurPreview = document.getElementById('att-duration-preview');
+    const maMsg = document.getElementById('att-manual-msg');
+
+    function syncMaGuardian() {
+      if (!maChildSel || !maDropByInput) return;
+      const guardian = maChildSel.options[maChildSel.selectedIndex]?.getAttribute('data-guardian') || '';
+      maDropByInput.placeholder = guardian || 'Parent / Guardian name';
+    }
+
+    function updateMaDurationPreview() {
+      if (!maDurPreview || !maInInput || !maOutInput) return;
+      const tIn = maInInput.value;
+      const tOut = maOutInput.value;
+      if (!tIn || !tOut) {
+        maDurPreview.textContent = 'Open check-in (or set Pick-Up Time)';
+        return;
+      }
+      const [ih, im] = tIn.split(':').map(Number);
+      const [oh, om] = tOut.split(':').map(Number);
+      let mins = oh * 60 + om - (ih * 60 + im);
+      if (maOvernightInput?.checked) mins += 24 * 60;
+      if (mins <= 0) {
+        maDurPreview.textContent = 'Pick-Up must be after Drop-Off';
+        return;
+      }
+      const h = Math.floor(mins / 60);
+      const m = mins % 60;
+      maDurPreview.textContent = `Duration: ${h > 0 ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m`} (${(mins / 60).toFixed(2)} hrs)`;
+    }
+
+    syncMaGuardian();
+    updateMaDurationPreview();
+    maChildSel?.addEventListener('change', syncMaGuardian);
+    maInInput?.addEventListener('input', updateMaDurationPreview);
+    maOutInput?.addEventListener('input', updateMaDurationPreview);
+    maOvernightInput?.addEventListener('change', updateMaDurationPreview);
+
+    function showAttBanner(el: HTMLElement | null, text: string, isError: boolean) {
+      if (!el) return;
+      el.textContent = text;
+      el.className = isError
+        ? 'mb-3 p-3 rounded-xl text-xs font-bold bg-red-50 border border-red-200 text-red-900'
+        : 'mb-3 p-3 rounded-xl text-xs font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+      el.classList.remove('hidden');
+    }
+
+    document.getElementById('manual-attendance-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target as HTMLFormElement);
+      const res = await fetch('/api/attendance/logs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          childId: fd.get('childId'),
+          serviceDate: fd.get('serviceDate'),
+          checkInTime: fd.get('checkInTime'),
+          checkOutTime: fd.get('checkOutTime') || undefined,
+          overnight: fd.get('overnight') === 'on',
+          dropOffBy: fd.get('dropOffBy') || undefined,
+          pickUpBy: fd.get('pickUpBy') || undefined,
+          notes: fd.get('notes') || undefined,
+        }),
+      });
+      const d = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; lateMinutes?: number; lateFeeApplied?: boolean };
+      if (res.ok && d.ok) {
+        const lateNote = d.lateFeeApplied ? ` (Late pickup flagged: ${d.lateMinutes ?? 0}m)` : '';
+        showAttBanner(maMsg, `Scholar attendance saved${lateNote}! Reloading...`, false);
+        setTimeout(() => location.reload(), 700);
+      } else {
+        showAttBanner(maMsg, d.error || 'Failed to save scholar attendance.', true);
+      }
+    });
+
+    document.getElementById('btn-ma-checkin-now')?.addEventListener('click', async () => {
+      if (!maChildSel?.value) return;
+      const form = document.getElementById('manual-attendance-form') as HTMLFormElement | null;
+      const fd = form ? new FormData(form) : new FormData();
+      const res = await fetch('/api/attendance/logs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          childId: maChildSel.value,
+          checkInNow: true,
+          dropOffBy: fd.get('dropOffBy') || undefined,
+          notes: fd.get('notes') || undefined,
+        }),
+      });
+      const d = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (res.ok && d.ok) {
+        showAttBanner(maMsg, 'Scholar checked in now! Reloading...', false);
+        setTimeout(() => location.reload(), 600);
+      } else {
+        showAttBanner(maMsg, d.error || 'Could not check in scholar.', true);
+      }
+    });
+
+    // Client-side Attendance Register Filtering
+    const attFilterChild = document.getElementById('att-filter-child') as HTMLSelectElement | null;
+    const attFilterAllBtn = document.getElementById('att-filter-all');
+    const attFilterOpenBtn = document.getElementById('att-filter-open');
+    const attFilterEmpty = document.getElementById('att-filter-empty');
+    const attSummaryBadge = document.getElementById('att-summary-badge');
+    let attOpenOnly = false;
+
+    function applyAttFilters() {
+      const childFilter = attFilterChild?.value || '';
+      const desktopRows = Array.from(document.querySelectorAll<HTMLElement>('[data-att-row="desktop"]'));
+      const mobileRows = Array.from(document.querySelectorAll<HTMLElement>('[data-att-row="mobile"]'));
+      let visibleCount = 0;
+      let visibleOpen = 0;
+      let visibleMins = 0;
+
+      const updateList = (rows: HTMLElement[], countStats: boolean) => {
+        for (const row of rows) {
+          const matchChild = !childFilter || row.dataset.childId === childFilter;
+          const isOpen = row.dataset.isOpen === 'true';
+          const matchOpen = !attOpenOnly || isOpen;
+          const show = matchChild && matchOpen;
+          row.classList.toggle('hidden', !show);
+          if (show && countStats) {
+            visibleCount += 1;
+            if (isOpen) visibleOpen += 1;
+            visibleMins += Number(row.dataset.minutes || '0');
+          }
+        }
+      };
+
+      updateList(desktopRows, true);
+      updateList(mobileRows, desktopRows.length === 0);
+
+      if (attFilterEmpty) attFilterEmpty.classList.toggle('hidden', visibleCount > 0);
+      if (attSummaryBadge) {
+        const h = Math.floor(visibleMins / 60);
+        const m = visibleMins % 60;
+        const dur = h > 0 ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m`;
+        attSummaryBadge.textContent = `${visibleCount} entr${visibleCount === 1 ? 'y' : 'ies'} · ${dur} (${(visibleMins / 60).toFixed(2)} hrs)${visibleOpen > 0 ? ` · ${visibleOpen} in building` : ''}`;
+      }
+      if (attFilterAllBtn && attFilterOpenBtn) {
+        attFilterAllBtn.setAttribute('aria-pressed', String(!attOpenOnly));
+        attFilterOpenBtn.setAttribute('aria-pressed', String(attOpenOnly));
+        attFilterAllBtn.className = !attOpenOnly
+          ? 'px-3 py-1.5 text-xs font-bold rounded-lg bg-white text-sl-primary shadow-xs cursor-pointer min-h-[36px]'
+          : 'px-3 py-1.5 text-xs font-bold rounded-lg text-sl-muted hover:text-sl-primary cursor-pointer min-h-[36px]';
+        attFilterOpenBtn.className = attOpenOnly
+          ? 'px-3 py-1.5 text-xs font-bold rounded-lg bg-white text-sl-primary shadow-xs cursor-pointer min-h-[36px]'
+          : 'px-3 py-1.5 text-xs font-bold rounded-lg text-sl-muted hover:text-sl-primary cursor-pointer min-h-[36px]';
+      }
+    }
+
+    attFilterChild?.addEventListener('change', applyAttFilters);
+    attFilterAllBtn?.addEventListener('click', () => {
+      attOpenOnly = false;
+      applyAttFilters();
+    });
+    attFilterOpenBtn?.addEventListener('click', () => {
+      attOpenOnly = true;
+      applyAttFilters();
+    });
+
+    // Manager Edit / Check-Out Modal
+    const attModal = document.getElementById('att-edit-modal');
+    const attModalTitle = document.getElementById('att-modal-title');
+    const attModalMsg = document.getElementById('att-modal-msg');
+    const attModalLogId = document.getElementById('att-modal-log-id') as HTMLInputElement | null;
+    const attModalDate = document.getElementById('att-modal-date') as HTMLInputElement | null;
+    const attModalIn = document.getElementById('att-modal-in') as HTMLInputElement | null;
+    const attModalOut = document.getElementById('att-modal-out') as HTMLInputElement | null;
+    const attModalOvernight = document.getElementById('att-modal-overnight') as HTMLInputElement | null;
+    const attModalDropBy = document.getElementById('att-modal-drop-by') as HTMLInputElement | null;
+    const attModalPickBy = document.getElementById('att-modal-pick-by') as HTMLInputElement | null;
+    const attModalNotes = document.getElementById('att-modal-notes') as HTMLInputElement | null;
+    const attModalCheckoutNowBtn = document.getElementById('att-modal-checkout-now');
+    const attListMsg = document.getElementById('att-list-msg');
+
+    function closeAttModal() {
+      attModal?.classList.add('hidden');
+      attModalMsg?.classList.add('hidden');
+    }
+
+    document.querySelectorAll<HTMLButtonElement>('[data-open-att-modal]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.openAttModal || 'edit';
+        const isOpen = btn.dataset.isOpen === 'true';
+        if (attModalTitle) {
+          attModalTitle.textContent =
+            mode === 'checkout'
+              ? `Check Out — ${btn.dataset.childName || 'Scholar'}`
+              : `Edit Attendance — ${btn.dataset.childName || 'Scholar'}`;
+        }
+        if (attModalLogId) attModalLogId.value = btn.dataset.logId || '';
+        if (attModalDate) attModalDate.value = btn.dataset.serviceDate || '';
+        if (attModalIn) attModalIn.value = btn.dataset.checkIn24 || '';
+        if (attModalOut) attModalOut.value = btn.dataset.checkOut24 || '';
+        if (attModalOvernight) attModalOvernight.checked = btn.dataset.overnight === 'true';
+        if (attModalDropBy) attModalDropBy.value = btn.dataset.dropBy || '';
+        if (attModalPickBy) attModalPickBy.value = btn.dataset.pickBy || '';
+        if (attModalNotes) attModalNotes.value = btn.dataset.notes || '';
+        attModalCheckoutNowBtn?.classList.toggle('hidden', !isOpen);
+        attModalMsg?.classList.add('hidden');
+        attModal?.classList.remove('hidden');
+      });
+    });
+
+    document.getElementById('att-modal-close')?.addEventListener('click', closeAttModal);
+    document.getElementById('att-modal-cancel')?.addEventListener('click', closeAttModal);
+
+    attModalCheckoutNowBtn?.addEventListener('click', async () => {
+      if (!attModalLogId?.value) return;
+      const res = await fetch('/api/attendance/logs', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          logId: attModalLogId.value,
+          checkOutNow: true,
+          pickUpBy: attModalPickBy?.value || undefined,
+          notes: attModalNotes?.value ?? undefined,
+        }),
+      });
+      const d = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (res.ok && d.ok) {
+        location.reload();
+      } else {
+        showAttBanner(attModalMsg, d.error || 'Could not check out scholar.', true);
+      }
+    });
+
+    document.getElementById('att-edit-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!attModalLogId?.value) return;
+      const res = await fetch('/api/attendance/logs', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          logId: attModalLogId.value,
+          serviceDate: attModalDate?.value || undefined,
+          checkInTime: attModalIn?.value || undefined,
+          checkOutTime: attModalOut?.value ? attModalOut.value : null,
+          overnight: Boolean(attModalOvernight?.checked),
+          dropOffBy: attModalDropBy?.value ?? undefined,
+          pickUpBy: attModalPickBy?.value ?? undefined,
+          notes: attModalNotes?.value ?? undefined,
+        }),
+      });
+      const d = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (res.ok && d.ok) {
+        location.reload();
+      } else {
+        showAttBanner(attModalMsg, d.error || 'Failed to update attendance.', true);
+      }
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('[data-delete-att-log]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const logId = btn.dataset.deleteAttLog;
+        if (!logId) return;
+        const label = `${btn.dataset.childName || 'this scholar'} (${btn.dataset.serviceDate || ''})`;
+        if (!window.confirm(`Delete attendance record for ${label}?`)) return;
+        const res = await fetch('/api/attendance/logs', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ logId }),
+        });
+        const d = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+        if (res.ok && d.ok) {
+          location.reload();
+        } else {
+          showAttBanner(attListMsg, d.error || 'Failed to delete attendance record.', true);
+        }
+      });
+    });
   </script>
+
+  {isDirector && (
+    <div id="att-edit-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="att-modal-title">
+      <div class="sl-card w-full max-w-lg p-5 sm:p-6 bg-white shadow-xl">
+        <div class="flex items-start justify-between gap-3 mb-3">
+          <h3 id="att-modal-title" class="text-lg font-extrabold text-sl-primary">Edit Attendance</h3>
+          <button id="att-modal-close" type="button" class="text-sl-muted hover:text-sl-primary font-bold text-lg leading-none px-1 cursor-pointer" aria-label="Close modal">×</button>
+        </div>
+        <div id="att-modal-msg" class="hidden mb-3 p-2.5 rounded-xl text-xs font-bold"></div>
+        <form id="att-edit-form" class="space-y-3">
+          <input id="att-modal-log-id" type="hidden" />
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label for="att-modal-date" class="block text-xs font-bold text-sl-muted mb-1">Service Date</label>
+              <input id="att-modal-date" type="date" required class="sl-input" />
+            </div>
+            <div class="flex items-end pb-2">
+              <label class="flex items-center gap-2 text-xs font-bold text-sl-ink cursor-pointer">
+                <input id="att-modal-overnight" type="checkbox" class="h-4 w-4 accent-sl-primary" />
+                Ends next day
+              </label>
+            </div>
+            <div>
+              <label for="att-modal-in" class="block text-xs font-bold text-sl-muted mb-1">Drop-Off Time</label>
+              <input id="att-modal-in" type="time" required class="sl-input" />
+            </div>
+            <div>
+              <label for="att-modal-out" class="block text-xs font-bold text-sl-muted mb-1">Pick-Up Time (blank = open)</label>
+              <input id="att-modal-out" type="time" class="sl-input" />
+            </div>
+            <div>
+              <label for="att-modal-drop-by" class="block text-xs font-bold text-sl-muted mb-1">Dropped Off By</label>
+              <input id="att-modal-drop-by" type="text" maxlength="120" class="sl-input" />
+            </div>
+            <div>
+              <label for="att-modal-pick-by" class="block text-xs font-bold text-sl-muted mb-1">Picked Up By</label>
+              <input id="att-modal-pick-by" type="text" maxlength="120" class="sl-input" />
+            </div>
+          </div>
+          <div>
+            <label for="att-modal-notes" class="block text-xs font-bold text-sl-muted mb-1">Notes</label>
+            <input id="att-modal-notes" type="text" maxlength="500" class="sl-input" />
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-sl-line">
+            <button id="att-modal-checkout-now" type="button" class="hidden sl-btn-sun text-xs px-4 py-2">
+              ⚡ Check Out Now
+            </button>
+            <div class="flex items-center gap-2 ml-auto">
+              <button id="att-modal-cancel" type="button" class="sl-btn-outline text-xs px-4 py-2">Cancel</button>
+              <button type="submit" class="sl-btn-primary text-xs px-4 py-2">Save Changes</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  )}
 </AppLayout>

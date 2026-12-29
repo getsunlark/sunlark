@@ -90,6 +90,9 @@ describe('D1 SQLite Migration Chain', () => {
     expect(attColNames.has('check_in_device_id')).toBe(true);
     expect(attColNames.has('check_out_signature_json')).toBe(true);
     expect(attColNames.has('check_out_device_id')).toBe(true);
+    expect(attColNames.has('logged_by')).toBe(true);
+    expect(attColNames.has('updated_by')).toBe(true);
+    expect(attColNames.has('updated_at')).toBe(true);
 
     const envCols = db
       .query("PRAGMA table_info('enrollment_envelopes')")
