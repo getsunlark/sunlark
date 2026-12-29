@@ -23,6 +23,7 @@ Open the Dashboard each morning to monitor real-time safety and finances:
 ---
 
 ## 3. Attendance, Ohio KinderConnect & DCY 01299 Incidents (`/attendance`)
+* **Manager Scholar Hours Logging & Corrections (`#manual-attendance`):** Site managers (`owner`/`admin`) can check scholars in right now or log/edit/delete attendance hours when a parent forgets to use the front-desk kiosk or their PIN, with full audit tracking (`source = manual`, `Logged by` / `Edited by`). Entries immediately update live classroom ratios, late-pickup policy checks, and weekly/drop-in billing.
 * **Minute-Level Register:** Displays every sign-in and sign-out from both the Front Desk Kiosk and Ohio KinderConnect, flagging late pickups (`$50` fee) and 60+ minute strikes (`1/2` = written warning, `2/2` = disenrollment review).
 * **Ohio KinderConnect CSV Import (Zero Double-Entry):**
   1. PFCC voucher parents sign in/out on Ohio's free **KinderSign** tablet or **KinderSmart** QR.

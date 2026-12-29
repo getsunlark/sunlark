@@ -283,6 +283,9 @@ export const attendanceLogs = sqliteTable(
     late60MinStrike: integer('late_60_min_strike', { mode: 'boolean' }).notNull().default(false),
     absentType: text('absent_type', { enum: ['absent', 'pd_day'] }),
     notes: text('notes'),
+    loggedBy: text('logged_by'),
+    updatedBy: text('updated_by'),
+    updatedAt: text('updated_at'),
   },
   (t) => [
     index('idx_att_org_date').on(t.organizationId, t.serviceDate),
