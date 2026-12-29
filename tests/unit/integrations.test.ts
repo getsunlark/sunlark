@@ -21,6 +21,10 @@ const MIGRATION_0017 = readFileSync(
   resolve(process.cwd(), 'migrations/0017_tuition_pay_links_and_integrations.sql'),
   'utf8'
 );
+const MIGRATION_0021 = readFileSync(
+  resolve(process.cwd(), 'migrations/0021_stripe_connect.sql'),
+  'utf8'
+);
 
 function createTestD1(): { d1: D1Database; sqlite: DatabaseSync } {
   const sqlite = new DatabaseSync(':memory:');
@@ -31,6 +35,7 @@ function createTestD1(): { d1: D1Database; sqlite: DatabaseSync } {
     INSERT INTO organization (id, name, slug, created_at) VALUES ('org_2', 'Center Two', 'center-two', 1700000000000);
   `);
   sqlite.exec(MIGRATION_0017);
+  sqlite.exec(MIGRATION_0021);
 
   function makePrepared(sql: string, bound: unknown[] = []) {
     return {

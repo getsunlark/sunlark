@@ -19,6 +19,7 @@ const PUBLIC_EXACT = new Set([
   '/auth/magic-link',
   '/api/health',
   '/api/webhooks/stripe',
+  '/api/webhooks/stripe-connect',
   '/api/webhooks/tuition-stripe',
   '/privacy',
   '/terms',

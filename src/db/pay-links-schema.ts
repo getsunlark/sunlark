@@ -3,7 +3,7 @@ import { families, invoices, organization } from './schema';
 
 // ============================================================================
 // PER-TENANT ENCRYPTED INTEGRATIONS & TUITION STRIPE PAY LINKS
-// Matches migrations/0017_tuition_pay_links_and_integrations.sql
+// Matches migrations/0017_tuition_pay_links_and_integrations.sql + 0021_stripe_connect.sql
 // ============================================================================
 
 export const tenantIntegrations = sqliteTable('tenant_integrations', {
@@ -16,6 +16,11 @@ export const tenantIntegrations = sqliteTable('tenant_integrations', {
   twilioAccountSidEnc: text('twilio_account_sid_enc'),
   twilioAuthTokenEnc: text('twilio_auth_token_enc'),
   twilioFromNumber: text('twilio_from_number'),
+  stripeConnectAccountId: text('stripe_connect_account_id'),
+  stripeConnectChargesEnabled: integer('stripe_connect_charges_enabled').notNull().default(0),
+  stripeConnectPayoutsEnabled: integer('stripe_connect_payouts_enabled').notNull().default(0),
+  stripeConnectDetailsSubmitted: integer('stripe_connect_details_submitted').notNull().default(0),
+  stripeConnectOnboardedAt: text('stripe_connect_onboarded_at'),
   updatedAt: text('updated_at').notNull(),
 });
 
