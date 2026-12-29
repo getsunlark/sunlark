@@ -517,3 +517,92 @@ export function simulateFamilyInvoice(input: SimulateInvoiceInput): SimulatedInv
     monthlyEstimateCents: Math.round(totalCents * 4.33),
   };
 }
+
+export interface ExistingInvoiceLike {
+  id: string;
+  familyId: string;
+  periodStart: string;
+  periodEnd: string;
+  billingType: string;
+  status: string;
+  notes?: string | null;
+}
+
+export interface ExistingInvoiceItemLike {
+  invoiceId: string;
+  childId: string | null;
+  description: string;
+  accountCode: string;
+}
+
+export function isWeeklyTuitionItem(
+  item: Pick<ExistingInvoiceItemLike, 'accountCode' | 'description'>
+): boolean {
+  return item.accountCode === '4000' && item.description.startsWith('Weekly ');
+}
+
+export function isDropInHourlyItem(
+  item: Pick<ExistingInvoiceItemLike, 'accountCode' | 'description'>
+): boolean {
+  return item.accountCode === '4000' && item.description.startsWith('Drop-In Hourly Care');
+}
+
+export function hasWeeklyTuitionBilledForChild(input: {
+  childId: string;
+  familyId: string;
+  periodStart: string;
+  periodEnd: string;
+  existingInvoices: readonly ExistingInvoiceLike[];
+  existingItems: readonly ExistingInvoiceItemLike[];
+}): boolean {
+  const overlappingIds = new Set(
+    input.existingInvoices
+      .filter(
+        (inv) =>
+          inv.familyId === input.familyId &&
+          inv.status !== 'void' &&
+          inv.periodStart <= input.periodEnd &&
+          inv.periodEnd >= input.periodStart
+      )
+      .map((inv) => inv.id)
+  );
+  if (overlappingIds.size === 0) return false;
+  return input.existingItems.some(
+    (item) =>
+      overlappingIds.has(item.invoiceId) &&
+      item.childId === input.childId &&
+      isWeeklyTuitionItem(item)
+  );
+}
+
+export function hasPfccCopayBilledForFamily(input: {
+  familyId: string;
+  periodStart: string;
+  periodEnd: string;
+  existingInvoices: readonly ExistingInvoiceLike[];
+}): boolean {
+  return input.existingInvoices.some(
+    (inv) =>
+      inv.familyId === input.familyId &&
+      inv.status !== 'void' &&
+      inv.billingType === 'pfcc_copay' &&
+      inv.periodStart <= input.periodEnd &&
+      inv.periodEnd >= input.periodStart
+  );
+}
+
+export function hasWeeklyRunInvoiceForFamily(input: {
+  familyId: string;
+  periodStart: string;
+  existingInvoices: readonly ExistingInvoiceLike[];
+}): boolean {
+  return input.existingInvoices.some(
+    (inv) =>
+      inv.familyId === input.familyId &&
+      inv.status !== 'void' &&
+      inv.periodStart === input.periodStart &&
+      (Boolean(inv.notes?.includes('weekly billing run')) ||
+        Boolean(inv.notes?.includes('drop-in hourly billing run')) ||
+        inv.status === 'waived')
+  );
+}

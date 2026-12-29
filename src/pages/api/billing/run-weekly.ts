@@ -12,7 +12,14 @@ import {
   schoolBreakPeriods,
 } from '@/db/schema';
 import { postJournalEntry, receivableAccountForBillingType, revenueAccountForBillingType } from '@/lib/accounting';
-import { computeChildPeriodCharges, type ChildBillingPlan } from '@/lib/billing-calc';
+import {
+  computeChildPeriodCharges,
+  hasPfccCopayBilledForFamily,
+  hasWeeklyRunInvoiceForFamily,
+  hasWeeklyTuitionBilledForChild,
+  resolveChildBillingPlan,
+  type ChildBillingPlan,
+} from '@/lib/billing-calc';
 import {
   buildBillingRateConfig,
   isValidIsoDate,
@@ -55,12 +62,13 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
     const { periodStart, periodEnd, dueDate, schoolAgeRateMode } = parsed.data;
     const db = getDb(getWorkerEnv(locals).DB);
-    const [activeFamilies, existingInvoices, breakPeriods] = await Promise.all([
+    const [activeFamilies, existingInvoices, existingItems, breakPeriods] = await Promise.all([
       db
         .select()
         .from(families)
         .where(and(eq(families.organizationId, orgId), eq(families.status, 'active'))),
       db.select().from(invoices).where(eq(invoices.organizationId, orgId)),
+      db.select().from(invoiceItems).where(eq(invoiceItems.organizationId, orgId)),
       db
         .select()
         .from(schoolBreakPeriods)
@@ -89,10 +97,18 @@ export const POST: APIRoute = async ({ request, locals }) => {
     let schoolAgeChildrenBilled = 0;
 
     for (const fam of activeFamilies) {
-      const dup = existingInvoices.find((i) => i.familyId === fam.id && i.periodStart === periodStart);
-      if (dup) {
-        skipped++;
-        continue;
+      if (fam.paymentSource === 'pfcc') {
+        if (
+          hasPfccCopayBilledForFamily({
+            familyId: fam.id,
+            periodStart,
+            periodEnd,
+            existingInvoices,
+          })
+        ) {
+          skipped++;
+          continue;
+        }
       }
 
       const famChildren = await db
@@ -101,6 +117,28 @@ export const POST: APIRoute = async ({ request, locals }) => {
         .where(and(eq(children.organizationId, orgId), eq(children.familyId, fam.id), eq(children.status, 'active')));
 
       if (famChildren.length === 0) continue;
+
+      if (
+        fam.paymentSource === 'private_pay' &&
+        hasWeeklyRunInvoiceForFamily({ familyId: fam.id, periodStart, existingInvoices })
+      ) {
+        const hasUnbilledWeeklyChild = famChildren.some(
+          (child) =>
+            resolveChildBillingPlan(child.billingPlan, fam.billingFrequency) === 'weekly' &&
+            !hasWeeklyTuitionBilledForChild({
+              childId: child.id,
+              familyId: fam.id,
+              periodStart,
+              periodEnd,
+              existingInvoices,
+              existingItems,
+            })
+        );
+        if (!hasUnbilledWeeklyChild) {
+          skipped++;
+          continue;
+        }
+      }
 
       const itemsToCreate: Array<{
         childId: string | null;
@@ -114,9 +152,26 @@ export const POST: APIRoute = async ({ request, locals }) => {
       let totalAttendedLogs = 0;
       let lateFeeOccurrences = 0;
       let invoiceHasBreakSchoolAge = false;
+      let skippedAlreadyBilledChild = false;
       const privatePlanKinds = new Set<ChildBillingPlan>();
 
       for (const child of famChildren) {
+        if (
+          fam.paymentSource === 'private_pay' &&
+          resolveChildBillingPlan(child.billingPlan, fam.billingFrequency) === 'weekly' &&
+          hasWeeklyTuitionBilledForChild({
+            childId: child.id,
+            familyId: fam.id,
+            periodStart,
+            periodEnd,
+            existingInvoices,
+            existingItems,
+          })
+        ) {
+          skippedAlreadyBilledChild = true;
+          continue;
+        }
+
         const logs = await db
           .select()
           .from(attendanceLogs)
@@ -234,7 +289,10 @@ export const POST: APIRoute = async ({ request, locals }) => {
         .reduce((s, i) => s + i.amountCents, 0);
       const totalCents = subtotalCents + feesCents;
 
-      if (totalCents <= 0) continue;
+      if (totalCents <= 0) {
+        if (skippedAlreadyBilledChild) skipped++;
+        continue;
+      }
 
       const billingType =
         fam.paymentSource === 'pfcc'

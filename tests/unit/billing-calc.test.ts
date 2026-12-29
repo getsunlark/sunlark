@@ -4,7 +4,12 @@ import {
   computeAttendedMinutes,
   computeChildPeriodCharges,
   formatHours,
+  hasPfccCopayBilledForFamily,
+  hasWeeklyRunInvoiceForFamily,
+  hasWeeklyTuitionBilledForChild,
   hourlyRateForAge,
+  isDropInHourlyItem,
+  isWeeklyTuitionItem,
   resolveChildBillingPlan,
   resolveChildEffectiveRates,
   roundMinutesToQuarterHours,
@@ -371,5 +376,206 @@ describe('Simulated Family Invoice Estimator', () => {
     expect(zeroWeek.creditsCents).toBe(4500);
     expect(zeroWeek.totalCents).toBe(0);
     expect(zeroWeek.pfccWaiverReason).toContain('OAC 5180:6-1-09');
+  });
+});
+
+describe('Billing Coverage & Deduplication Helpers', () => {
+  it('classifies weekly tuition and drop-in hourly invoice items accurately', () => {
+    expect(
+      isWeeklyTuitionItem({ accountCode: '4000', description: 'Weekly School-Age Tuition — Sam (2026-12-28 to 2027-01-02)' })
+    ).toBe(true);
+    expect(
+      isWeeklyTuitionItem({ accountCode: '4000', description: 'Weekly School-Age Break Tuition (Summer Break) — Sam (2027-06-14 to 2027-06-19)' })
+    ).toBe(true);
+    expect(
+      isWeeklyTuitionItem({ accountCode: '4000', description: 'Extra Care Hours (School-Age · 2 hrs @ $11.00/hr) — Sam (2026-12-28)' })
+    ).toBe(false);
+    expect(
+      isWeeklyTuitionItem({ accountCode: '4030', description: 'Weekly late fee' })
+    ).toBe(false);
+
+    expect(
+      isDropInHourlyItem({ accountCode: '4000', description: 'Drop-In Hourly Care (Toddler · 4 hrs @ $16.00/hr) — Mia (2026-12-28)' })
+    ).toBe(true);
+    expect(
+      isDropInHourlyItem({ accountCode: '4000', description: 'Extra Care Hours (Toddler · 2 hrs @ $16.00/hr) — Mia (2026-12-28)' })
+    ).toBe(false);
+  });
+
+  it('does not treat a standalone manual $22 extra-hours invoice as billed weekly tuition or a completed weekly run', () => {
+    const manualOverageInvoice = {
+      id: 'inv-overage',
+      familyId: 'fam-1',
+      periodStart: '2026-12-28',
+      periodEnd: '2026-12-28',
+      billingType: 'private_weekly',
+      status: 'open',
+      notes: 'Manual extra care hours charge',
+    };
+    const manualOverageItem = {
+      invoiceId: 'inv-overage',
+      childId: 'child-1',
+      description: 'Extra Care Hours (School-Age · 2 hrs @ $11.00/hr) — Zamari (2026-12-28)',
+      accountCode: '4000',
+    };
+
+    expect(
+      hasWeeklyTuitionBilledForChild({
+        childId: 'child-1',
+        familyId: 'fam-1',
+        periodStart: '2026-12-28',
+        periodEnd: '2027-01-02',
+        existingInvoices: [manualOverageInvoice],
+        existingItems: [manualOverageItem],
+      })
+    ).toBe(false);
+
+    expect(
+      hasWeeklyRunInvoiceForFamily({
+        familyId: 'fam-1',
+        periodStart: '2026-12-28',
+        existingInvoices: [manualOverageInvoice],
+      })
+    ).toBe(false);
+  });
+
+  it('ignores voided invoices and isolates per-child weekly tuition coverage within a multi-child family', () => {
+    const invoices = [
+      {
+        id: 'inv-void',
+        familyId: 'fam-1',
+        periodStart: '2026-12-28',
+        periodEnd: '2027-01-02',
+        billingType: 'private_weekly',
+        status: 'void',
+        notes: 'Private Pay weekly billing run',
+      },
+      {
+        id: 'inv-a',
+        familyId: 'fam-1',
+        periodStart: '2026-12-28',
+        periodEnd: '2027-01-02',
+        billingType: 'private_weekly',
+        status: 'open',
+        notes: 'Weekly tuition + manual extra care hours',
+      },
+    ];
+    const items = [
+      {
+        invoiceId: 'inv-void',
+        childId: 'child-b',
+        description: 'Weekly Preschool Tuition — Child B (2026-12-28 to 2027-01-02)',
+        accountCode: '4000',
+      },
+      {
+        invoiceId: 'inv-a',
+        childId: 'child-a',
+        description: 'Weekly School-Age Tuition — Child A (2026-12-28 to 2027-01-02)',
+        accountCode: '4000',
+      },
+      {
+        invoiceId: 'inv-a',
+        childId: 'child-a',
+        description: 'Extra Care Hours (School-Age · 2 hrs @ $11.00/hr) — Child A (2026-12-28)',
+        accountCode: '4000',
+      },
+    ];
+
+    expect(
+      hasWeeklyTuitionBilledForChild({
+        childId: 'child-a',
+        familyId: 'fam-1',
+        periodStart: '2026-12-28',
+        periodEnd: '2027-01-02',
+        existingInvoices: invoices,
+        existingItems: items,
+      })
+    ).toBe(true);
+
+    expect(
+      hasWeeklyTuitionBilledForChild({
+        childId: 'child-b',
+        familyId: 'fam-1',
+        periodStart: '2026-12-28',
+        periodEnd: '2027-01-02',
+        existingInvoices: invoices,
+        existingItems: items,
+      })
+    ).toBe(false);
+  });
+
+  it('tracks completed weekly runs and PFCC copay/waived invoices while ignoring voided ones', () => {
+    const invoices = [
+      {
+        id: 'inv-pfcc-waived',
+        familyId: 'fam-pfcc',
+        periodStart: '2026-12-28',
+        periodEnd: '2027-01-02',
+        billingType: 'pfcc_copay',
+        status: 'waived',
+        notes: 'Ohio OAC 5180:6-1-09: Weekly PFCC copayment waived (0 attendance hours in period).',
+      },
+      {
+        id: 'inv-pfcc-void',
+        familyId: 'fam-pfcc-2',
+        periodStart: '2026-12-28',
+        periodEnd: '2027-01-02',
+        billingType: 'pfcc_copay',
+        status: 'void',
+        notes: 'Ohio PFCC Copay weekly billing run',
+      },
+      {
+        id: 'inv-run',
+        familyId: 'fam-priv',
+        periodStart: '2026-12-28',
+        periodEnd: '2027-01-02',
+        billingType: 'private_weekly',
+        status: 'open',
+        notes: 'Private Pay weekly billing run',
+      },
+      {
+        id: 'inv-dropin-run',
+        familyId: 'fam-drop',
+        periodStart: '2026-12-28',
+        periodEnd: '2027-01-02',
+        billingType: 'private_hourly',
+        status: 'open',
+        notes: 'Private Pay drop-in hourly billing run',
+      },
+    ];
+
+    expect(
+      hasPfccCopayBilledForFamily({
+        familyId: 'fam-pfcc',
+        periodStart: '2026-12-28',
+        periodEnd: '2027-01-02',
+        existingInvoices: invoices,
+      })
+    ).toBe(true);
+
+    expect(
+      hasPfccCopayBilledForFamily({
+        familyId: 'fam-pfcc-2',
+        periodStart: '2026-12-28',
+        periodEnd: '2027-01-02',
+        existingInvoices: invoices,
+      })
+    ).toBe(false);
+
+    expect(
+      hasWeeklyRunInvoiceForFamily({
+        familyId: 'fam-priv',
+        periodStart: '2026-12-28',
+        existingInvoices: invoices,
+      })
+    ).toBe(true);
+
+    expect(
+      hasWeeklyRunInvoiceForFamily({
+        familyId: 'fam-drop',
+        periodStart: '2026-12-28',
+        existingInvoices: invoices,
+      })
+    ).toBe(true);
   });
 });

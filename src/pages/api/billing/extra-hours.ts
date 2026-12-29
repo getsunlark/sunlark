@@ -1,11 +1,21 @@
 import { getWorkerEnv } from '@/lib/cf-env';
 import type { APIRoute } from 'astro';
-import { and, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '@/db';
-import { children, families, invoiceItems, invoices } from '@/db/schema';
+import { children, families, invoiceItems, invoices, schoolBreakPeriods } from '@/db/schema';
 import { postJournalEntry, receivableAccountForBillingType } from '@/lib/accounting';
-import { formatHours, resolveChildEffectiveRates, roundQuarterHours } from '@/lib/billing-calc';
+import {
+  formatHours,
+  hasWeeklyTuitionBilledForChild,
+  resolveChildEffectiveRates,
+  roundQuarterHours,
+} from '@/lib/billing-calc';
+import {
+  buildBillingRateConfig,
+  getCurrentBillingWeek,
+  resolveSchoolAgeBillingRate,
+} from '@/lib/billing-rates';
 import { TUITION_RATES_CENTS, formatMoney, todayIsoDate, type AgeGroup } from '@/lib/rules';
 
 const ExtraHoursSchema = z.object({
@@ -160,6 +170,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
         invoiceId: existingInv.id,
         invoiceNumber: existingInv.invoiceNumber,
         amountCents,
+        includedBaseWeeklyCents: 0,
+        totalAddedCents: amountCents,
         roundedHours,
         hourlyRateCents,
       });
@@ -173,26 +185,94 @@ export const POST: APIRoute = async ({ request, locals }) => {
     const now = new Date().toISOString();
     const billingType = d.chargeType === 'drop_in' ? 'private_hourly' : 'private_weekly';
 
-    await db.insert(invoices).values({
-      id: invoiceId,
-      organizationId: orgId,
-      invoiceNumber,
-      familyId: family.id,
-      periodStart: d.serviceDate,
-      periodEnd: d.serviceDate,
-      dueDate: d.serviceDate,
-      billingType,
-      subtotalCents: amountCents,
-      feesCents: 0,
-      creditsCents: 0,
-      totalCents: amountCents,
-      paidCents: 0,
-      status: 'open',
-      notes: d.chargeType === 'drop_in' ? 'Drop-in hourly charge' : 'Manual extra care hours charge',
-      createdAt: now,
-    });
+    let periodStart = d.serviceDate;
+    let periodEnd = d.serviceDate;
+    let dueDate = d.serviceDate;
+    let includedBaseWeeklyCents = 0;
+    let notes = d.chargeType === 'drop_in' ? 'Drop-in hourly charge' : 'Manual extra care hours charge';
+    const itemsToInsert: Array<{
+      id: string;
+      organizationId: string;
+      invoiceId: string;
+      childId: string;
+      description: string;
+      quantity: number;
+      unitPriceCents: number;
+      amountCents: number;
+      accountCode: string;
+    }> = [];
 
-    await db.insert(invoiceItems).values({
+    if (
+      d.chargeType === 'extra_hours' &&
+      family.paymentSource === 'private_pay' &&
+      effective.plan === 'weekly'
+    ) {
+      const week = getCurrentBillingWeek(d.serviceDate);
+      const weekStart = d.serviceDate < week.periodStart ? d.serviceDate : week.periodStart;
+      const weekEnd = d.serviceDate > week.periodEnd ? d.serviceDate : week.periodEnd;
+
+      const [existingFamilyInvoices, existingFamilyItems, breakPeriods] = await Promise.all([
+        db
+          .select()
+          .from(invoices)
+          .where(and(eq(invoices.organizationId, orgId), eq(invoices.familyId, family.id))),
+        db.select().from(invoiceItems).where(eq(invoiceItems.organizationId, orgId)),
+        db
+          .select()
+          .from(schoolBreakPeriods)
+          .where(eq(schoolBreakPeriods.organizationId, orgId))
+          .orderBy(asc(schoolBreakPeriods.startDate), asc(schoolBreakPeriods.name)),
+      ]);
+
+      const alreadyHasBaseWeekly = hasWeeklyTuitionBilledForChild({
+        childId: child.id,
+        familyId: family.id,
+        periodStart: weekStart,
+        periodEnd: weekEnd,
+        existingInvoices: existingFamilyInvoices,
+        existingItems: existingFamilyItems,
+      });
+
+      if (!alreadyHasBaseWeekly) {
+        const schoolAgeResolution = resolveSchoolAgeBillingRate({
+          periodStart: weekStart,
+          periodEnd: weekEnd,
+          config: buildBillingRateConfig(settings),
+          breakPeriods,
+          override: 'auto',
+        });
+        const useBreakRate =
+          ag === 'school_age' &&
+          !effective.hasCustomWeekly &&
+          schoolAgeResolution.appliedMode === 'break';
+        const baseWeeklyCents = useBreakRate ? schoolAgeResolution.rateCents : effective.weeklyCents;
+        const baseWeeklyDescription = useBreakRate
+          ? `Weekly School-Age Break Tuition (${schoolAgeResolution.labelSuffix}) — ${child.fullLegalName} (${weekStart} to ${weekEnd})`
+          : `Weekly ${ageLabel} Tuition — ${child.fullLegalName} (${weekStart} to ${weekEnd})`;
+
+        periodStart = weekStart;
+        periodEnd = weekEnd;
+        dueDate = week.dueDate;
+        includedBaseWeeklyCents = baseWeeklyCents;
+        notes = useBreakRate
+          ? `Weekly tuition + manual extra care hours · School-Age Break Rate (${schoolAgeResolution.labelSuffix})`
+          : 'Weekly tuition + manual extra care hours';
+
+        itemsToInsert.push({
+          id: crypto.randomUUID(),
+          organizationId: orgId,
+          invoiceId,
+          childId: child.id,
+          description: baseWeeklyDescription,
+          quantity: 1,
+          unitPriceCents: baseWeeklyCents,
+          amountCents: baseWeeklyCents,
+          accountCode: '4000',
+        });
+      }
+    }
+
+    itemsToInsert.push({
       id: crypto.randomUUID(),
       organizationId: orgId,
       invoiceId,
@@ -204,6 +284,29 @@ export const POST: APIRoute = async ({ request, locals }) => {
       accountCode: '4000',
     });
 
+    const totalAddedCents = includedBaseWeeklyCents + amountCents;
+
+    await db.insert(invoices).values({
+      id: invoiceId,
+      organizationId: orgId,
+      invoiceNumber,
+      familyId: family.id,
+      periodStart,
+      periodEnd,
+      dueDate,
+      billingType,
+      subtotalCents: totalAddedCents,
+      feesCents: 0,
+      creditsCents: 0,
+      totalCents: totalAddedCents,
+      paidCents: 0,
+      status: 'open',
+      notes,
+      createdAt: now,
+    });
+
+    await db.insert(invoiceItems).values(itemsToInsert);
+
     await postJournalEntry(db, {
       organizationId: orgId,
       entryDate: todayIsoDate(),
@@ -213,14 +316,14 @@ export const POST: APIRoute = async ({ request, locals }) => {
       lines: [
         {
           accountCode: '1100',
-          debitCents: amountCents,
+          debitCents: totalAddedCents,
           description: `AR ${invoiceNumber} — ${family.primaryGuardianName}`,
         },
-        {
+        ...itemsToInsert.map((item) => ({
           accountCode: '4000',
-          creditCents: amountCents,
-          description,
-        },
+          creditCents: item.amountCents,
+          description: item.description,
+        })),
       ],
     });
 
@@ -229,6 +332,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
       invoiceId,
       invoiceNumber,
       amountCents,
+      includedBaseWeeklyCents,
+      totalAddedCents,
       roundedHours,
       hourlyRateCents,
     });
