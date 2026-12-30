@@ -563,8 +563,8 @@ export async function processStripeWebhookEvent(
     return { ok: true, organizationId };
   }
 
-  // 5. Invoice payment succeeded -> restore active, clear grace period, refill SMS credits if active
-  if (event.type === 'invoice.payment_succeeded') {
+  // 5. Invoice paid / payment succeeded -> restore active, clear grace period, refill SMS credits if active
+  if (event.type === 'invoice.paid' || event.type === 'invoice.payment_succeeded') {
     const existing = await d1
       .prepare('SELECT * FROM subscriptions WHERE organization_id = ? LIMIT 1')
       .bind(organizationId)

@@ -86,6 +86,45 @@ export function resolveConnectFeeConfig(env: unknown): ConnectFeeConfig {
   };
 }
 
+export interface ConnectFeeOverrides {
+  bpsOverride?: number | null;
+  fixedCentsOverride?: number | null;
+}
+
+function clampInt(val: number, min: number, max: number): number {
+  const rounded = Math.trunc(val);
+  if (rounded < min) return min;
+  if (rounded > max) return max;
+  return rounded;
+}
+
+/**
+ * Applies optional per-tenant fee overrides (e.g., 0% for grandfathered design partners).
+ * When effective bps === 0 and fixedCents === 0, clears minCents so global minimums
+ * never accidentally charge a 0% design partner.
+ */
+export function applyConnectFeeOverrides(
+  base: ConnectFeeConfig,
+  overrides?: ConnectFeeOverrides
+): ConnectFeeConfig {
+  if (!overrides) return base;
+  const hasBps = typeof overrides.bpsOverride === 'number' && Number.isFinite(overrides.bpsOverride);
+  const hasFixed =
+    typeof overrides.fixedCentsOverride === 'number' && Number.isFinite(overrides.fixedCentsOverride);
+  if (!hasBps && !hasFixed) return base;
+
+  const bps = hasBps ? clampInt(overrides.bpsOverride!, 0, 5000) : base.bps;
+  const fixedCents = hasFixed ? clampInt(overrides.fixedCentsOverride!, 0, 100_000) : base.fixedCents;
+  const isExplicitZero = bps === 0 && fixedCents === 0;
+
+  return {
+    bps,
+    fixedCents,
+    minCents: isExplicitZero ? 0 : base.minCents,
+    maxCents: isExplicitZero ? null : base.maxCents,
+  };
+}
+
 /**
  * Computes Stripe Direct Charge `application_fee_amount` in cents.
  * Always enforces Stripe's strict invariant: `0 <= fee < amountCents`.
@@ -155,7 +194,8 @@ async function connectRequest<T>(
   method: 'GET' | 'POST',
   path: string,
   body?: Record<string, unknown>,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  idempotencyKey?: string
 ): Promise<T> {
   const secretKey = toEnvMap(env).STRIPE_SECRET_KEY?.trim();
   if (!secretKey) {
@@ -173,9 +213,14 @@ async function connectRequest<T>(
   let url = `${STRIPE_API_BASE}${path}`;
   let encodedBody: string | undefined;
 
-  if (method === 'POST' && body) {
-    headers['Content-Type'] = 'application/x-www-form-urlencoded';
-    encodedBody = formEncode(body).toString();
+  if (method === 'POST') {
+    if (idempotencyKey?.trim()) {
+      headers['Idempotency-Key'] = idempotencyKey.trim();
+    }
+    if (body) {
+      headers['Content-Type'] = 'application/x-www-form-urlencoded';
+      encodedBody = formEncode(body).toString();
+    }
   } else if (method === 'GET' && body) {
     const qs = formEncode(body).toString();
     if (qs) url += (url.includes('?') ? '&' : '?') + qs;
@@ -214,11 +259,17 @@ export async function createConnectExpressAccount(
     centerName: string;
     email?: string | null;
     country?: string;
+    idempotencyKey?: string;
   },
   fetchImpl?: typeof fetch
 ): Promise<StripeConnectAccount> {
   const payload: Record<string, unknown> = {
-    type: 'express',
+    controller: {
+      fees: { payer: 'account' },
+      losses: { payments: 'stripe' },
+      stripe_dashboard: { type: 'express' },
+      requirement_collection: 'stripe',
+    },
     country: params.country || 'US',
     capabilities: {
       card_payments: { requested: true },
@@ -239,7 +290,15 @@ export async function createConnectExpressAccount(
     payload.email = email;
   }
 
-  return connectRequest<StripeConnectAccount>(env, 'POST', '/accounts', payload, fetchImpl);
+  const idempotencyKey = params.idempotencyKey?.trim() || `connect-acct-${params.organizationId}`;
+  return connectRequest<StripeConnectAccount>(
+    env,
+    'POST',
+    '/accounts',
+    payload,
+    fetchImpl,
+    idempotencyKey
+  );
 }
 
 export async function retrieveConnectAccount(

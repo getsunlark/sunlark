@@ -4,9 +4,11 @@ import { tenantIntegrations, type TenantIntegrationsRow } from '@/db/pay-links-s
 import { sendTransactionalEmail, type TransactionalEmailInput } from '@/lib/email';
 import { getSunlarkEdition, type SunlarkEdition } from '@/lib/entitlements';
 import {
+  applyConnectFeeOverrides,
   formatConnectFeeSummary,
   resolveConnectFeeConfig,
   type ConnectFeeConfig,
+  type ConnectFeeOverrides,
   type StripeConnectAccount,
 } from '@/lib/stripe-connect';
 import { decryptBytes, encryptBytes } from '@/lib/vault';
@@ -333,6 +335,10 @@ export async function getTenantIntegrationStatus(
   const payoutsEnabled = row?.stripeConnectPayoutsEnabled === 1;
   const detailsSubmitted = row?.stripeConnectDetailsSubmitted === 1;
   const connectReady = Boolean(platformStripeKey && accountId && chargesEnabled);
+  const effectiveFeeConfig = applyConnectFeeOverrides(resolveConnectFeeConfig(env), {
+    bpsOverride: row?.stripeConnectFeeBpsOverride,
+    fixedCentsOverride: row?.stripeConnectFeeFixedCentsOverride,
+  });
   const connect: TenantConnectStatus = {
     available: Boolean(platformStripeKey),
     connected: Boolean(accountId),
@@ -343,7 +349,7 @@ export async function getTenantIntegrationStatus(
     detailsSubmitted,
     ready: connectReady,
     onboardedAt: row?.stripeConnectOnboardedAt ?? null,
-    feeSummary: formatConnectFeeSummary(resolveConnectFeeConfig(env)),
+    feeSummary: formatConnectFeeSummary(effectiveFeeConfig),
   };
 
   let paymentMode: TuitionPaymentMode = 'none';
@@ -396,7 +402,10 @@ export async function resolveTenantTuitionCheckoutConfig(
       mode: 'connect',
       secretKey: platformStripeKey,
       stripeAccountId: row.stripeConnectAccountId.trim(),
-      feeConfig: resolveConnectFeeConfig(env),
+      feeConfig: applyConnectFeeOverrides(resolveConnectFeeConfig(env), {
+        bpsOverride: row.stripeConnectFeeBpsOverride,
+        fixedCentsOverride: row.stripeConnectFeeFixedCentsOverride,
+      }),
     };
   }
 
@@ -493,6 +502,45 @@ export async function syncTenantConnectAccountByStripeId(
     .where(eq(tenantIntegrations.organizationId, existing.organizationId));
 
   return { found: true, organizationId: existing.organizationId };
+}
+
+/**
+ * Persists per-tenant Stripe Connect fee overrides (e.g., 0 bps / 0 cents for
+ * grandfathered design partners). Passing `null` clears an override back to env defaults.
+ */
+export async function setTenantConnectFeeOverride(
+  db: AppDb,
+  orgId: string,
+  overrides: ConnectFeeOverrides
+): Promise<void> {
+  const existing = await readIntegrationsRow(db, orgId);
+  const now = new Date().toISOString();
+  const nextBps =
+    overrides.bpsOverride === undefined
+      ? (existing?.stripeConnectFeeBpsOverride ?? null)
+      : overrides.bpsOverride;
+  const nextFixed =
+    overrides.fixedCentsOverride === undefined
+      ? (existing?.stripeConnectFeeFixedCentsOverride ?? null)
+      : overrides.fixedCentsOverride;
+
+  if (existing) {
+    await db
+      .update(tenantIntegrations)
+      .set({
+        stripeConnectFeeBpsOverride: nextBps,
+        stripeConnectFeeFixedCentsOverride: nextFixed,
+        updatedAt: now,
+      })
+      .where(eq(tenantIntegrations.organizationId, orgId));
+  } else {
+    await db.insert(tenantIntegrations).values({
+      organizationId: orgId,
+      stripeConnectFeeBpsOverride: nextBps,
+      stripeConnectFeeFixedCentsOverride: nextFixed,
+      updatedAt: now,
+    });
+  }
 }
 
 /**

@@ -21,6 +21,8 @@ export const tenantIntegrations = sqliteTable('tenant_integrations', {
   stripeConnectPayoutsEnabled: integer('stripe_connect_payouts_enabled').notNull().default(0),
   stripeConnectDetailsSubmitted: integer('stripe_connect_details_submitted').notNull().default(0),
   stripeConnectOnboardedAt: text('stripe_connect_onboarded_at'),
+  stripeConnectFeeBpsOverride: integer('stripe_connect_fee_bps_override'),
+  stripeConnectFeeFixedCentsOverride: integer('stripe_connect_fee_fixed_cents_override'),
   updatedAt: text('updated_at').notNull(),
 });
 

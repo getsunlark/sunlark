@@ -134,11 +134,26 @@ const twilioTokenBadge = badgeMeta(status?.twilioAuthToken);
         <p class="text-xs text-sl-muted mt-1 max-w-2xl">
           Connect your center’s bank account in minutes using Stripe’s guided onboarding — no API keys
           or webhooks to copy. Parent tuition payments settle directly to your center’s Stripe Express
-          account with a platform fee of{' '}
-          <strong id="connect-fee-summary" class="text-sl-primary">
-            {connectStatus?.feeSummary ?? '1.0%'}
-          </strong>{' '}
-          deducted from each payout.
+          account{' '}
+          <span id="connect-fee-copy">
+            {connectStatus?.feeSummary === '0% (no platform fee)' ? (
+              <>
+                with{' '}
+                <strong id="connect-fee-summary" class="text-sl-primary">
+                  no Sunlark platform fee (0%)
+                </strong>
+                .
+              </>
+            ) : (
+              <>
+                with a platform fee of{' '}
+                <strong id="connect-fee-summary" class="text-sl-primary">
+                  {connectStatus?.feeSummary ?? '1.0%'}
+                </strong>{' '}
+                deducted from each payout.
+              </>
+            )}
+          </span>
         </p>
       </div>
       <span
@@ -507,7 +522,7 @@ const twilioTokenBadge = badgeMeta(status?.twilioAuthToken);
   const webhookInput = document.getElementById('tuition-webhook-url') as HTMLInputElement | null;
 
   const connectBadge = document.getElementById('connect-status-badge');
-  const connectFeeSummary = document.getElementById('connect-fee-summary');
+  const connectFeeCopy = document.getElementById('connect-fee-copy');
   const connectAccountMask = document.getElementById('connect-account-mask');
   const connectFeedback = document.getElementById('connect-feedback');
   const connectOnboardBtn = document.getElementById('connect-onboard-btn') as HTMLButtonElement | null;
@@ -535,8 +550,17 @@ const twilioTokenBadge = badgeMeta(status?.twilioAuthToken);
   }
 
   function applyConnectStatus(connect: ConnectStatus, stripeReady: boolean) {
-    if (connectFeeSummary && connect.feeSummary) {
-      connectFeeSummary.textContent = connect.feeSummary;
+    if (connectFeeCopy && connect.feeSummary) {
+      const strong = document.createElement('strong');
+      strong.id = 'connect-fee-summary';
+      strong.className = 'text-sl-primary';
+      if (connect.feeSummary === '0% (no platform fee)') {
+        strong.textContent = 'no Sunlark platform fee (0%)';
+        connectFeeCopy.replaceChildren('with ', strong, '.');
+      } else {
+        strong.textContent = connect.feeSummary;
+        connectFeeCopy.replaceChildren('with a platform fee of ', strong, ' deducted from each payout.');
+      }
     }
 
     if (connectBadge) {

@@ -157,6 +157,10 @@ export function isStripeConfigured(env: EnvRecord = {}): boolean {
   return Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_SECRET_KEY.trim().length > 0);
 }
 
+export function isStripeAutomaticTaxEnabled(env: EnvRecord = {}): boolean {
+  return env.STRIPE_AUTOMATIC_TAX?.trim().toLowerCase() === 'true';
+}
+
 // ============================================================================
 // Web Crypto HMAC-SHA256 Webhook Verification (Multi-v1 + 300s Replay Window)
 // ============================================================================
@@ -359,7 +363,8 @@ async function stripeRequest<T>(
   method: 'GET' | 'POST',
   path: string,
   body?: Record<string, unknown>,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  idempotencyKey?: string
 ): Promise<T> {
   const secretKey = env.STRIPE_SECRET_KEY;
   if (!secretKey) {
@@ -373,9 +378,14 @@ async function stripeRequest<T>(
   let url = `${STRIPE_API_BASE}${path}`;
   let encodedBody: string | undefined;
 
-  if (method === 'POST' && body) {
-    headers['Content-Type'] = 'application/x-www-form-urlencoded';
-    encodedBody = formEncode(body).toString();
+  if (method === 'POST') {
+    if (idempotencyKey?.trim()) {
+      headers['Idempotency-Key'] = idempotencyKey.trim();
+    }
+    if (body) {
+      headers['Content-Type'] = 'application/x-www-form-urlencoded';
+      encodedBody = formEncode(body).toString();
+    }
   } else if (method === 'GET' && body) {
     const qs = formEncode(body).toString();
     if (qs) url += (url.includes('?') ? '&' : '?') + qs;
@@ -485,6 +495,7 @@ export async function createCheckoutSession(
     trialDays?: number;
     planKey?: StripePlanKey;
     addonKey?: AddonKey;
+    idempotencyKey?: string;
   },
   fetchImpl?: typeof fetch
 ): Promise<StripeCheckoutSession> {
@@ -512,13 +523,27 @@ export async function createCheckoutSession(
     subscription_data: subscriptionData,
   };
 
+  if (isStripeAutomaticTaxEnabled(env)) {
+    payload.automatic_tax = { enabled: true };
+    if (params.stripeCustomerId) {
+      payload.customer_update = { address: 'auto' };
+    }
+  }
+
   if (params.stripeCustomerId) {
     payload.customer = params.stripeCustomerId;
   } else if (params.customerEmail) {
     payload.customer_email = params.customerEmail;
   }
 
-  return stripeRequest<StripeCheckoutSession>(env, 'POST', '/checkout/sessions', payload, fetchImpl);
+  return stripeRequest<StripeCheckoutSession>(
+    env,
+    'POST',
+    '/checkout/sessions',
+    payload,
+    fetchImpl,
+    params.idempotencyKey
+  );
 }
 
 export async function createBillingPortalSession(

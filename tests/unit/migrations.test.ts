@@ -119,6 +119,8 @@ describe('D1 SQLite Migration Chain', () => {
     expect(integrationColNames.has('stripe_connect_payouts_enabled')).toBe(true);
     expect(integrationColNames.has('stripe_connect_details_submitted')).toBe(true);
     expect(integrationColNames.has('stripe_connect_onboarded_at')).toBe(true);
+    expect(integrationColNames.has('stripe_connect_fee_bps_override')).toBe(true);
+    expect(integrationColNames.has('stripe_connect_fee_fixed_cents_override')).toBe(true);
 
     db.close();
   });

@@ -11,9 +11,11 @@ import {
   resolveTenantTuitionCheckoutConfig,
   saveTenantConnectAccount,
   saveTenantIntegrations,
+  setTenantConnectFeeOverride,
 } from '@/lib/integrations';
 import { computeStripeSignature } from '@/lib/stripe';
 import {
+  applyConnectFeeOverrides,
   computeApplicationFeeCents,
   createConnectAccountLink,
   createConnectExpressAccount,
@@ -211,12 +213,70 @@ describe('Stripe Connect Fee Config & Calculation', () => {
     });
     expect(cfg).toEqual({ bps: 100, fixedCents: 0, minCents: 100_000, maxCents: null });
   });
+  it('supports per-tenant 0% design partner fee overrides even when global env sets bps/fixed/min', async () => {
+    const base = resolveConnectFeeConfig({
+      STRIPE_CONNECT_FEE_BPS: '100',
+      STRIPE_CONNECT_FEE_FIXED_CENTS: '50',
+      STRIPE_CONNECT_FEE_MIN_CENTS: '100',
+    });
+    const partnerCfg = applyConnectFeeOverrides(base, {
+      bpsOverride: 0,
+      fixedCentsOverride: 0,
+    });
+    expect(partnerCfg).toEqual({ bps: 0, fixedCents: 0, minCents: 0, maxCents: null });
+    expect(computeApplicationFeeCents(30000, partnerCfg)).toBe(0);
+    expect(formatConnectFeeSummary(partnerCfg)).toBe('0% (no platform fee)');
+
+    const db = getDb(createTestD1());
+    const env = {
+      SUNLARK_EDITION: 'cloud',
+      STRIPE_SECRET_KEY: 'sk_live_platform_test',
+      STRIPE_CONNECT_FEE_BPS: '100',
+      STRIPE_CONNECT_FEE_FIXED_CENTS: '50',
+      STRIPE_CONNECT_FEE_MIN_CENTS: '100',
+    };
+    await saveTenantConnectAccount(db, 'org_1', {
+      id: 'acct_partner_1',
+      charges_enabled: true,
+      payouts_enabled: true,
+      details_submitted: true,
+    });
+    await setTenantConnectFeeOverride(db, 'org_1', { bpsOverride: 0, fixedCentsOverride: 0 });
+
+    const status = await getTenantIntegrationStatus(env, db, 'org_1');
+    expect(status.connect.feeSummary).toBe('0% (no platform fee)');
+
+    const checkoutCfg = await resolveTenantTuitionCheckoutConfig(env, db, 'org_1');
+    expect(checkoutCfg.mode).toBe('connect');
+    if (checkoutCfg.mode === 'connect') {
+      expect(computeApplicationFeeCents(30000, checkoutCfg.feeConfig)).toBe(0);
+    }
+
+    // Non-overridden org still gets global env rate
+    await saveTenantConnectAccount(db, 'org_2', {
+      id: 'acct_standard_2',
+      charges_enabled: true,
+      payouts_enabled: true,
+      details_submitted: true,
+    });
+    const stdCfg = await resolveTenantTuitionCheckoutConfig(env, db, 'org_2');
+    expect(stdCfg.mode).toBe('connect');
+    if (stdCfg.mode === 'connect') {
+      expect(computeApplicationFeeCents(30000, stdCfg.feeConfig)).toBe(350);
+    }
+  });
 });
 
 describe('Stripe Connect Express REST Client', () => {
   it('calls accounts, account_links, login_links, and retrieve with platform bearer auth', async () => {
     const env = { STRIPE_SECRET_KEY: 'sk_live_platform_test' };
-    const seen: Array<{ url: string; method: string; auth: string | null; body: string }> = [];
+    const seen: Array<{
+      url: string;
+      method: string;
+      auth: string | null;
+      idempotencyKey: string | null;
+      body: string;
+    }> = [];
 
     const mockFetch = mock(async (url: RequestInfo | URL, init?: RequestInit) => {
       const headers = (init?.headers ?? {}) as Record<string, string>;
@@ -224,6 +284,7 @@ describe('Stripe Connect Express REST Client', () => {
         url: String(url),
         method: init?.method || 'GET',
         auth: headers.Authorization ?? null,
+        idempotencyKey: headers['Idempotency-Key'] ?? null,
         body: typeof init?.body === 'string' ? init.body : '',
       });
       const urlStr = String(url);
@@ -264,7 +325,12 @@ describe('Stripe Connect Express REST Client', () => {
     expect(seen[0].method).toBe('POST');
     expect(seen[0].auth).toBe('Bearer sk_live_platform_test');
     const createParams = new URLSearchParams(seen[0].body);
-    expect(createParams.get('type')).toBe('express');
+    expect(createParams.get('type')).toBeNull();
+    expect(createParams.get('controller[fees][payer]')).toBe('account');
+    expect(createParams.get('controller[losses][payments]')).toBe('stripe');
+    expect(createParams.get('controller[stripe_dashboard][type]')).toBe('express');
+    expect(createParams.get('controller[requirement_collection]')).toBe('stripe');
+    expect(seen[0].idempotencyKey).toBe('connect-acct-org_1');
     expect(createParams.get('capabilities[card_payments][requested]')).toBe('true');
     expect(createParams.get('capabilities[transfers][requested]')).toBe('true');
     expect(createParams.get('metadata[organization_id]')).toBe('org_1');

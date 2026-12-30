@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 import {
   computeStripeSignature,
+  createCheckoutSession,
   extractSubscriptionPeriod,
   formEncode,
+  isStripeAutomaticTaxEnabled,
   resolvePriceId,
   verifyStripeWebhookSignature,
 } from '@/lib/stripe';
@@ -487,5 +489,117 @@ describe('Stripe Webhook Processor — Idempotency, Ordering & d1.batch() Atomic
     expect(mock.addonEntitlements.get('org-1_sms')?.credits_remaining).toBe(500);
     expect(mock.usageLedger.length).toBe(1);
     expect(mock.usageLedger[0].delta).toBe(500);
+  });
+
+  it('handles canonical invoice.paid event identically to invoice.payment_succeeded', async () => {
+    const mock = createMockD1();
+    const t0 = new Date('2026-12-05T12:00:00.000Z');
+
+    await processStripeWebhookEvent(
+      mock.d1,
+      {
+        id: 'evt_init_paid',
+        type: 'customer.subscription.created',
+        created: 1700001000,
+        data: {
+          object: {
+            id: 'sub_paid',
+            object: 'subscription',
+            customer: 'cus_paid',
+            status: 'active',
+            metadata: { organization_id: 'org-paid' },
+            items: {
+              data: [
+                { id: 'si_plan', price: { id: 'price_dev_core_monthly' }, quantity: 1 },
+                { id: 'si_sms', price: { id: 'price_dev_addon_sms' }, quantity: 1 },
+              ],
+            },
+          },
+        },
+      },
+      {},
+      t0
+    );
+
+    mock.addonEntitlements.get('org-paid_sms')!.credits_remaining = 5;
+
+    await processStripeWebhookEvent(
+      mock.d1,
+      {
+        id: 'evt_fail_paid',
+        type: 'invoice.payment_failed',
+        created: 1700002000,
+        data: { object: { customer: 'cus_paid', subscription: 'sub_paid' } },
+      },
+      {},
+      t0
+    );
+    expect(mock.subscriptions.get('org-paid')?.status).toBe('past_due');
+
+    await processStripeWebhookEvent(
+      mock.d1,
+      {
+        id: 'evt_invoice_paid',
+        type: 'invoice.paid',
+        created: 1700003000,
+        data: { object: { customer: 'cus_paid', subscription: 'sub_paid' } },
+      },
+      {},
+      t0
+    );
+    expect(mock.subscriptions.get('org-paid')?.status).toBe('active');
+    expect(mock.subscriptions.get('org-paid')?.grace_period_ends_at).toBeNull();
+    expect(mock.addonEntitlements.get('org-paid_sms')?.credits_remaining).toBe(500);
+  });
+
+  it('enables automatic_tax and customer_update on SaaS Checkout only when STRIPE_AUTOMATIC_TAX=true', async () => {
+    expect(isStripeAutomaticTaxEnabled({})).toBe(false);
+    expect(isStripeAutomaticTaxEnabled({ STRIPE_AUTOMATIC_TAX: 'false' })).toBe(false);
+    expect(isStripeAutomaticTaxEnabled({ STRIPE_AUTOMATIC_TAX: 'true' })).toBe(true);
+
+    const seen: Array<{ body: string; idempotencyKey: string | null }> = [];
+    const fakeFetch = async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      seen.push({
+        body: typeof init?.body === 'string' ? init.body : '',
+        idempotencyKey: headers['Idempotency-Key'] ?? null,
+      });
+      return new Response(
+        JSON.stringify({ id: 'cs_test_tax', url: 'https://checkout.stripe.com/c/pay/cs_test_tax' }),
+        { status: 200 }
+      );
+    };
+
+    await createCheckoutSession(
+      { STRIPE_SECRET_KEY: 'sk_test_123' },
+      {
+        organizationId: 'org-1',
+        priceIds: ['price_core'],
+        successUrl: 'https://getsunlark.com/settings/plan?ok=1',
+        cancelUrl: 'https://getsunlark.com/settings/plan?cancel=1',
+        stripeCustomerId: 'cus_1',
+      },
+      fakeFetch as unknown as typeof fetch
+    );
+    const defaultParams = new URLSearchParams(seen[0].body);
+    expect(defaultParams.get('automatic_tax[enabled]')).toBeNull();
+    expect(defaultParams.get('customer_update[address]')).toBeNull();
+
+    await createCheckoutSession(
+      { STRIPE_SECRET_KEY: 'sk_test_123', STRIPE_AUTOMATIC_TAX: 'true' },
+      {
+        organizationId: 'org-1',
+        priceIds: ['price_core'],
+        successUrl: 'https://getsunlark.com/settings/plan?ok=1',
+        cancelUrl: 'https://getsunlark.com/settings/plan?cancel=1',
+        stripeCustomerId: 'cus_1',
+        idempotencyKey: 'saas-checkout-org-1-v1',
+      },
+      fakeFetch as unknown as typeof fetch
+    );
+    const taxParams = new URLSearchParams(seen[1].body);
+    expect(taxParams.get('automatic_tax[enabled]')).toBe('true');
+    expect(taxParams.get('customer_update[address]')).toBe('auto');
+    expect(seen[1].idempotencyKey).toBe('saas-checkout-org-1-v1');
   });
 });
