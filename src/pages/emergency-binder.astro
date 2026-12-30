@@ -5,6 +5,7 @@ import AppLayout from '@/layouts/AppLayout.astro';
 import { authorizedPickups, children, families, safetyDrills } from '@/db/schema';
 import { createScopedDb, normalizeScopedRole } from '@/db/scoped';
 import { resolveTenantCompliance } from '@/lib/compliance';
+import { hasReportedAllergies } from '@/lib/enrollment-review';
 import { todayIsoDate } from '@/lib/rules';
 
 const org = Astro.locals.organization!;
@@ -169,7 +170,7 @@ const generatedTimestamp = new Intl.DateTimeFormat('en-US', {
             <tbody class="divide-y divide-sl-line">
               {scholars.map((child) => {
                 const restricted = (pickupsByChild.get(child.id) ?? []).filter((p) => p.isRestricted);
-                const hasAllergy = Boolean(child.allergies && child.allergies !== 'None known');
+                const hasAllergy = hasReportedAllergies(child.allergies);
                 return (
                   <tr>
                     <td class="py-2.5 pr-2 font-bold text-sl-ink">
@@ -227,7 +228,7 @@ const generatedTimestamp = new Intl.DateTimeFormat('en-US', {
           const pickups = pickupsByChild.get(child.id) ?? [];
           const restricted = pickups.filter((p) => p.isRestricted);
           const allowed = pickups.filter((p) => !p.isRestricted);
-          const hasAllergy = Boolean(child.allergies && child.allergies !== 'None known');
+          const hasAllergy = hasReportedAllergies(child.allergies);
           return (
             <article class="sl-card p-4 border-2 border-sl-primary/25 text-xs space-y-2.5 break-inside-avoid">
               <div class="flex items-start justify-between gap-2 border-b border-sl-line pb-2">

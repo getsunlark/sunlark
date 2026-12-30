@@ -37,6 +37,12 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
       .where(and(eq(invoices.id, d.invoiceId), eq(invoices.organizationId, orgId)))
       .limit(1);
     if (!inv) return Response.json({ error: 'Invoice not found.' }, { status: 404 });
+    if (inv.status === 'draft') {
+      return Response.json(
+        { error: 'Release this draft invoice before recording payment.' },
+        { status: 400 }
+      );
+    }
 
     const [fam] = await db
       .select()

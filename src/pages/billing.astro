@@ -46,7 +46,11 @@ for (const item of allItems) {
   list.push(item);
   itemsByInvoice.set(item.invoiceId, list);
 }
-const openInvoices = allInvoices.filter((i) => i.status === 'open' || i.status === 'partial');
+const draftInvoices = allInvoices.filter((i) => i.status === 'draft');
+const draftTotalCents = draftInvoices.reduce((s, i) => s + i.totalCents, 0);
+const attachableInvoices = allInvoices.filter(
+  (i) => i.status === 'draft' || i.status === 'open' || i.status === 'partial'
+);
 
 const billingCompliance = resolveTenantCompliance(settings);
 const rateConfig = buildBillingRateConfig(settings);
@@ -194,6 +198,10 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
         </select>
       </div>
       <button type="submit" class="sl-btn-sun py-2.5 text-sm w-full">Run Weekly Billing</button>
+      <label class="sm:col-span-2 lg:col-span-5 flex items-center gap-2 text-xs font-bold text-sl-ink pt-1 cursor-pointer">
+        <input type="checkbox" name="saveAsDraft" id="run-save-as-draft" checked class="h-4 w-4 accent-sl-primary" />
+        Save as Draft for review (parents won't see invoices or post to Books until you release them)
+      </label>
     </form>
 
     <div
@@ -410,10 +418,10 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
       </div>
 
       <div>
-        <label for="eh-invoice" class="block text-xs font-bold text-sl-muted mb-1">Attach to Open Invoice</label>
+        <label for="eh-invoice" class="block text-xs font-bold text-sl-muted mb-1">Attach to Draft / Open Invoice</label>
         <select id="eh-invoice" name="invoiceId" class="sl-input text-sm">
-          <option value="">Create new standalone invoice</option>
-          {openInvoices.map((inv) => {
+          <option value="">Create new invoice</option>
+          {attachableInvoices.map((inv) => {
             const fam = famMap.get(inv.familyId);
             const hasWeeklyTuition = (itemsByInvoice.get(inv.id) ?? []).some((item) =>
               isWeeklyTuitionItem(item)
@@ -426,7 +434,7 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
                 data-period-end={inv.periodEnd}
                 data-has-weekly-tuition={hasWeeklyTuition ? 'true' : 'false'}
               >
-                {inv.invoiceNumber} — {fam?.primaryGuardianName ?? 'Family'} ({formatMoney(inv.totalCents - inv.paidCents)} due)
+                {inv.status === 'draft' ? '[DRAFT] ' : ''}{inv.invoiceNumber} — {fam?.primaryGuardianName ?? 'Family'} ({formatMoney(inv.totalCents - inv.paidCents)} {inv.status === 'draft' ? 'draft' : 'due'})
               </option>
             );
           })}
@@ -468,6 +476,29 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
         aria-live="polite"
         class="hidden mb-3 p-3 rounded-xl text-xs font-bold break-all"
       ></div>
+      <div
+        id="release-msg"
+        role="status"
+        aria-live="polite"
+        class="hidden mb-3 p-3 rounded-xl text-xs font-bold"
+      ></div>
+      {draftInvoices.length > 0 && (
+        <div class="mb-4 p-3.5 rounded-2xl bg-indigo-50 border border-indigo-200 flex flex-wrap items-center justify-between gap-3">
+          <div class="text-xs text-indigo-950">
+            <strong class="text-sm">{draftInvoices.length} Draft Invoice{draftInvoices.length === 1 ? '' : 's'} Pending Release ({formatMoney(draftTotalCents)})</strong>
+            <p class="mt-0.5 text-indigo-900/80">
+              Hidden from parents and not yet posted to Net Income or A/R. Review line items below, attach extra hours if needed, or release when ready.
+            </p>
+          </div>
+          <button
+            type="button"
+            id="release-all-drafts-btn"
+            class="sl-btn-primary text-xs px-4 py-2 whitespace-nowrap"
+          >
+            Release All Drafts ({draftInvoices.length})
+          </button>
+        </div>
+      )}
       {allInvoices.length === 0 ? (
         <p class="text-xs text-sl-muted py-6 text-center">No invoices generated yet. Run weekly billing above after enrolling families.</p>
       ) : (
@@ -499,9 +530,11 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
                         'shrink-0 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full uppercase',
                         inv.status === 'paid'
                           ? 'bg-emerald-100 text-emerald-800'
-                          : inv.status === 'waived'
-                            ? 'bg-purple-100 text-sl-primary'
-                            : 'bg-amber-100 text-amber-900',
+                          : inv.status === 'draft'
+                            ? 'bg-indigo-100 text-indigo-900'
+                            : inv.status === 'waived'
+                              ? 'bg-purple-100 text-sl-primary'
+                              : 'bg-amber-100 text-amber-900',
                       ]}
                     >
                       {inv.status}
@@ -524,7 +557,26 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
                     <span>Total: <strong class="text-sl-ink tabular-nums">{formatMoney(inv.totalCents)}</strong></span>
                     <span>Balance: <strong class="text-sl-primary tabular-nums">{formatMoney(balance)}</strong></span>
                   </div>
-                  {canSendPayLink && (
+                  {inv.status === 'draft' ? (
+                    <div class="mt-2.5 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        data-release-invoice={inv.id}
+                        data-invoice-number={inv.invoiceNumber}
+                        class="sl-btn-primary !min-h-[36px] text-[11px] py-1 px-2.5 flex-1"
+                      >
+                        Release Invoice
+                      </button>
+                      <button
+                        type="button"
+                        data-delete-draft={inv.id}
+                        data-invoice-number={inv.invoiceNumber}
+                        class="sl-btn-outline !min-h-[36px] text-[11px] py-1 px-2.5 text-red-700 border-red-200 hover:bg-red-50"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  ) : canSendPayLink && (
                     <div class="mt-2.5 flex flex-wrap gap-2">
                       <button
                         type="button"
@@ -602,16 +654,37 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
                             'text-[11px] font-extrabold px-2 py-0.5 rounded-full uppercase',
                             inv.status === 'paid'
                               ? 'bg-emerald-100 text-emerald-800'
-                              : inv.status === 'waived'
-                                ? 'bg-purple-100 text-sl-primary'
-                                : 'bg-amber-100 text-amber-900',
+                              : inv.status === 'draft'
+                                ? 'bg-indigo-100 text-indigo-900'
+                                : inv.status === 'waived'
+                                  ? 'bg-purple-100 text-sl-primary'
+                                  : 'bg-amber-100 text-amber-900',
                           ]}
                         >
                           {inv.status}
                         </span>
                       </td>
                       <td class="py-3 px-2.5 last:pr-0 text-right whitespace-nowrap">
-                        {canSendPayLink ? (
+                        {inv.status === 'draft' ? (
+                          <div class="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              data-release-invoice={inv.id}
+                              data-invoice-number={inv.invoiceNumber}
+                              class="sl-btn-primary !min-h-[32px] text-[11px] py-1 px-2.5"
+                            >
+                              Release
+                            </button>
+                            <button
+                              type="button"
+                              data-delete-draft={inv.id}
+                              data-invoice-number={inv.invoiceNumber}
+                              class="sl-btn-outline !min-h-[32px] text-[11px] py-1 px-2.5 text-red-700 border-red-200 hover:bg-red-50"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        ) : canSendPayLink ? (
                           <div class="inline-flex items-center gap-1.5">
                             <button
                               type="button"
@@ -998,6 +1071,7 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
       e.preventDefault();
       const form = e.target as HTMLFormElement;
       const fd = new FormData(form);
+      const saveAsDraft = fd.get('saveAsDraft') === 'on';
       const res = await fetch('/api/billing/run-weekly', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1006,10 +1080,13 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
           periodEnd: fd.get('periodEnd'),
           dueDate: fd.get('dueDate'),
           schoolAgeRateMode: fd.get('schoolAgeRateMode') || 'auto',
+          releaseImmediately: !saveAsDraft,
         }),
       });
       const d = (await res.json()) as {
         created?: number;
+        draftsCreated?: number;
+        releaseImmediately?: boolean;
         waivedPfcc?: number;
         skipped?: number;
         schoolAgeRate?: {
@@ -1027,7 +1104,10 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
         if (d.schoolAgeRate && d.schoolAgeRate.appliedMode === 'break' && d.schoolAgeRate.schoolAgeChildrenBilled > 0) {
           breakNote = ` School-Age Break Rate (${formatMoney(d.schoolAgeRate.rateCents)}/wk${d.schoolAgeRate.breakName ? ` · ${d.schoolAgeRate.breakName}` : ''}) applied to ${d.schoolAgeRate.schoolAgeChildrenBilled} scholar(s).`;
         }
-        msg.textContent = `Weekly billing complete! Created ${d.created ?? 0} invoice(s), waived ${d.waivedPfcc ?? 0} PFCC copay(s), skipped ${d.skipped ?? 0}.${breakNote}`;
+        const modeSummary = saveAsDraft
+          ? `Created ${d.draftsCreated ?? d.created ?? 0} draft invoice(s) for review (hidden from parents until released)`
+          : `Created and released ${d.created ?? 0} invoice(s)`;
+        msg.textContent = `Weekly billing complete! ${modeSummary}, waived ${d.waivedPfcc ?? 0} PFCC copay(s), skipped ${d.skipped ?? 0}.${breakNote}`;
         msg.className = 'mt-3 p-3 rounded-xl text-sm font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
         msg.classList.remove('hidden');
         setTimeout(() => location.reload(), 1400);
@@ -1261,6 +1341,62 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
         } finally {
           btn.disabled = false;
           btn.textContent = prevLabel;
+        }
+      });
+    });
+
+    const releaseMsg = document.getElementById('release-msg');
+    document.getElementById('release-all-drafts-btn')?.addEventListener('click', async () => {
+      if (!window.confirm('Release all draft invoices? They will post to Books (A/R & Net Income) and become visible in the Parent Portal.')) return;
+      const res = await fetch('/api/billing/release', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'release_all' }),
+      });
+      const d = (await res.json().catch(() => ({}))) as { ok?: boolean; released?: number; totalCents?: number; error?: string };
+      if (res.ok && d.ok) {
+        showBanner(releaseMsg, `Released ${d.released ?? 0} invoice(s) (${formatMoney(d.totalCents ?? 0)})! Reloading...`, 'success');
+        setTimeout(() => location.reload(), 800);
+      } else {
+        showBanner(releaseMsg, d.error || 'Failed to release draft invoices.', 'error');
+      }
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('[data-release-invoice]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const invoiceId = btn.dataset.releaseInvoice;
+        const invoiceNumber = btn.dataset.invoiceNumber || 'this draft invoice';
+        if (!invoiceId || !window.confirm(`Release ${invoiceNumber}? It will post to Books and become visible to the family.`)) return;
+        const res = await fetch('/api/billing/release', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'release', invoiceId }),
+        });
+        const d = (await res.json().catch(() => ({}))) as { ok?: boolean; invoiceNumber?: string; totalCents?: number; error?: string };
+        if (res.ok && d.ok) {
+          showBanner(releaseMsg, `Released ${d.invoiceNumber ?? invoiceNumber} (${formatMoney(d.totalCents ?? 0)})! Reloading...`, 'success');
+          setTimeout(() => location.reload(), 700);
+        } else {
+          showBanner(releaseMsg, d.error || `Failed to release ${invoiceNumber}.`, 'error');
+        }
+      });
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('[data-delete-draft]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const invoiceId = btn.dataset.deleteDraft;
+        const invoiceNumber = btn.dataset.invoiceNumber || 'this draft invoice';
+        if (!invoiceId || !window.confirm(`Delete draft ${invoiceNumber}? This removes it permanently without affecting Books.`)) return;
+        const res = await fetch('/api/billing/release', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'delete_draft', invoiceId }),
+        });
+        const d = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+        if (res.ok && d.ok) {
+          location.reload();
+        } else {
+          showBanner(releaseMsg, d.error || `Failed to delete ${invoiceNumber}.`, 'error');
         }
       });
     });

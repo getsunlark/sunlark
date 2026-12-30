@@ -25,6 +25,7 @@ const ExtraHoursSchema = z.object({
   serviceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   invoiceId: z.string().optional().or(z.literal('')),
   hourlyRateDollars: z.union([z.coerce.number().positive().max(500), z.literal(''), z.undefined()]).optional(),
+  asDraft: z.boolean().optional().default(false),
   notes: z.string().max(240).optional(),
 });
 
@@ -120,8 +121,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
       if (!existingInv) {
         return Response.json({ error: 'Target invoice not found for this scholar’s family.' }, { status: 404 });
       }
-      if (existingInv.status !== 'open' && existingInv.status !== 'partial') {
-        return Response.json({ error: 'Can only add hourly charges to open or partially paid invoices.' }, { status: 400 });
+      if (existingInv.status !== 'draft' && existingInv.status !== 'open' && existingInv.status !== 'partial') {
+        return Response.json({ error: 'Can only add hourly charges to draft, open, or partially paid invoices.' }, { status: 400 });
       }
 
       await db.insert(invoiceItems).values({
@@ -144,31 +145,34 @@ export const POST: APIRoute = async ({ request, locals }) => {
         })
         .where(and(eq(invoices.id, existingInv.id), eq(invoices.organizationId, orgId)));
 
-      const arAccount = receivableAccountForBillingType(existingInv.billingType);
-      await postJournalEntry(db, {
-        organizationId: orgId,
-        entryDate: todayIsoDate(),
-        memo: `${existingInv.invoiceNumber} ${d.chargeType === 'drop_in' ? 'Drop-In Hours' : 'Extra Hours'} — ${child.fullLegalName}`,
-        sourceType: 'invoice',
-        sourceId: existingInv.id,
-        lines: [
-          {
-            accountCode: arAccount,
-            debitCents: amountCents,
-            description: `AR ${existingInv.invoiceNumber} — ${family.primaryGuardianName}`,
-          },
-          {
-            accountCode: '4000',
-            creditCents: amountCents,
-            description,
-          },
-        ],
-      });
+      if (existingInv.status !== 'draft') {
+        const arAccount = receivableAccountForBillingType(existingInv.billingType);
+        await postJournalEntry(db, {
+          organizationId: orgId,
+          entryDate: todayIsoDate(),
+          memo: `${existingInv.invoiceNumber} ${d.chargeType === 'drop_in' ? 'Drop-In Hours' : 'Extra Hours'} — ${child.fullLegalName}`,
+          sourceType: 'invoice',
+          sourceId: existingInv.id,
+          lines: [
+            {
+              accountCode: arAccount,
+              debitCents: amountCents,
+              description: `AR ${existingInv.invoiceNumber} — ${family.primaryGuardianName}`,
+            },
+            {
+              accountCode: '4000',
+              creditCents: amountCents,
+              description,
+            },
+          ],
+        });
+      }
 
       return Response.json({
         ok: true,
         invoiceId: existingInv.id,
         invoiceNumber: existingInv.invoiceNumber,
+        status: existingInv.status,
         amountCents,
         includedBaseWeeklyCents: 0,
         totalAddedCents: amountCents,
@@ -286,6 +290,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
     const totalAddedCents = includedBaseWeeklyCents + amountCents;
 
+    const targetStatus = d.asDraft ? 'draft' : 'open';
+
     await db.insert(invoices).values({
       id: invoiceId,
       organizationId: orgId,
@@ -300,37 +306,40 @@ export const POST: APIRoute = async ({ request, locals }) => {
       creditsCents: 0,
       totalCents: totalAddedCents,
       paidCents: 0,
-      status: 'open',
+      status: targetStatus,
       notes,
       createdAt: now,
     });
 
     await db.insert(invoiceItems).values(itemsToInsert);
 
-    await postJournalEntry(db, {
-      organizationId: orgId,
-      entryDate: todayIsoDate(),
-      memo: `Invoice ${invoiceNumber} — ${family.primaryGuardianName}`,
-      sourceType: 'invoice',
-      sourceId: invoiceId,
-      lines: [
-        {
-          accountCode: '1100',
-          debitCents: totalAddedCents,
-          description: `AR ${invoiceNumber} — ${family.primaryGuardianName}`,
-        },
-        ...itemsToInsert.map((item) => ({
-          accountCode: '4000',
-          creditCents: item.amountCents,
-          description: item.description,
-        })),
-      ],
-    });
+    if (!d.asDraft) {
+      await postJournalEntry(db, {
+        organizationId: orgId,
+        entryDate: todayIsoDate(),
+        memo: `Invoice ${invoiceNumber} — ${family.primaryGuardianName}`,
+        sourceType: 'invoice',
+        sourceId: invoiceId,
+        lines: [
+          {
+            accountCode: '1100',
+            debitCents: totalAddedCents,
+            description: `AR ${invoiceNumber} — ${family.primaryGuardianName}`,
+          },
+          ...itemsToInsert.map((item) => ({
+            accountCode: '4000',
+            creditCents: item.amountCents,
+            description: item.description,
+          })),
+        ],
+      });
+    }
 
     return Response.json({
       ok: true,
       invoiceId,
       invoiceNumber,
+      status: targetStatus,
       amountCents,
       includedBaseWeeklyCents,
       totalAddedCents,

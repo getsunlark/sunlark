@@ -33,6 +33,7 @@ const RunWeeklySchema = z
     periodEnd: z.string().refine(isValidIsoDate, 'Invalid period end date.'),
     dueDate: z.string().refine(isValidIsoDate, 'Invalid due date.'),
     schoolAgeRateMode: z.enum(['auto', 'break', 'regular']).optional().default('auto'),
+    releaseImmediately: z.boolean().optional().default(true),
   })
   .refine((d) => d.periodEnd >= d.periodStart, {
     message: 'Week end date must be on or after week start date.',
@@ -60,7 +61,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       );
     }
 
-    const { periodStart, periodEnd, dueDate, schoolAgeRateMode } = parsed.data;
+    const { periodStart, periodEnd, dueDate, schoolAgeRateMode, releaseImmediately } = parsed.data;
     const db = getDb(getWorkerEnv(locals).DB);
     const [activeFamilies, existingInvoices, existingItems, breakPeriods] = await Promise.all([
       db
@@ -92,6 +93,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     const year = new Date().getFullYear();
     let seq = existingInvoices.length + 1;
     let created = 0;
+    let draftsCreated = 0;
     let waivedPfcc = 0;
     let skipped = 0;
     let schoolAgeChildrenBilled = 0;
@@ -312,6 +314,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
           ? `${baseNote} · School-Age Break Rate (${schoolAgeResolution.labelSuffix})`
           : baseNote;
 
+      const targetStatus = releaseImmediately ? 'open' : 'draft';
+
       await db.insert(invoices).values({
         id: invoiceId,
         organizationId: orgId,
@@ -326,7 +330,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
         creditsCents: 0,
         totalCents,
         paidCents: 0,
-        status: 'open',
+        status: targetStatus,
         notes,
         createdAt: now,
       });
@@ -340,26 +344,30 @@ export const POST: APIRoute = async ({ request, locals }) => {
         }))
       );
 
-      const arAccount = receivableAccountForBillingType(billingType);
-      await postJournalEntry(db, {
-        organizationId: orgId,
-        entryDate: todayIsoDate(),
-        memo: `Invoice ${invoiceNumber} — ${fam.primaryGuardianName}`,
-        sourceType: 'invoice',
-        sourceId: invoiceId,
-        lines: [
-          {
-            accountCode: arAccount,
-            debitCents: totalCents,
-            description: `AR ${invoiceNumber} — ${fam.primaryGuardianName}`,
-          },
-          ...itemsToCreate.map((item) => ({
-            accountCode: item.accountCode || revenueAccountForBillingType(billingType),
-            creditCents: item.amountCents,
-            description: item.description,
-          })),
-        ],
-      });
+      if (releaseImmediately) {
+        const arAccount = receivableAccountForBillingType(billingType);
+        await postJournalEntry(db, {
+          organizationId: orgId,
+          entryDate: todayIsoDate(),
+          memo: `Invoice ${invoiceNumber} — ${fam.primaryGuardianName}`,
+          sourceType: 'invoice',
+          sourceId: invoiceId,
+          lines: [
+            {
+              accountCode: arAccount,
+              debitCents: totalCents,
+              description: `AR ${invoiceNumber} — ${fam.primaryGuardianName}`,
+            },
+            ...itemsToCreate.map((item) => ({
+              accountCode: item.accountCode || revenueAccountForBillingType(billingType),
+              creditCents: item.amountCents,
+              description: item.description,
+            })),
+          ],
+        });
+      } else {
+        draftsCreated++;
+      }
 
       created++;
     }
@@ -367,6 +375,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
     return Response.json({
       ok: true,
       created,
+      draftsCreated,
+      releaseImmediately,
       waivedPfcc,
       skipped,
       schoolAgeRate: {
