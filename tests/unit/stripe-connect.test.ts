@@ -271,13 +271,15 @@ describe('Stripe Connect Fee Config & Calculation', () => {
   });
 });
 
-describe('Stripe Connect Express REST Client', () => {
-  it('calls accounts, account_links, login_links, and retrieve with platform bearer auth', async () => {
+describe('Stripe Connect Express REST Client (Accounts v2)', () => {
+  it('calls v2 core/accounts, core/account_links (onboarding + dashboard), and v1 retrieve', async () => {
     const env = { STRIPE_SECRET_KEY: 'sk_live_platform_test' };
     const seen: Array<{
       url: string;
       method: string;
       auth: string | null;
+      contentType: string | null;
+      stripeVersion: string | null;
       idempotencyKey: string | null;
       body: string;
     }> = [];
@@ -288,19 +290,44 @@ describe('Stripe Connect Express REST Client', () => {
         url: String(url),
         method: init?.method || 'GET',
         auth: headers.Authorization ?? null,
+        contentType: headers['Content-Type'] ?? null,
+        stripeVersion: headers['Stripe-Version'] ?? null,
         idempotencyKey: headers['Idempotency-Key'] ?? null,
         body: typeof init?.body === 'string' ? init.body : '',
       });
       const urlStr = String(url);
-      if (urlStr.endsWith('/account_links')) {
+      if (urlStr.endsWith('/v2/core/account_links')) {
+        const parsedBody = JSON.parse(String(init?.body ?? '{}')) as {
+          use_case?: { type?: string };
+        };
+        if (parsedBody.use_case?.type === 'account_dashboard') {
+          return new Response(
+            JSON.stringify({ url: 'https://connect.stripe.com/express/acct_1' }),
+            { status: 200 }
+          );
+        }
         return new Response(
-          JSON.stringify({ url: 'https://connect.stripe.com/setup/e/acct_1', expires_at: 1700009999 }),
+          JSON.stringify({
+            url: 'https://connect.stripe.com/setup/e/acct_1',
+            expires_at: '2026-12-30T01:00:00.000Z',
+          }),
           { status: 200 }
         );
       }
-      if (urlStr.endsWith('/login_links')) {
+      if (urlStr.endsWith('/v2/core/accounts')) {
         return new Response(
-          JSON.stringify({ url: 'https://connect.stripe.com/express/acct_1' }),
+          JSON.stringify({
+            id: 'acct_test_1234',
+            contact_email: 'director@kingdomkids.test',
+            configuration: {
+              merchant: {
+                capabilities: {
+                  card_payments: { status: 'restricted' },
+                  stripe_balance: { payouts: { status: 'restricted' } },
+                },
+              },
+            },
+          }),
           { status: 200 }
         );
       }
@@ -325,20 +352,26 @@ describe('Stripe Connect Express REST Client', () => {
       mockFetch as unknown as typeof fetch
     );
     expect(created.id).toBe('acct_test_1234');
-    expect(seen[0].url).toBe('https://api.stripe.com/v1/accounts');
+    expect(created.charges_enabled).toBe(false);
+    expect(created.payouts_enabled).toBe(false);
+    expect(seen[0].url).toBe('https://api.stripe.com/v2/core/accounts');
     expect(seen[0].method).toBe('POST');
     expect(seen[0].auth).toBe('Bearer sk_live_platform_test');
-    const createParams = new URLSearchParams(seen[0].body);
-    expect(createParams.get('type')).toBeNull();
-    expect(createParams.get('controller[fees][payer]')).toBe('account');
-    expect(createParams.get('controller[losses][payments]')).toBe('stripe');
-    expect(createParams.get('controller[stripe_dashboard][type]')).toBe('express');
-    expect(createParams.get('controller[requirement_collection]')).toBe('stripe');
+    expect(seen[0].contentType).toBe('application/json');
+    expect(seen[0].stripeVersion).toBe('2026-11-18.endive');
     expect(seen[0].idempotencyKey).toBe('connect-acct-org_1');
-    expect(createParams.get('capabilities[card_payments][requested]')).toBe('true');
-    expect(createParams.get('capabilities[transfers][requested]')).toBe('true');
-    expect(createParams.get('metadata[organization_id]')).toBe('org_1');
-    expect(createParams.get('business_profile[name]')).toBe('Kingdom Kids');
+    const createBody = JSON.parse(seen[0].body) as Record<string, unknown>;
+    expect(createBody.dashboard).toBe('express');
+    expect(createBody.display_name).toBe('Kingdom Kids');
+    expect(createBody.contact_email).toBe('director@kingdomkids.test');
+    expect(createBody.defaults).toEqual({
+      responsibilities: { fees_collector: 'stripe', losses_collector: 'stripe' },
+    });
+    expect(createBody.configuration).toEqual({
+      merchant: { capabilities: { card_payments: { requested: true } } },
+    });
+    expect(createBody.identity).toEqual({ country: 'US' });
+    expect(createBody.metadata).toEqual({ organization_id: 'org_1', platform: 'sunlark' });
 
     const link = await createConnectAccountLink(
       env,
@@ -350,17 +383,36 @@ describe('Stripe Connect Express REST Client', () => {
       mockFetch as unknown as typeof fetch
     );
     expect(link.url).toContain('connect.stripe.com');
-    const linkParams = new URLSearchParams(seen[1].body);
-    expect(linkParams.get('type')).toBe('account_onboarding');
-    expect(linkParams.get('account')).toBe('acct_test_1234');
+    expect(seen[1].url).toBe('https://api.stripe.com/v2/core/account_links');
+    expect(seen[1].stripeVersion).toBe('2026-11-18.endive');
+    expect(JSON.parse(seen[1].body)).toEqual({
+      account: 'acct_test_1234',
+      use_case: {
+        type: 'account_onboarding',
+        account_onboarding: {
+          return_url: 'https://getsunlark.com/settings?connect=return#online-payments',
+          refresh_url: 'https://getsunlark.com/settings?connect=refresh#online-payments',
+        },
+      },
+    });
 
     const login = await createConnectLoginLink(
       env,
       'acct_test_1234',
-      mockFetch as unknown as typeof fetch
+      mockFetch as unknown as typeof fetch,
+      'https://getsunlark.com/settings?connect=refresh#online-payments'
     );
     expect(login.url).toContain('/express/acct_1');
-    expect(seen[2].url).toBe('https://api.stripe.com/v1/accounts/acct_test_1234/login_links');
+    expect(seen[2].url).toBe('https://api.stripe.com/v2/core/account_links');
+    expect(JSON.parse(seen[2].body)).toEqual({
+      account: 'acct_test_1234',
+      use_case: {
+        type: 'account_dashboard',
+        account_dashboard: {
+          refresh_url: 'https://getsunlark.com/settings?connect=refresh#online-payments',
+        },
+      },
+    });
 
     const retrieved = await retrieveConnectAccount(
       env,

@@ -152,7 +152,13 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
     }
 
     if (action === 'dashboard') {
-      const loginLink = await createConnectLoginLink(env, accountId);
+      const origin = resolveCanonicalOrigin(env, url.origin);
+      const loginLink = await createConnectLoginLink(
+        env,
+        accountId,
+        undefined,
+        `${origin}/settings?connect=refresh#online-payments`
+      );
       return Response.json({ url: loginLink.url });
     }
 

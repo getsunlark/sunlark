@@ -6,6 +6,8 @@ import { fetchWithTimeout } from '@/lib/http';
 import { StripeApiError, formEncode, type EnvRecord } from '@/lib/stripe';
 
 const STRIPE_API_BASE = 'https://api.stripe.com/v1';
+const STRIPE_API_V2_BASE = 'https://api.stripe.com/v2';
+const STRIPE_V2_API_VERSION = '2026-11-18.endive';
 
 export interface ConnectFeeConfig {
   /** Basis points of payment amount (100 = 1.0%). Range 0..5000. */
@@ -252,6 +254,78 @@ async function connectRequest<T>(
   return data as T;
 }
 
+async function connectV2Request<T>(
+  env: unknown,
+  method: 'GET' | 'POST',
+  path: string,
+  body?: Record<string, unknown>,
+  fetchImpl: typeof fetch = fetch,
+  idempotencyKey?: string
+): Promise<T> {
+  const secretKey = toEnvMap(env).STRIPE_SECRET_KEY?.trim();
+  if (!secretKey) {
+    throw new StripeApiError(
+      'STRIPE_SECRET_KEY is not configured.',
+      503,
+      'STRIPE_NOT_CONFIGURED'
+    );
+  }
+
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${secretKey}`,
+    'Stripe-Version': STRIPE_V2_API_VERSION,
+  };
+
+  let encodedBody: string | undefined;
+  if (method === 'POST') {
+    headers['Content-Type'] = 'application/json';
+    if (idempotencyKey?.trim()) {
+      headers['Idempotency-Key'] = idempotencyKey.trim();
+    }
+    encodedBody = JSON.stringify(body ?? {});
+  }
+
+  const res = await fetchWithTimeout(
+    `${STRIPE_API_V2_BASE}${path}`,
+    {
+      method,
+      headers,
+      body: encodedBody,
+    },
+    20_000,
+    fetchImpl
+  );
+
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: { message?: string; code?: string };
+  };
+
+  if (!res.ok) {
+    throw new StripeApiError(
+      data.error?.message || `Stripe Connect v2 API error (${res.status})`,
+      res.status,
+      data.error?.code
+    );
+  }
+
+  return data as T;
+}
+
+interface StripeV2AccountResponse {
+  id: string;
+  contact_email?: string | null;
+  configuration?: {
+    merchant?: {
+      capabilities?: {
+        card_payments?: { status?: string | null } | null;
+        stripe_balance?: {
+          payouts?: { status?: string | null } | null;
+        } | null;
+      } | null;
+    } | null;
+  } | null;
+}
+
 export async function createConnectExpressAccount(
   env: unknown,
   params: {
@@ -264,41 +338,60 @@ export async function createConnectExpressAccount(
   fetchImpl?: typeof fetch
 ): Promise<StripeConnectAccount> {
   const payload: Record<string, unknown> = {
-    controller: {
-      fees: { payer: 'account' },
-      losses: { payments: 'stripe' },
-      stripe_dashboard: { type: 'express' },
-      requirement_collection: 'stripe',
+    dashboard: 'express',
+    defaults: {
+      responsibilities: {
+        fees_collector: 'stripe',
+        losses_collector: 'stripe',
+      },
     },
-    country: params.country || 'US',
-    capabilities: {
-      card_payments: { requested: true },
-      transfers: { requested: true },
+    configuration: {
+      merchant: {
+        capabilities: {
+          card_payments: { requested: true },
+        },
+      },
+    },
+    identity: {
+      country: params.country || 'US',
     },
     metadata: {
       organization_id: params.organizationId,
       platform: 'sunlark',
     },
+    include: ['configuration.merchant', 'identity', 'defaults'],
   };
 
   const centerName = params.centerName.trim();
   if (centerName) {
-    payload.business_profile = { name: centerName };
+    payload.display_name = centerName;
   }
   const email = params.email?.trim();
   if (email) {
-    payload.email = email;
+    payload.contact_email = email;
   }
 
   const idempotencyKey = params.idempotencyKey?.trim() || `connect-acct-${params.organizationId}`;
-  return connectRequest<StripeConnectAccount>(
+  const created = await connectV2Request<StripeV2AccountResponse>(
     env,
     'POST',
-    '/accounts',
+    '/core/accounts',
     payload,
     fetchImpl,
     idempotencyKey
   );
+
+  const cardStatus = created.configuration?.merchant?.capabilities?.card_payments?.status;
+  const payoutsStatus =
+    created.configuration?.merchant?.capabilities?.stripe_balance?.payouts?.status;
+
+  return {
+    id: created.id,
+    charges_enabled: cardStatus === 'active',
+    payouts_enabled: payoutsStatus === 'active',
+    details_submitted: false,
+    email: created.contact_email ?? email ?? null,
+  };
 }
 
 export async function retrieveConnectAccount(
@@ -323,16 +416,20 @@ export async function createConnectAccountLink(
     refreshUrl: string;
   },
   fetchImpl?: typeof fetch
-): Promise<{ url: string; expires_at: number }> {
-  return connectRequest<{ url: string; expires_at: number }>(
+): Promise<{ url: string; expires_at: string | number }> {
+  return connectV2Request<{ url: string; expires_at: string | number }>(
     env,
     'POST',
-    '/account_links',
+    '/core/account_links',
     {
       account: params.accountId,
-      type: 'account_onboarding',
-      return_url: params.returnUrl,
-      refresh_url: params.refreshUrl,
+      use_case: {
+        type: 'account_onboarding',
+        account_onboarding: {
+          return_url: params.returnUrl,
+          refresh_url: params.refreshUrl,
+        },
+      },
     },
     fetchImpl
   );
@@ -341,13 +438,26 @@ export async function createConnectAccountLink(
 export async function createConnectLoginLink(
   env: unknown,
   accountId: string,
-  fetchImpl?: typeof fetch
+  fetchImpl?: typeof fetch,
+  refreshUrl?: string
 ): Promise<{ url: string }> {
-  return connectRequest<{ url: string }>(
+  const accountDashboard: Record<string, string> = {};
+  if (refreshUrl?.trim()) {
+    accountDashboard.refresh_url = refreshUrl.trim();
+  }
+  return connectV2Request<{ url: string }>(
     env,
     'POST',
-    `/accounts/${encodeURIComponent(accountId)}/login_links`,
-    undefined,
+    '/core/account_links',
+    {
+      account: accountId,
+      use_case: {
+        type: 'account_dashboard',
+        ...(Object.keys(accountDashboard).length > 0
+          ? { account_dashboard: accountDashboard }
+          : {}),
+      },
+    },
     fetchImpl
   );
 }
