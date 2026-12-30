@@ -174,6 +174,15 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
   } catch (err) {
     if (err instanceof StripeApiError) {
       console.error('[Stripe Connect POST] Stripe API error:', err.status, err.code, err.message);
+      if (err.code === 'account_create_activation_required') {
+        return Response.json(
+          {
+            error:
+              'Your live Stripe platform account still needs activation before connecting centers. Complete activation at dashboard.stripe.com/account/onboarding and try again.',
+          },
+          { status: 503 }
+        );
+      }
       return Response.json(
         { error: 'Stripe could not complete that request right now. Please try again shortly.' },
         { status: 502 }

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { invoiceItems, invoices, families } from '@/db/schema';
 import { createScopedDb, normalizeScopedRole, ScopedDbForbiddenError } from '@/db/scoped';
 import { postJournalEntry, receivableAccountForBillingType, revenueAccountForBillingType } from '@/lib/accounting';
+import { cancelUnpaidInvoice } from '@/lib/billing-invoices';
 import { todayIsoDate } from '@/lib/rules';
 
 const ReleaseSchema = z.discriminatedUnion('action', [
@@ -17,6 +18,10 @@ const ReleaseSchema = z.discriminatedUnion('action', [
   }),
   z.object({
     action: z.literal('delete_draft'),
+    invoiceId: z.string().min(1),
+  }),
+  z.object({
+    action: z.literal('cancel_invoice'),
     invoiceId: z.string().min(1),
   }),
 ]);
@@ -82,6 +87,19 @@ export const POST: APIRoute = async ({ request, locals }) => {
         .where(scoped.orgScope(invoices, eq(invoices.id, inv.id)));
 
       return Response.json({ ok: true, deletedId: inv.id });
+    }
+
+    if (d.action === 'cancel_invoice') {
+      // Enforce ScopedDb role checks across all touched accounting & billing tables
+      scoped.write('invoices');
+      scoped.write('journal_entries');
+      scoped.write('journal_lines');
+
+      const result = await cancelUnpaidInvoice(scoped.db, orgId, d.invoiceId);
+      if (!result.ok) {
+        return Response.json({ error: result.error }, { status: result.status });
+      }
+      return Response.json(result);
     }
 
     const draftsToRelease =

@@ -507,9 +507,10 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
           <div class="md:hidden space-y-2.5">
             {allInvoices.map((inv) => {
               const fam = famMap.get(inv.familyId);
-              const balance = Math.max(0, inv.totalCents - inv.paidCents);
+              const balance = inv.status === 'void' ? 0 : Math.max(0, inv.totalCents - inv.paidCents);
               const isBreakRate = Boolean(inv.notes?.includes('School-Age Break Rate'));
               const canSendPayLink = (inv.status === 'open' || inv.status === 'partial') && balance > 0;
+              const canCancelInvoice = inv.status === 'open' && inv.paidCents === 0;
               return (
                 <div class="sl-mobile-card text-xs">
                   <div class="flex items-start justify-between gap-2">
@@ -532,12 +533,14 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
                           ? 'bg-emerald-100 text-emerald-800'
                           : inv.status === 'draft'
                             ? 'bg-indigo-100 text-indigo-900'
-                            : inv.status === 'waived'
-                              ? 'bg-purple-100 text-sl-primary'
-                              : 'bg-amber-100 text-amber-900',
+                            : inv.status === 'void'
+                              ? 'bg-slate-100 text-slate-600'
+                              : inv.status === 'waived'
+                                ? 'bg-purple-100 text-sl-primary'
+                                : 'bg-amber-100 text-amber-900',
                       ]}
                     >
-                      {inv.status}
+                      {inv.status === 'void' ? 'Canceled' : inv.status}
                     </span>
                   </div>
                   <div class="text-[11px] text-sl-muted mt-1.5">{inv.periodStart} → {inv.periodEnd}</div>
@@ -576,24 +579,38 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
                         Delete
                       </button>
                     </div>
-                  ) : canSendPayLink && (
+                  ) : (canSendPayLink || canCancelInvoice) && (
                     <div class="mt-2.5 flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        data-copy-pay-link={inv.id}
-                        data-invoice-number={inv.invoiceNumber}
-                        class="sl-btn-outline !min-h-[36px] text-[11px] py-1 px-2.5 flex-1"
-                      >
-                        Copy Pay Link
-                      </button>
-                      <button
-                        type="button"
-                        data-email-pay-link={inv.id}
-                        data-invoice-number={inv.invoiceNumber}
-                        class="sl-btn-primary !min-h-[36px] text-[11px] py-1 px-2.5 flex-1"
-                      >
-                        Email Link
-                      </button>
+                      {canSendPayLink && (
+                        <>
+                          <button
+                            type="button"
+                            data-copy-pay-link={inv.id}
+                            data-invoice-number={inv.invoiceNumber}
+                            class="sl-btn-outline !min-h-[36px] text-[11px] py-1 px-2.5 flex-1"
+                          >
+                            Copy Pay Link
+                          </button>
+                          <button
+                            type="button"
+                            data-email-pay-link={inv.id}
+                            data-invoice-number={inv.invoiceNumber}
+                            class="sl-btn-primary !min-h-[36px] text-[11px] py-1 px-2.5 flex-1"
+                          >
+                            Email Link
+                          </button>
+                        </>
+                      )}
+                      {canCancelInvoice && (
+                        <button
+                          type="button"
+                          data-cancel-invoice={inv.id}
+                          data-invoice-number={inv.invoiceNumber}
+                          class="sl-btn-outline !min-h-[36px] text-[11px] py-1 px-2.5 text-red-700 border-red-200 hover:bg-red-50"
+                        >
+                          Cancel
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -618,9 +635,10 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
               <tbody class="divide-y divide-sl-line/60">
                 {allInvoices.map((inv) => {
                   const fam = famMap.get(inv.familyId);
-                  const balance = Math.max(0, inv.totalCents - inv.paidCents);
+                  const balance = inv.status === 'void' ? 0 : Math.max(0, inv.totalCents - inv.paidCents);
                   const isBreakRate = Boolean(inv.notes?.includes('School-Age Break Rate'));
                   const canSendPayLink = (inv.status === 'open' || inv.status === 'partial') && balance > 0;
+                  const canCancelInvoice = inv.status === 'open' && inv.paidCents === 0;
                   return (
                     <tr>
                       <td class="py-3 px-2.5 first:pl-0 font-bold text-sl-primary whitespace-nowrap">{inv.invoiceNumber}</td>
@@ -656,12 +674,14 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
                               ? 'bg-emerald-100 text-emerald-800'
                               : inv.status === 'draft'
                                 ? 'bg-indigo-100 text-indigo-900'
-                                : inv.status === 'waived'
-                                  ? 'bg-purple-100 text-sl-primary'
-                                  : 'bg-amber-100 text-amber-900',
+                                : inv.status === 'void'
+                                  ? 'bg-slate-100 text-slate-600'
+                                  : inv.status === 'waived'
+                                    ? 'bg-purple-100 text-sl-primary'
+                                    : 'bg-amber-100 text-amber-900',
                           ]}
                         >
-                          {inv.status}
+                          {inv.status === 'void' ? 'Canceled' : inv.status}
                         </span>
                       </td>
                       <td class="py-3 px-2.5 last:pr-0 text-right whitespace-nowrap">
@@ -684,24 +704,38 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
                               Delete
                             </button>
                           </div>
-                        ) : canSendPayLink ? (
+                        ) : (canSendPayLink || canCancelInvoice) ? (
                           <div class="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              data-copy-pay-link={inv.id}
-                              data-invoice-number={inv.invoiceNumber}
-                              class="sl-btn-outline !min-h-[32px] text-[11px] py-1 px-2.5"
-                            >
-                              Copy Pay Link
-                            </button>
-                            <button
-                              type="button"
-                              data-email-pay-link={inv.id}
-                              data-invoice-number={inv.invoiceNumber}
-                              class="sl-btn-primary !min-h-[32px] text-[11px] py-1 px-2.5"
-                            >
-                              Email Link
-                            </button>
+                            {canSendPayLink && (
+                              <>
+                                <button
+                                  type="button"
+                                  data-copy-pay-link={inv.id}
+                                  data-invoice-number={inv.invoiceNumber}
+                                  class="sl-btn-outline !min-h-[32px] text-[11px] py-1 px-2.5"
+                                >
+                                  Copy Pay Link
+                                </button>
+                                <button
+                                  type="button"
+                                  data-email-pay-link={inv.id}
+                                  data-invoice-number={inv.invoiceNumber}
+                                  class="sl-btn-primary !min-h-[32px] text-[11px] py-1 px-2.5"
+                                >
+                                  Email Link
+                                </button>
+                              </>
+                            )}
+                            {canCancelInvoice && (
+                              <button
+                                type="button"
+                                data-cancel-invoice={inv.id}
+                                data-invoice-number={inv.invoiceNumber}
+                                class="sl-btn-outline !min-h-[32px] text-[11px] py-1 px-2.5 text-red-700 border-red-200 hover:bg-red-50"
+                              >
+                                Cancel
+                              </button>
+                            )}
                           </div>
                         ) : (
                           <span class="text-[11px] text-sl-muted">—</span>
@@ -1397,6 +1431,32 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
           location.reload();
         } else {
           showBanner(releaseMsg, d.error || `Failed to delete ${invoiceNumber}.`, 'error');
+        }
+      });
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('[data-cancel-invoice]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const invoiceId = btn.dataset.cancelInvoice;
+        const invoiceNumber = btn.dataset.invoiceNumber || 'this invoice';
+        if (
+          !invoiceId ||
+          !window.confirm(
+            `Cancel invoice ${invoiceNumber}? This marks it void, hides it from the Parent Portal, disables its pay link, and posts a reversing journal entry in Books.`
+          )
+        ) {
+          return;
+        }
+        const res = await fetch('/api/billing/release', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'cancel_invoice', invoiceId }),
+        });
+        const d = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+        if (res.ok && d.ok) {
+          location.reload();
+        } else {
+          showBanner(releaseMsg, d.error || `Failed to cancel ${invoiceNumber}.`, 'error');
         }
       });
     });
