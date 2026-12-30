@@ -26,7 +26,7 @@ export interface StripeConnectAccount {
   email?: string | null;
 }
 
-const DEFAULT_FEE_BPS = 100; // 1.0%
+const DEFAULT_FEE_BPS = 0; // 0% default during design-partner launch
 const DEFAULT_FEE_FIXED_CENTS = 0;
 const DEFAULT_FEE_MIN_CENTS = 0;
 

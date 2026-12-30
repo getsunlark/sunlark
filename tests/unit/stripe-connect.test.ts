@@ -163,11 +163,15 @@ function createTestD1() {
 }
 
 describe('Stripe Connect Fee Config & Calculation', () => {
-  it('defaults to 1.0% (100 bps) + $0.00 and computes accurate fees', () => {
+  it('defaults to 0% (0 bps) + $0.00 and computes accurate fees when configured', () => {
     const cfg = resolveConnectFeeConfig({});
-    expect(cfg).toEqual({ bps: 100, fixedCents: 0, minCents: 0, maxCents: null });
-    expect(computeApplicationFeeCents(30000, cfg)).toBe(300);
-    expect(formatConnectFeeSummary(cfg)).toBe('1.0%');
+    expect(cfg).toEqual({ bps: 0, fixedCents: 0, minCents: 0, maxCents: null });
+    expect(computeApplicationFeeCents(30000, cfg)).toBe(0);
+    expect(formatConnectFeeSummary(cfg)).toBe('0% (no platform fee)');
+
+    const pctCfg = resolveConnectFeeConfig({ STRIPE_CONNECT_FEE_BPS: '100' });
+    expect(computeApplicationFeeCents(30000, pctCfg)).toBe(300);
+    expect(formatConnectFeeSummary(pctCfg)).toBe('1.0%');
   });
 
   it('supports flat, hybrid, min/max caps, zero fee, and strict < amountCents invariant', () => {
@@ -211,7 +215,7 @@ describe('Stripe Connect Fee Config & Calculation', () => {
       STRIPE_CONNECT_FEE_MIN_CENTS: '999999',
       STRIPE_CONNECT_FEE_MAX_CENTS: 'abc',
     });
-    expect(cfg).toEqual({ bps: 100, fixedCents: 0, minCents: 100_000, maxCents: null });
+    expect(cfg).toEqual({ bps: 0, fixedCents: 0, minCents: 100_000, maxCents: null });
   });
   it('supports per-tenant 0% design partner fee overrides even when global env sets bps/fixed/min', async () => {
     const base = resolveConnectFeeConfig({

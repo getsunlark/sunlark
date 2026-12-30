@@ -136,7 +136,7 @@ const twilioTokenBadge = badgeMeta(status?.twilioAuthToken);
           or webhooks to copy. Parent tuition payments settle directly to your center’s Stripe Express
           account{' '}
           <span id="connect-fee-copy">
-            {connectStatus?.feeSummary === '0% (no platform fee)' ? (
+            {!connectStatus?.feeSummary || connectStatus.feeSummary === '0% (no platform fee)' ? (
               <>
                 with{' '}
                 <strong id="connect-fee-summary" class="text-sl-primary">
@@ -148,7 +148,7 @@ const twilioTokenBadge = badgeMeta(status?.twilioAuthToken);
               <>
                 with a platform fee of{' '}
                 <strong id="connect-fee-summary" class="text-sl-primary">
-                  {connectStatus?.feeSummary ?? '1.0%'}
+                  {connectStatus.feeSummary}
                 </strong>{' '}
                 deducted from each payout.
               </>
