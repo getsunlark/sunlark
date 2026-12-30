@@ -10,6 +10,7 @@ import {
   encryptSecretValue,
   getTenantIntegrationStatus,
   IntegrationDecryptError,
+  isCommsFallbacksEnabled,
   maskLast4,
   MissingEncryptionKeyError,
   resolveTenantEmailFallback,
@@ -19,6 +20,10 @@ import {
 
 const MIGRATION_0017 = readFileSync(
   resolve(process.cwd(), 'migrations/0017_tuition_pay_links_and_integrations.sql'),
+  'utf8'
+);
+const MIGRATION_0021 = readFileSync(
+  resolve(process.cwd(), 'migrations/0021_stripe_connect.sql'),
   'utf8'
 );
 
@@ -31,6 +36,7 @@ function createTestD1(): { d1: D1Database; sqlite: DatabaseSync } {
     INSERT INTO organization (id, name, slug, created_at) VALUES ('org_2', 'Center Two', 'center-two', 1700000000000);
   `);
   sqlite.exec(MIGRATION_0017);
+  sqlite.exec(MIGRATION_0021);
 
   function makePrepared(sql: string, bound: unknown[] = []) {
     return {
@@ -227,5 +233,25 @@ describe('Encrypted Per-Tenant Integration Settings', () => {
       'org_1'
     );
     expect(status.stripeSecretKey).toEqual({ configured: true, last4: null, source: 'tenant' });
+  });
+
+  it('hides Email and Twilio fallback UI behind FEATURE_COMMS_FALLBACKS (default false)', async () => {
+    const { d1 } = createTestD1();
+    const db = getDb(d1);
+
+    expect(isCommsFallbacksEnabled({})).toBe(false);
+    expect(isCommsFallbacksEnabled({ FEATURE_COMMS_FALLBACKS: 'false' })).toBe(false);
+    expect(isCommsFallbacksEnabled({ FEATURE_COMMS_FALLBACKS: 'true' })).toBe(true);
+    expect(isCommsFallbacksEnabled({ FEATURE_COMMS_FALLBACKS: 'TRUE' })).toBe(true);
+
+    const defaultStatus = await getTenantIntegrationStatus({}, db, 'org_1');
+    expect(defaultStatus.commsFallbacksEnabled).toBe(false);
+
+    const enabledStatus = await getTenantIntegrationStatus(
+      { FEATURE_COMMS_FALLBACKS: 'true' },
+      db,
+      'org_1'
+    );
+    expect(enabledStatus.commsFallbacksEnabled).toBe(true);
   });
 });

@@ -34,6 +34,7 @@ const PUBLIC_API_ALLOWLIST: Record<string, string> = {
   'public/sign-enrollment.ts': 'Public remote parent e-signature endpoint (verified via single-use SHA-256 token)',
   'tenant/logo/[orgId].ts': 'Public GET/HEAD center logo badge image endpoint',
   'webhooks/stripe.ts': 'Stripe webhook verified via HMAC-SHA256 signature',
+  'webhooks/stripe-connect.ts': 'Stripe Connect webhook verified via HMAC-SHA256 signature',
   'webhooks/tuition-stripe.ts': 'Stripe tuition pay-link webhook verified via HMAC-SHA256 signature',
 };
 

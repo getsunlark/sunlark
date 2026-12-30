@@ -1,19 +1,58 @@
 ---
 import { getDb } from '@/db';
 import { getWorkerEnv } from '@/lib/cf-env';
-import { getTenantIntegrationStatus, type TenantIntegrationStatus } from '@/lib/integrations';
+import {
+  getTenantIntegrationStatus,
+  saveTenantConnectAccount,
+  type TenantIntegrationStatus,
+} from '@/lib/integrations';
+import { retrieveConnectAccount } from '@/lib/stripe-connect';
 
 interface Props {
   initialStatus?: TenantIntegrationStatus;
 }
 
 const org = Astro.locals.organization;
+const env = getWorkerEnv(Astro.locals);
+const db = org ? getDb(env.DB) : null;
 let status = Astro.props.initialStatus ?? null;
-if (!status && org) {
-  const env = getWorkerEnv(Astro.locals);
-  const db = getDb(env.DB);
+if (!status && org && db) {
   status = await getTenantIntegrationStatus(env, db, org.id);
 }
+
+const connectQueryParam = Astro.url.searchParams.get('connect');
+if (
+  connectQueryParam === 'return' &&
+  org &&
+  db &&
+  status?.connect.connected &&
+  status.connect.accountId &&
+  status.connect.available
+) {
+  try {
+    const account = await retrieveConnectAccount(env, status.connect.accountId);
+    await saveTenantConnectAccount(db, org.id, account);
+    status = await getTenantIntegrationStatus(env, db, org.id);
+  } catch (err) {
+    console.warn('[IntegrationsSettingsCard] Connect return sync failed:', err);
+  }
+}
+
+const connectStatus = status?.connect;
+const connectBadge = connectStatus?.chargesEnabled && connectStatus?.payoutsEnabled
+  ? { text: 'Ready for Payouts', cls: 'bg-emerald-50 text-emerald-900 border-emerald-200' }
+  : connectStatus?.chargesEnabled
+    ? { text: 'Charges Active (Payouts Pending)', cls: 'bg-amber-50 text-amber-900 border-amber-200' }
+    : connectStatus?.connected
+      ? { text: 'Setup Incomplete', cls: 'bg-amber-50 text-amber-900 border-amber-200' }
+      : { text: 'Not Connected', cls: 'bg-slate-100 text-slate-600 border-slate-200' };
+
+const showByoOpen =
+  !status?.connect.available ||
+  status?.stripeSecretKey.source === 'tenant' ||
+  status?.stripeWebhookSecret.source === 'tenant';
+
+const showCommsFallbacks = Boolean(status?.commsFallbacksEnabled);
 
 const webhookUrl = `${Astro.url.origin}/api/webhooks/tuition-stripe`;
 
@@ -50,7 +89,9 @@ const twilioTokenBadge = badgeMeta(status?.twilioAuthToken);
         Encrypted Per-Tenant Credentials (AES-256-GCM)
       </p>
       <h2 class="text-lg font-extrabold text-sl-primary mt-0.5">
-        Online Tuition Payments, Email &amp; SMS Integrations
+        {showCommsFallbacks
+          ? 'Online Tuition Payments, Email & SMS Integrations'
+          : 'Online Tuition Payments'}
       </h2>
       <p class="text-xs text-sl-muted mt-1 max-w-2xl">
         Secrets are encrypted at rest with AES-256-GCM before saving to D1 and are never sent back to
@@ -81,231 +122,376 @@ const twilioTokenBadge = badgeMeta(status?.twilioAuthToken);
     </div>
   )}
 
-  <form id="integrations-form" class="space-y-6" autocomplete="off">
-    <!-- Stripe Tuition Payments -->
-    <fieldset class="rounded-xl border border-sl-line p-4 space-y-4">
-      <legend class="px-2 text-xs font-extrabold uppercase tracking-wider text-sl-primary">
-        Stripe Tuition Pay Links
-      </legend>
-
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div>
-          <div class="flex items-center justify-between gap-2 mb-1">
-            <label for="int-stripe-secret" class="text-xs font-bold text-sl-ink">
-              Stripe Secret Key
-            </label>
-            <span
-              data-badge-for="stripeSecretKey"
-              class={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ${stripeKeyBadge.cls}`}
-            >
-              {stripeKeyBadge.text}
-            </span>
-          </div>
-          <div class="flex items-center gap-2">
-            <input
-              id="int-stripe-secret"
-              name="stripeSecretKey"
-              type="password"
-              autocomplete="new-password"
-              placeholder="sk_live_... or sk_test_..."
-              class="sl-input text-xs font-mono flex-1"
-            />
-            <button
-              type="button"
-              data-clear-field="stripeSecretKey"
-              hidden={status?.stripeSecretKey.source !== 'tenant'}
-              class="sl-btn-outline text-xs px-3 py-2 min-h-[40px]"
-            >
-              Clear
-            </button>
-          </div>
-        </div>
-
-        <div>
-          <div class="flex items-center justify-between gap-2 mb-1">
-            <label for="int-stripe-webhook" class="text-xs font-bold text-sl-ink">
-              Stripe Webhook Signing Secret
-            </label>
-            <span
-              data-badge-for="stripeWebhookSecret"
-              class={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ${stripeWebhookBadge.cls}`}
-            >
-              {stripeWebhookBadge.text}
-            </span>
-          </div>
-          <div class="flex items-center gap-2">
-            <input
-              id="int-stripe-webhook"
-              name="stripeWebhookSecret"
-              type="password"
-              autocomplete="new-password"
-              placeholder="whsec_..."
-              class="sl-input text-xs font-mono flex-1"
-            />
-            <button
-              type="button"
-              data-clear-field="stripeWebhookSecret"
-              hidden={status?.stripeWebhookSecret.source !== 'tenant'}
-              class="sl-btn-outline text-xs px-3 py-2 min-h-[40px]"
-            >
-              Clear
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div class="rounded-lg bg-sl-canvas border border-sl-line px-3 py-2.5 text-xs">
-        <div class="font-bold text-sl-primary mb-1">Tuition Webhook Endpoint</div>
-        <div class="flex items-center gap-2">
-          <input
-            type="text"
-            readonly
-            value={webhookUrl}
-            id="tuition-webhook-url"
-            class="sl-input text-xs font-mono bg-white flex-1 py-1.5"
-          />
-          <button
-            type="button"
-            id="copy-webhook-url-btn"
-            class="sl-btn-outline text-xs px-3 py-1.5 min-h-[36px] whitespace-nowrap"
-          >
-            Copy URL
-          </button>
-        </div>
-        <p class="text-[11px] text-sl-muted mt-1">
-          In Stripe, subscribe this endpoint to <code class="font-mono">checkout.session.completed</code>{' '}
-          and <code class="font-mono">checkout.session.async_payment_succeeded</code>.
+  <!-- Stripe Connect Express (Direct Charges) — Recommended -->
+  <section
+    id="online-payments"
+    class="mb-6 rounded-xl border border-sl-line bg-sl-infant/30 p-4 sm:p-5 space-y-3"
+  >
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div class="min-w-0">
+        <p class="text-[11px] font-extrabold uppercase tracking-widest text-sl-accent">
+          Stripe Connect Express · Direct Charges
+        </p>
+        <h3 class="text-base font-extrabold text-sl-primary mt-0.5">
+          Sunlark Payouts (Recommended)
+        </h3>
+        <p class="text-xs text-sl-muted mt-1 max-w-2xl">
+          Connect your center’s bank account in minutes using Stripe’s guided onboarding — no API keys
+          or webhooks to copy. Parent tuition payments settle directly to your center’s Stripe Express
+          account{' '}
+          <span id="connect-fee-copy">
+            {!connectStatus?.feeSummary || connectStatus.feeSummary === '0% (no platform fee)' ? (
+              <>
+                with{' '}
+                <strong id="connect-fee-summary" class="text-sl-primary">
+                  no Sunlark platform fee (0%)
+                </strong>
+                .
+              </>
+            ) : (
+              <>
+                with a platform fee of{' '}
+                <strong id="connect-fee-summary" class="text-sl-primary">
+                  {connectStatus.feeSummary}
+                </strong>{' '}
+                deducted from each payout.
+              </>
+            )}
+          </span>
         </p>
       </div>
-    </fieldset>
+      <span
+        id="connect-status-badge"
+        class={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold border whitespace-nowrap ${connectBadge.cls}`}
+      >
+        {connectBadge.text}
+      </span>
+    </div>
 
-    <!-- Email Fallback (Resend) -->
-    <fieldset class="rounded-xl border border-sl-line p-4 space-y-3">
-      <legend class="px-2 text-xs font-extrabold uppercase tracking-wider text-sl-primary">
-        Email Fallback (Resend)
-      </legend>
-      <p class="text-[11px] text-sl-muted">
-        Used for pay links and overdue reminders only when native Cloudflare Email Service is unavailable.
-      </p>
-      <div class="max-w-md">
-        <div class="flex items-center justify-between gap-2 mb-1">
-          <label for="int-resend-key" class="text-xs font-bold text-sl-ink">Resend API Key</label>
-          <span
-            data-badge-for="resendApiKey"
-            class={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ${resendBadge.cls}`}
-          >
-            {resendBadge.text}
-          </span>
-        </div>
-        <div class="flex items-center gap-2">
-          <input
-            id="int-resend-key"
-            name="resendApiKey"
-            type="password"
-            autocomplete="new-password"
-            placeholder="re_..."
-            class="sl-input text-xs font-mono flex-1"
-          />
+    {connectQueryParam === 'return' && (
+      <div
+        role="status"
+        class="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900"
+      >
+        <strong class="font-extrabold">Welcome back from Stripe!</strong>{' '}
+        {connectStatus?.chargesEnabled
+          ? 'Your center is ready to accept online card and ACH tuition payments.'
+          : 'Your account status has been refreshed. If Stripe still needs verification details, click Continue Stripe Onboarding.'}
+      </div>
+    )}
+
+    {connectQueryParam === 'refresh' && (
+      <div
+        role="status"
+        class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+      >
+        <strong class="font-extrabold">Onboarding link expired.</strong> Click below to generate a
+        fresh Stripe onboarding link and pick up where you left off.
+      </div>
+    )}
+
+    <div id="connect-controls" class="flex flex-wrap items-center gap-2 pt-1">
+      {!connectStatus?.available ? (
+        <p class="text-xs text-sl-muted">
+          Stripe Connect requires <code class="font-mono font-bold">STRIPE_SECRET_KEY</code> to be
+          configured in the Worker environment. You can still configure your own Stripe keys below.
+        </p>
+      ) : (
+        <>
           <button
             type="button"
-            data-clear-field="resendApiKey"
-            hidden={status?.resendApiKey.source !== 'tenant'}
+            id="connect-onboard-btn"
+            hidden={Boolean(connectStatus.chargesEnabled && connectStatus.payoutsEnabled)}
+            class="sl-btn-primary text-xs px-4 py-2 min-h-[40px]"
+          >
+            {connectStatus.connected
+              ? 'Continue Stripe Onboarding'
+              : 'Connect Bank & Enable Online Tuition'}
+          </button>
+
+          <button
+            type="button"
+            id="connect-dashboard-btn"
+            hidden={!connectStatus.chargesEnabled}
+            class="sl-btn-primary text-xs px-4 py-2 min-h-[40px]"
+          >
+            Open Payouts Dashboard ↗
+          </button>
+
+          <button
+            type="button"
+            id="connect-refresh-btn"
+            hidden={!connectStatus.connected}
             class="sl-btn-outline text-xs px-3 py-2 min-h-[40px]"
           >
-            Clear
+            Refresh Status
+          </button>
+
+          <button
+            type="button"
+            id="connect-disconnect-btn"
+            hidden={!connectStatus.connected}
+            class="sl-btn-outline text-xs px-3 py-2 min-h-[40px] text-red-700 border-red-200 hover:bg-red-50"
+          >
+            Disconnect
+          </button>
+
+          <span
+            id="connect-account-mask"
+            hidden={!connectStatus.connected}
+            class="text-xs font-mono text-sl-muted ml-auto"
+          >
+            {connectStatus.accountIdLast4 ? `acct_••••${connectStatus.accountIdLast4}` : ''}
+          </span>
+        </>
+      )}
+    </div>
+
+    <p id="connect-feedback" class="text-xs font-bold hidden" role="status"></p>
+  </section>
+
+  <form id="integrations-form" class="space-y-6" autocomplete="off">
+    <!-- Advanced / Self-Hosted: Bring Your Own Stripe Keys -->
+    <details
+      id="byo-stripe-details"
+      open={showByoOpen}
+      class="rounded-xl border border-sl-line bg-white"
+    >
+      <summary class="cursor-pointer select-none px-4 py-3 text-xs font-extrabold uppercase tracking-wider text-sl-primary hover:bg-sl-canvas/60 rounded-xl">
+        Advanced / Self-Hosted: Bring Your Own Stripe Keys
+      </summary>
+      <div class="px-4 pb-4 pt-2 space-y-4 border-t border-sl-line/70">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <label for="int-stripe-secret" class="text-xs font-bold text-sl-ink">
+                Stripe Secret Key
+              </label>
+              <span
+                data-badge-for="stripeSecretKey"
+                class={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ${stripeKeyBadge.cls}`}
+              >
+                {stripeKeyBadge.text}
+              </span>
+            </div>
+            <div class="flex items-center gap-2">
+              <input
+                id="int-stripe-secret"
+                name="stripeSecretKey"
+                type="password"
+                autocomplete="new-password"
+                placeholder="sk_live_... or sk_test_..."
+                class="sl-input text-xs font-mono flex-1"
+              />
+              <button
+                type="button"
+                data-clear-field="stripeSecretKey"
+                hidden={status?.stripeSecretKey.source !== 'tenant'}
+                class="sl-btn-outline text-xs px-3 py-2 min-h-[40px]"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <label for="int-stripe-webhook" class="text-xs font-bold text-sl-ink">
+                Stripe Webhook Signing Secret
+              </label>
+              <span
+                data-badge-for="stripeWebhookSecret"
+                class={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ${stripeWebhookBadge.cls}`}
+              >
+                {stripeWebhookBadge.text}
+              </span>
+            </div>
+            <div class="flex items-center gap-2">
+              <input
+                id="int-stripe-webhook"
+                name="stripeWebhookSecret"
+                type="password"
+                autocomplete="new-password"
+                placeholder="whsec_..."
+                class="sl-input text-xs font-mono flex-1"
+              />
+              <button
+                type="button"
+                data-clear-field="stripeWebhookSecret"
+                hidden={status?.stripeWebhookSecret.source !== 'tenant'}
+                class="sl-btn-outline text-xs px-3 py-2 min-h-[40px]"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="rounded-lg bg-sl-canvas border border-sl-line px-3 py-2.5 text-xs">
+          <div class="font-bold text-sl-primary mb-1">Tuition Webhook Endpoint</div>
+          <div class="flex items-center gap-2">
+            <input
+              type="text"
+              readonly
+              value={webhookUrl}
+              id="tuition-webhook-url"
+              class="sl-input text-xs font-mono bg-white flex-1 py-1.5"
+            />
+            <button
+              type="button"
+              id="copy-webhook-url-btn"
+              class="sl-btn-outline text-xs px-3 py-1.5 min-h-[36px] whitespace-nowrap"
+            >
+              Copy URL
+            </button>
+          </div>
+          <p class="text-[11px] text-sl-muted mt-1">
+            In Stripe, subscribe this endpoint to <code class="font-mono">checkout.session.completed</code>{' '}
+            and <code class="font-mono">checkout.session.async_payment_succeeded</code>.
+          </p>
+        </div>
+        {!showCommsFallbacks && (
+          <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <p id="integrations-feedback" class="text-xs font-bold hidden" role="status"></p>
+            <button type="submit" id="integrations-save-btn" class="sl-btn-primary text-sm ml-auto">
+              Save Integration Keys
+            </button>
+          </div>
+        )}
+      </div>
+    </details>
+
+    {showCommsFallbacks && (
+      <>
+        <!-- Email Fallback (Resend) -->
+        <fieldset class="rounded-xl border border-sl-line p-4 space-y-3">
+          <legend class="px-2 text-xs font-extrabold uppercase tracking-wider text-sl-primary">
+            Email Fallback (Resend)
+          </legend>
+          <p class="text-[11px] text-sl-muted">
+            Used for pay links and overdue reminders only when native Cloudflare Email Service is unavailable.
+          </p>
+          <div class="max-w-md">
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <label for="int-resend-key" class="text-xs font-bold text-sl-ink">Resend API Key</label>
+              <span
+                data-badge-for="resendApiKey"
+                class={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ${resendBadge.cls}`}
+              >
+                {resendBadge.text}
+              </span>
+            </div>
+            <div class="flex items-center gap-2">
+              <input
+                id="int-resend-key"
+                name="resendApiKey"
+                type="password"
+                autocomplete="new-password"
+                placeholder="re_..."
+                class="sl-input text-xs font-mono flex-1"
+              />
+              <button
+                type="button"
+                data-clear-field="resendApiKey"
+                hidden={status?.resendApiKey.source !== 'tenant'}
+                class="sl-btn-outline text-xs px-3 py-2 min-h-[40px]"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+        </fieldset>
+
+        <!-- Twilio SMS -->
+        <fieldset class="rounded-xl border border-sl-line p-4 space-y-4">
+          <legend class="px-2 text-xs font-extrabold uppercase tracking-wider text-sl-primary">
+            Twilio SMS (Optional)
+          </legend>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div>
+              <div class="flex items-center justify-between gap-2 mb-1">
+                <label for="int-twilio-sid" class="text-xs font-bold text-sl-ink">Account SID</label>
+                <span
+                  data-badge-for="twilioAccountSid"
+                  class={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ${twilioSidBadge.cls}`}
+                >
+                  {twilioSidBadge.text}
+                </span>
+              </div>
+              <div class="flex items-center gap-2">
+                <input
+                  id="int-twilio-sid"
+                  name="twilioAccountSid"
+                  type="password"
+                  autocomplete="new-password"
+                  placeholder="AC..."
+                  class="sl-input text-xs font-mono flex-1"
+                />
+                <button
+                  type="button"
+                  data-clear-field="twilioAccountSid"
+                  hidden={status?.twilioAccountSid.source !== 'tenant'}
+                  class="sl-btn-outline text-xs px-3 py-2 min-h-[40px]"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <div class="flex items-center justify-between gap-2 mb-1">
+                <label for="int-twilio-token" class="text-xs font-bold text-sl-ink">Auth Token</label>
+                <span
+                  data-badge-for="twilioAuthToken"
+                  class={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ${twilioTokenBadge.cls}`}
+                >
+                  {twilioTokenBadge.text}
+                </span>
+              </div>
+              <div class="flex items-center gap-2">
+                <input
+                  id="int-twilio-token"
+                  name="twilioAuthToken"
+                  type="password"
+                  autocomplete="new-password"
+                  placeholder="Twilio auth token"
+                  class="sl-input text-xs font-mono flex-1"
+                />
+                <button
+                  type="button"
+                  data-clear-field="twilioAuthToken"
+                  hidden={status?.twilioAuthToken.source !== 'tenant'}
+                  class="sl-btn-outline text-xs px-3 py-2 min-h-[40px]"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label for="int-twilio-from" class="block text-xs font-bold text-sl-ink mb-1">
+                From Phone Number
+              </label>
+              <input
+                id="int-twilio-from"
+                name="twilioFromNumber"
+                type="tel"
+                value={status?.twilioFromNumber ?? ''}
+                placeholder="+15551234567"
+                class="sl-input text-xs font-mono w-full"
+              />
+            </div>
+          </div>
+        </fieldset>
+
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <p id="integrations-feedback" class="text-xs font-bold hidden" role="status"></p>
+          <button type="submit" id="integrations-save-btn" class="sl-btn-primary text-sm ml-auto">
+            Save Integration Keys
           </button>
         </div>
-      </div>
-    </fieldset>
-
-    <!-- Twilio SMS -->
-    <fieldset class="rounded-xl border border-sl-line p-4 space-y-4">
-      <legend class="px-2 text-xs font-extrabold uppercase tracking-wider text-sl-primary">
-        Twilio SMS (Optional)
-      </legend>
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div>
-          <div class="flex items-center justify-between gap-2 mb-1">
-            <label for="int-twilio-sid" class="text-xs font-bold text-sl-ink">Account SID</label>
-            <span
-              data-badge-for="twilioAccountSid"
-              class={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ${twilioSidBadge.cls}`}
-            >
-              {twilioSidBadge.text}
-            </span>
-          </div>
-          <div class="flex items-center gap-2">
-            <input
-              id="int-twilio-sid"
-              name="twilioAccountSid"
-              type="password"
-              autocomplete="new-password"
-              placeholder="AC..."
-              class="sl-input text-xs font-mono flex-1"
-            />
-            <button
-              type="button"
-              data-clear-field="twilioAccountSid"
-              hidden={status?.twilioAccountSid.source !== 'tenant'}
-              class="sl-btn-outline text-xs px-3 py-2 min-h-[40px]"
-            >
-              Clear
-            </button>
-          </div>
-        </div>
-
-        <div>
-          <div class="flex items-center justify-between gap-2 mb-1">
-            <label for="int-twilio-token" class="text-xs font-bold text-sl-ink">Auth Token</label>
-            <span
-              data-badge-for="twilioAuthToken"
-              class={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ${twilioTokenBadge.cls}`}
-            >
-              {twilioTokenBadge.text}
-            </span>
-          </div>
-          <div class="flex items-center gap-2">
-            <input
-              id="int-twilio-token"
-              name="twilioAuthToken"
-              type="password"
-              autocomplete="new-password"
-              placeholder="Twilio auth token"
-              class="sl-input text-xs font-mono flex-1"
-            />
-            <button
-              type="button"
-              data-clear-field="twilioAuthToken"
-              hidden={status?.twilioAuthToken.source !== 'tenant'}
-              class="sl-btn-outline text-xs px-3 py-2 min-h-[40px]"
-            >
-              Clear
-            </button>
-          </div>
-        </div>
-
-        <div>
-          <label for="int-twilio-from" class="block text-xs font-bold text-sl-ink mb-1">
-            From Phone Number
-          </label>
-          <input
-            id="int-twilio-from"
-            name="twilioFromNumber"
-            type="tel"
-            value={status?.twilioFromNumber ?? ''}
-            placeholder="+15551234567"
-            class="sl-input text-xs font-mono w-full"
-          />
-        </div>
-      </div>
-    </fieldset>
-
-    <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
-      <p id="integrations-feedback" class="text-xs font-bold hidden" role="status"></p>
-      <button type="submit" id="integrations-save-btn" class="sl-btn-primary text-sm ml-auto">
-        Save Integration Keys
-      </button>
-    </div>
+      </>
+    )}
   </form>
 </section>
 
@@ -315,6 +501,16 @@ const twilioTokenBadge = badgeMeta(status?.twilioAuthToken);
     last4: string | null;
     source: 'tenant' | 'env' | 'none';
   };
+  type ConnectStatus = {
+    available: boolean;
+    connected: boolean;
+    accountIdLast4: string | null;
+    chargesEnabled: boolean;
+    payoutsEnabled: boolean;
+    detailsSubmitted: boolean;
+    ready: boolean;
+    feeSummary: string;
+  };
   type IntegrationStatus = {
     stripeSecretKey: FieldStatus;
     stripeWebhookSecret: FieldStatus;
@@ -322,6 +518,7 @@ const twilioTokenBadge = badgeMeta(status?.twilioAuthToken);
     twilioAccountSid: FieldStatus;
     twilioAuthToken: FieldStatus;
     twilioFromNumber: string | null;
+    connect?: ConnectStatus;
     stripeReady: boolean;
   };
 
@@ -339,6 +536,176 @@ const twilioTokenBadge = badgeMeta(status?.twilioAuthToken);
   const stripePill = document.getElementById('integrations-stripe-pill');
   const copyBtn = document.getElementById('copy-webhook-url-btn') as HTMLButtonElement | null;
   const webhookInput = document.getElementById('tuition-webhook-url') as HTMLInputElement | null;
+
+  const connectBadge = document.getElementById('connect-status-badge');
+  const connectFeeCopy = document.getElementById('connect-fee-copy');
+  const connectAccountMask = document.getElementById('connect-account-mask');
+  const connectFeedback = document.getElementById('connect-feedback');
+  const connectOnboardBtn = document.getElementById('connect-onboard-btn') as HTMLButtonElement | null;
+  const connectDashboardBtn = document.getElementById('connect-dashboard-btn') as HTMLButtonElement | null;
+  const connectRefreshBtn = document.getElementById('connect-refresh-btn') as HTMLButtonElement | null;
+  const connectDisconnectBtn = document.getElementById('connect-disconnect-btn') as HTMLButtonElement | null;
+
+  function showConnectFeedback(message: string, ok: boolean) {
+    if (!connectFeedback) return;
+    connectFeedback.textContent = message;
+    connectFeedback.className = ok
+      ? 'text-xs font-bold text-emerald-800'
+      : 'text-xs font-bold text-red-700';
+    connectFeedback.classList.remove('hidden');
+  }
+
+  function applyStripePill(ready: boolean) {
+    if (!stripePill) return;
+    stripePill.textContent = ready ? 'Pay Links Active' : 'Stripe Not Connected';
+    stripePill.className = `inline-flex items-center px-3 py-1 rounded-full text-xs font-extrabold border ${
+      ready
+        ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+        : 'bg-amber-50 text-amber-900 border-amber-200'
+    }`;
+  }
+
+  function applyConnectStatus(connect: ConnectStatus, stripeReady: boolean) {
+    if (connectFeeCopy && connect.feeSummary) {
+      const strong = document.createElement('strong');
+      strong.id = 'connect-fee-summary';
+      strong.className = 'text-sl-primary';
+      if (connect.feeSummary === '0% (no platform fee)') {
+        strong.textContent = 'no Sunlark platform fee (0%)';
+        connectFeeCopy.replaceChildren('with ', strong, '.');
+      } else {
+        strong.textContent = connect.feeSummary;
+        connectFeeCopy.replaceChildren('with a platform fee of ', strong, ' deducted from each payout.');
+      }
+    }
+
+    if (connectBadge) {
+      if (connect.chargesEnabled && connect.payoutsEnabled) {
+        connectBadge.textContent = 'Ready for Payouts';
+        connectBadge.className =
+          'inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold border whitespace-nowrap bg-emerald-50 text-emerald-900 border-emerald-200';
+      } else if (connect.chargesEnabled) {
+        connectBadge.textContent = 'Charges Active (Payouts Pending)';
+        connectBadge.className =
+          'inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold border whitespace-nowrap bg-amber-50 text-amber-900 border-amber-200';
+      } else if (connect.connected) {
+        connectBadge.textContent = 'Setup Incomplete';
+        connectBadge.className =
+          'inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold border whitespace-nowrap bg-amber-50 text-amber-900 border-amber-200';
+      } else {
+        connectBadge.textContent = 'Not Connected';
+        connectBadge.className =
+          'inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold border whitespace-nowrap bg-slate-100 text-slate-600 border-slate-200';
+      }
+    }
+
+    if (connectOnboardBtn) {
+      connectOnboardBtn.hidden = Boolean(connect.chargesEnabled && connect.payoutsEnabled);
+      connectOnboardBtn.textContent = connect.connected
+        ? 'Continue Stripe Onboarding'
+        : 'Connect Bank & Enable Online Tuition';
+    }
+    if (connectDashboardBtn) {
+      connectDashboardBtn.hidden = !connect.chargesEnabled;
+    }
+    if (connectRefreshBtn) {
+      connectRefreshBtn.hidden = !connect.connected;
+    }
+    if (connectDisconnectBtn) {
+      connectDisconnectBtn.hidden = !connect.connected;
+    }
+    if (connectAccountMask) {
+      connectAccountMask.hidden = !connect.connected;
+      connectAccountMask.textContent = connect.accountIdLast4
+        ? `acct_••••${connect.accountIdLast4}`
+        : '';
+    }
+
+    applyStripePill(stripeReady);
+  }
+
+  async function runConnectAction(
+    action: 'onboard' | 'dashboard' | 'refresh' | 'disconnect',
+    btn: HTMLButtonElement | null,
+    busyLabel: string
+  ) {
+    const prevText = btn?.textContent || '';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = busyLabel;
+    }
+    if (connectFeedback) connectFeedback.classList.add('hidden');
+
+    try {
+      const res = await fetch('/api/tenant/stripe-connect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        url?: string;
+        connect?: ConnectStatus;
+        stripeReady?: boolean;
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(data.error || 'Stripe Connect request failed.');
+      }
+
+      if (action === 'onboard') {
+        if (!data.url) throw new Error('Stripe did not return an onboarding URL.');
+        window.location.href = data.url;
+        return;
+      }
+      if (action === 'dashboard') {
+        if (!data.url) throw new Error('Stripe did not return a dashboard URL.');
+        window.open(data.url, '_blank', 'noopener,noreferrer');
+        return;
+      }
+      if (data.connect) {
+        applyConnectStatus(data.connect, Boolean(data.stripeReady));
+      }
+      showConnectFeedback(
+        action === 'disconnect'
+          ? 'Stripe Connect account disconnected.'
+          : 'Payout account status refreshed.',
+        true
+      );
+    } catch (err) {
+      showConnectFeedback(
+        err instanceof Error ? err.message : 'Stripe Connect request failed.',
+        false
+      );
+    } finally {
+      if (btn && action !== 'onboard') {
+        btn.disabled = false;
+        btn.textContent = prevText;
+      } else if (btn) {
+        btn.disabled = false;
+        btn.textContent = prevText;
+      }
+    }
+  }
+
+  connectOnboardBtn?.addEventListener('click', () =>
+    runConnectAction('onboard', connectOnboardBtn, 'Opening Stripe...')
+  );
+  connectDashboardBtn?.addEventListener('click', () =>
+    runConnectAction('dashboard', connectDashboardBtn, 'Opening Dashboard...')
+  );
+  connectRefreshBtn?.addEventListener('click', () =>
+    runConnectAction('refresh', connectRefreshBtn, 'Refreshing...')
+  );
+  connectDisconnectBtn?.addEventListener('click', () => {
+    if (
+      !window.confirm(
+        'Disconnect your Stripe Connect payout account from Sunlark? Online tuition pay links will pause until reconnected or replaced with BYO Stripe keys.'
+      )
+    ) {
+      return;
+    }
+    runConnectAction('disconnect', connectDisconnectBtn, 'Disconnecting...');
+  });
 
   function showFeedback(message: string, ok: boolean) {
     if (!feedback) return;
@@ -386,13 +753,10 @@ const twilioTokenBadge = badgeMeta(status?.twilioAuthToken);
       fromInput.value = status.twilioFromNumber ?? '';
     }
 
-    if (stripePill) {
-      stripePill.textContent = status.stripeReady ? 'Pay Links Active' : 'Stripe Not Connected';
-      stripePill.className = `inline-flex items-center px-3 py-1 rounded-full text-xs font-extrabold border ${
-        status.stripeReady
-          ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
-          : 'bg-amber-50 text-amber-900 border-amber-200'
-      }`;
+    if (status.connect) {
+      applyConnectStatus(status.connect, status.stripeReady);
+    } else {
+      applyStripePill(status.stripeReady);
     }
   }
 
@@ -448,8 +812,10 @@ const twilioTokenBadge = badgeMeta(status?.twilioAuthToken);
       }
     }
 
-    const rawFrom = String(formData.get('twilioFromNumber') ?? '').trim();
-    payload.twilioFromNumber = rawFrom.length > 0 ? rawFrom : null;
+    if (form.querySelector('[name="twilioFromNumber"]')) {
+      const rawFrom = String(formData.get('twilioFromNumber') ?? '').trim();
+      payload.twilioFromNumber = rawFrom.length > 0 ? rawFrom : null;
+    }
 
     if (saveBtn) {
       saveBtn.disabled = true;

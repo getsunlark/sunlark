@@ -126,6 +126,10 @@ export interface TuitionCheckoutSessionInput {
   cancelUrl: string;
   centerName?: string;
   customerEmail?: string | null;
+  /** Connected Stripe account ID for Direct Charges (`Stripe-Account` header). */
+  stripeAccountId?: string | null;
+  /** Optional platform fee in cents (`payment_intent_data.application_fee_amount`). */
+  applicationFeeCents?: number | null;
 }
 
 export function buildTuitionCheckoutFormParams(input: TuitionCheckoutSessionInput): URLSearchParams {
@@ -140,6 +144,26 @@ export function buildTuitionCheckoutFormParams(input: TuitionCheckoutSessionInpu
     familyId: input.familyId,
     payToken: input.payToken,
   };
+
+  const paymentIntentData: Record<string, unknown> = {
+    metadata,
+  };
+
+  const hasConnectAccount = Boolean(input.stripeAccountId?.trim());
+  if (
+    input.applicationFeeCents !== undefined &&
+    input.applicationFeeCents !== null &&
+    input.applicationFeeCents > 0
+  ) {
+    if (!Number.isInteger(input.applicationFeeCents) || input.applicationFeeCents >= input.amountCents) {
+      throw new Error('applicationFeeCents must be a positive integer less than amountCents.');
+    }
+    paymentIntentData.application_fee_amount = input.applicationFeeCents;
+    metadata.connectMode = 'direct_charge';
+    metadata.applicationFeeCents = String(input.applicationFeeCents);
+  } else if (hasConnectAccount) {
+    metadata.connectMode = 'direct_charge';
+  }
 
   const productName = input.centerName
     ? `${input.centerName} — Tuition Invoice ${input.invoiceNumber}`
@@ -163,9 +187,7 @@ export function buildTuitionCheckoutFormParams(input: TuitionCheckoutSessionInpu
       },
     ],
     metadata,
-    payment_intent_data: {
-      metadata,
-    },
+    payment_intent_data: paymentIntentData,
   };
 
   if (input.customerEmail?.trim()) {
@@ -186,15 +208,20 @@ export async function createTuitionCheckoutSession(
   }
 
   const body = buildTuitionCheckoutFormParams(input).toString();
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${key}`,
+    'Content-Type': 'application/x-www-form-urlencoded',
+  };
+  const stripeAccountId = input.stripeAccountId?.trim();
+  if (stripeAccountId) {
+    headers['Stripe-Account'] = stripeAccountId;
+  }
 
   const res = await fetchWithTimeout(
     `${STRIPE_API_BASE}/checkout/sessions`,
     {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${key}`,
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
+      headers,
       body,
     },
     15_000,

@@ -7,9 +7,10 @@ import { getWorkerEnv } from '@/lib/cf-env';
 import {
   IntegrationDecryptError,
   MissingEncryptionKeyError,
-  resolveTenantStripeCredentials,
+  resolveTenantTuitionCheckoutConfig,
 } from '@/lib/integrations';
 import { StripeApiError } from '@/lib/stripe';
+import { computeApplicationFeeCents } from '@/lib/stripe-connect';
 import {
   createTuitionCheckoutSession,
   isValidPayToken,
@@ -57,9 +58,9 @@ export const POST: APIRoute = async ({ params, locals, url }) => {
       return Response.json({ error: 'This invoice is already paid in full.' }, { status: 400 });
     }
 
-    let creds;
+    let stripeConfig;
     try {
-      creds = await resolveTenantStripeCredentials(env, db, link.organizationId);
+      stripeConfig = await resolveTenantTuitionCheckoutConfig(env, db, link.organizationId);
     } catch (err) {
       if (err instanceof IntegrationDecryptError || err instanceof MissingEncryptionKeyError) {
         return Response.json(
@@ -70,7 +71,7 @@ export const POST: APIRoute = async ({ params, locals, url }) => {
       throw err;
     }
 
-    if (!creds.secretKey) {
+    if (stripeConfig.mode === 'none') {
       return Response.json(
         {
           error:
@@ -97,7 +98,12 @@ export const POST: APIRoute = async ({ params, locals, url }) => {
     const successUrl = `${canonicalOrigin}/pay/${link.token}?paid=1`;
     const cancelUrl = `${canonicalOrigin}/pay/${link.token}?canceled=1`;
 
-    const session = await createTuitionCheckoutSession(creds.secretKey, {
+    const applicationFeeCents =
+      stripeConfig.mode === 'connect'
+        ? computeApplicationFeeCents(remainingCents, stripeConfig.feeConfig)
+        : 0;
+
+    const session = await createTuitionCheckoutSession(stripeConfig.secretKey, {
       organizationId: link.organizationId,
       invoiceId: inv.id,
       invoiceNumber: inv.invoiceNumber,
@@ -108,6 +114,12 @@ export const POST: APIRoute = async ({ params, locals, url }) => {
       cancelUrl,
       centerName: settings?.legalName || undefined,
       customerEmail: fam?.primaryEmail ?? null,
+      ...(stripeConfig.mode === 'connect'
+        ? {
+            stripeAccountId: stripeConfig.stripeAccountId,
+            ...(applicationFeeCents > 0 ? { applicationFeeCents } : {}),
+          }
+        : {}),
     });
 
     const now = new Date().toISOString();

@@ -1,6 +1,7 @@
 ---
 import AppLayout from '@/layouts/AppLayout.astro';
 import { getWorkerEnv } from '@/lib/cf-env';
+import { formatConnectFeeSummary, resolveConnectFeeConfig } from '@/lib/stripe-connect';
 import { getDocsBucket, getEncryptionKey } from '@/lib/vault';
 import { APP_VERSION, REQUIRED_HEALTH_TABLES } from '@/pages/api/health';
 
@@ -288,6 +289,33 @@ if (isAuthorized) {
           : hasStripeKey
             ? 'STRIPE_SECRET_KEY is set, but STRIPE_WEBHOOK_SECRET is missing — webhook verification will reject incoming payment events.'
             : 'STRIPE_WEBHOOK_SECRET is set, but STRIPE_SECRET_KEY is missing — Checkout session creation is disabled.',
+  });
+
+  // 9b. Optional Stripe Connect Direct Charges
+  const hasConnectWebhook = hasNonEmpty(envMap.STRIPE_CONNECT_WEBHOOK_SECRET);
+  const connectFeeSummary = formatConnectFeeSummary(resolveConnectFeeConfig(envMap));
+  const connectCount = [hasStripeKey, hasConnectWebhook].filter(Boolean).length;
+  checks.push({
+    id: 'stripe-connect',
+    label: 'Stripe Connect Direct Charges (Optional)',
+    category: 'Email & Integrations',
+    status: connectCount === 2 ? 'ready' : connectCount === 0 ? 'optional_off' : 'warn',
+    badge:
+      connectCount === 2
+        ? 'Configured'
+        : connectCount === 0
+          ? 'Not configured'
+          : hasStripeKey
+            ? 'Connect webhook missing'
+            : 'Platform key missing',
+    detail:
+      connectCount === 2
+        ? `STRIPE_SECRET_KEY and STRIPE_CONNECT_WEBHOOK_SECRET are configured (values hidden). Platform fee: ${connectFeeSummary}.`
+        : connectCount === 0
+          ? `Optional. Enables 1-click center payout onboarding via Stripe Connect Express (/api/webhooks/stripe-connect). Default fee: ${connectFeeSummary}.`
+          : hasStripeKey
+            ? 'STRIPE_SECRET_KEY is set, but STRIPE_CONNECT_WEBHOOK_SECRET is missing — Connect webhooks (account.updated & direct charge settlements) will be rejected.'
+            : 'STRIPE_CONNECT_WEBHOOK_SECRET is set, but STRIPE_SECRET_KEY is missing — Connect onboarding and direct charges are disabled.',
   });
 
   // 10. Optional Ohio KinderBridge

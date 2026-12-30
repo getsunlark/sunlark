@@ -2,14 +2,37 @@ import { eq } from 'drizzle-orm';
 import type { AppDb } from '@/db';
 import { tenantIntegrations, type TenantIntegrationsRow } from '@/db/pay-links-schema';
 import { sendTransactionalEmail, type TransactionalEmailInput } from '@/lib/email';
+import { getSunlarkEdition, type SunlarkEdition } from '@/lib/entitlements';
+import {
+  applyConnectFeeOverrides,
+  formatConnectFeeSummary,
+  resolveConnectFeeConfig,
+  type ConnectFeeConfig,
+  type ConnectFeeOverrides,
+  type StripeConnectAccount,
+} from '@/lib/stripe-connect';
 import { decryptBytes, encryptBytes } from '@/lib/vault';
 
 export type IntegrationSource = 'tenant' | 'env' | 'none';
+export type TuitionPaymentMode = 'connect' | 'byo' | 'env' | 'none';
 
 export interface IntegrationFieldStatus {
   configured: boolean;
   last4: string | null;
   source: IntegrationSource;
+}
+
+export interface TenantConnectStatus {
+  available: boolean;
+  connected: boolean;
+  accountId: string | null;
+  accountIdLast4: string | null;
+  chargesEnabled: boolean;
+  payoutsEnabled: boolean;
+  detailsSubmitted: boolean;
+  ready: boolean;
+  onboardedAt: string | null;
+  feeSummary: string;
 }
 
 export interface TenantIntegrationStatus {
@@ -20,9 +43,24 @@ export interface TenantIntegrationStatus {
   twilioAuthToken: IntegrationFieldStatus;
   twilioFromNumber: string | null;
   twilioFromNumberSource: IntegrationSource;
+  connect: TenantConnectStatus;
+  edition: SunlarkEdition;
+  paymentMode: TuitionPaymentMode;
   stripeReady: boolean;
+  commsFallbacksEnabled: boolean;
   encryptionConfigured: boolean;
 }
+
+export type TenantTuitionStripeConfig =
+  | {
+      mode: 'connect';
+      secretKey: string;
+      stripeAccountId: string;
+      feeConfig: ConnectFeeConfig;
+    }
+  | { mode: 'byo'; secretKey: string }
+  | { mode: 'env'; secretKey: string }
+  | { mode: 'none' };
 
 export interface TenantIntegrationsPatch {
   /** Non-empty string sets encrypted value; null clears to NULL; undefined/blank keeps existing. */
@@ -87,6 +125,10 @@ function readEnvTrimmed(env: unknown, key: string): string | null {
 
 export function resolveIntegrationEncryptionKey(env: unknown): string | null {
   return readEnvTrimmed(env, 'DOCUMENT_ENCRYPTION_KEY') ?? readEnvTrimmed(env, 'BETTER_AUTH_SECRET');
+}
+
+export function isCommsFallbacksEnabled(env: unknown): boolean {
+  return readEnvTrimmed(env, 'FEATURE_COMMS_FALLBACKS')?.toLowerCase() === 'true';
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -258,6 +300,10 @@ export async function getTenantIntegrationStatus(
 ): Promise<TenantIntegrationStatus> {
   const row = await readIntegrationsRow(db, orgId);
   const encryptionKey = resolveIntegrationEncryptionKey(env);
+  const edition = getSunlarkEdition(env as { SUNLARK_EDITION?: string });
+  const platformStripeKey = readEnvTrimmed(env, 'STRIPE_SECRET_KEY');
+  const envStripeKeyForByo = edition === 'cloud' ? null : platformStripeKey;
+  const envWebhookForByo = edition === 'cloud' ? null : readEnvTrimmed(env, 'STRIPE_WEBHOOK_SECRET');
 
   const [
     stripeSecretKey,
@@ -266,12 +312,8 @@ export async function getTenantIntegrationStatus(
     twilioAccountSid,
     twilioAuthToken,
   ] = await Promise.all([
-    computeFieldStatus(row?.stripeSecretKeyEnc, readEnvTrimmed(env, 'STRIPE_SECRET_KEY'), encryptionKey),
-    computeFieldStatus(
-      row?.stripeWebhookSecretEnc,
-      readEnvTrimmed(env, 'STRIPE_WEBHOOK_SECRET'),
-      encryptionKey
-    ),
+    computeFieldStatus(row?.stripeSecretKeyEnc, envStripeKeyForByo, encryptionKey),
+    computeFieldStatus(row?.stripeWebhookSecretEnc, envWebhookForByo, encryptionKey),
     computeFieldStatus(row?.resendApiKeyEnc, readEnvTrimmed(env, 'RESEND_API_KEY'), encryptionKey),
     computeFieldStatus(
       row?.twilioAccountSidEnc,
@@ -293,6 +335,37 @@ export async function getTenantIntegrationStatus(
       ? 'env'
       : 'none';
 
+  const accountId = row?.stripeConnectAccountId?.trim() || null;
+  const chargesEnabled = row?.stripeConnectChargesEnabled === 1;
+  const payoutsEnabled = row?.stripeConnectPayoutsEnabled === 1;
+  const detailsSubmitted = row?.stripeConnectDetailsSubmitted === 1;
+  const connectReady = Boolean(platformStripeKey && accountId && chargesEnabled);
+  const effectiveFeeConfig = applyConnectFeeOverrides(resolveConnectFeeConfig(env), {
+    bpsOverride: row?.stripeConnectFeeBpsOverride,
+    fixedCentsOverride: row?.stripeConnectFeeFixedCentsOverride,
+  });
+  const connect: TenantConnectStatus = {
+    available: Boolean(platformStripeKey),
+    connected: Boolean(accountId),
+    accountId,
+    accountIdLast4: maskLast4(accountId),
+    chargesEnabled,
+    payoutsEnabled,
+    detailsSubmitted,
+    ready: connectReady,
+    onboardedAt: row?.stripeConnectOnboardedAt ?? null,
+    feeSummary: formatConnectFeeSummary(effectiveFeeConfig),
+  };
+
+  let paymentMode: TuitionPaymentMode = 'none';
+  if (connectReady) {
+    paymentMode = 'connect';
+  } else if (stripeSecretKey.source === 'tenant') {
+    paymentMode = 'byo';
+  } else if (edition === 'self_hosted' && stripeSecretKey.source === 'env') {
+    paymentMode = 'env';
+  }
+
   return {
     stripeSecretKey,
     stripeWebhookSecret,
@@ -301,9 +374,200 @@ export async function getTenantIntegrationStatus(
     twilioAuthToken,
     twilioFromNumber,
     twilioFromNumberSource,
-    stripeReady: stripeSecretKey.configured,
+    connect,
+    edition,
+    paymentMode,
+    stripeReady: paymentMode !== 'none',
+    commsFallbacksEnabled: isCommsFallbacksEnabled(env),
     encryptionConfigured: Boolean(encryptionKey),
   };
+}
+
+/**
+ * Resolves which Stripe configuration should process a tenant's online tuition checkout:
+ * 1. Active Stripe Connect Express Direct Charge (when onboarded & platform key set).
+ * 2. Tenant's encrypted BYO Stripe secret key (throws on decrypt failure).
+ * 3. Platform env STRIPE_SECRET_KEY (self_hosted edition only).
+ * 4. None (cloud centers must onboard via Connect or supply BYO keys).
+ */
+export async function resolveTenantTuitionCheckoutConfig(
+  env: unknown,
+  db: AppDb,
+  orgId: string
+): Promise<TenantTuitionStripeConfig> {
+  const row = await readIntegrationsRow(db, orgId);
+  const edition = getSunlarkEdition(env as { SUNLARK_EDITION?: string });
+  const platformStripeKey = readEnvTrimmed(env, 'STRIPE_SECRET_KEY');
+
+  if (
+    row?.stripeConnectAccountId?.trim() &&
+    row.stripeConnectChargesEnabled === 1 &&
+    platformStripeKey
+  ) {
+    return {
+      mode: 'connect',
+      secretKey: platformStripeKey,
+      stripeAccountId: row.stripeConnectAccountId.trim(),
+      feeConfig: applyConnectFeeOverrides(resolveConnectFeeConfig(env), {
+        bpsOverride: row.stripeConnectFeeBpsOverride,
+        fixedCentsOverride: row.stripeConnectFeeFixedCentsOverride,
+      }),
+    };
+  }
+
+  if (row?.stripeSecretKeyEnc) {
+    const encryptionKey = resolveIntegrationEncryptionKey(env);
+    if (!encryptionKey) throw new MissingEncryptionKeyError();
+    try {
+      const secretKey = await decryptSecretValue(row.stripeSecretKeyEnc, encryptionKey);
+      return { mode: 'byo', secretKey };
+    } catch (err) {
+      throw new IntegrationDecryptError('stripeSecretKey', err);
+    }
+  }
+
+  if (edition === 'self_hosted' && platformStripeKey) {
+    return { mode: 'env', secretKey: platformStripeKey };
+  }
+
+  return { mode: 'none' };
+}
+
+/**
+ * Persists Stripe Connect Express account state for an organization without
+ * modifying any encrypted BYO credentials.
+ */
+export async function saveTenantConnectAccount(
+  db: AppDb,
+  orgId: string,
+  account: StripeConnectAccount
+): Promise<void> {
+  const existing = await readIntegrationsRow(db, orgId);
+  const now = new Date().toISOString();
+  const chargesEnabled = account.charges_enabled ? 1 : 0;
+  const payoutsEnabled = account.payouts_enabled ? 1 : 0;
+  const detailsSubmitted = account.details_submitted ? 1 : 0;
+  const onboardedAt = account.charges_enabled
+    ? (existing?.stripeConnectOnboardedAt ?? now)
+    : (existing?.stripeConnectOnboardedAt ?? null);
+
+  if (existing) {
+    await db
+      .update(tenantIntegrations)
+      .set({
+        stripeConnectAccountId: account.id,
+        stripeConnectChargesEnabled: chargesEnabled,
+        stripeConnectPayoutsEnabled: payoutsEnabled,
+        stripeConnectDetailsSubmitted: detailsSubmitted,
+        stripeConnectOnboardedAt: onboardedAt,
+        updatedAt: now,
+      })
+      .where(eq(tenantIntegrations.organizationId, orgId));
+  } else {
+    await db.insert(tenantIntegrations).values({
+      organizationId: orgId,
+      stripeConnectAccountId: account.id,
+      stripeConnectChargesEnabled: chargesEnabled,
+      stripeConnectPayoutsEnabled: payoutsEnabled,
+      stripeConnectDetailsSubmitted: detailsSubmitted,
+      stripeConnectOnboardedAt: onboardedAt,
+      updatedAt: now,
+    });
+  }
+}
+
+/**
+ * Syncs Stripe Connect account capability flags from an `account.updated` webhook.
+ */
+export async function syncTenantConnectAccountByStripeId(
+  db: AppDb,
+  account: StripeConnectAccount
+): Promise<{ found: boolean; organizationId?: string }> {
+  const [existing] = await db
+    .select()
+    .from(tenantIntegrations)
+    .where(eq(tenantIntegrations.stripeConnectAccountId, account.id))
+    .limit(1);
+
+  if (!existing) {
+    return { found: false };
+  }
+
+  const now = new Date().toISOString();
+  await db
+    .update(tenantIntegrations)
+    .set({
+      stripeConnectChargesEnabled: account.charges_enabled ? 1 : 0,
+      stripeConnectPayoutsEnabled: account.payouts_enabled ? 1 : 0,
+      stripeConnectDetailsSubmitted: account.details_submitted ? 1 : 0,
+      stripeConnectOnboardedAt: account.charges_enabled
+        ? (existing.stripeConnectOnboardedAt ?? now)
+        : existing.stripeConnectOnboardedAt,
+      updatedAt: now,
+    })
+    .where(eq(tenantIntegrations.organizationId, existing.organizationId));
+
+  return { found: true, organizationId: existing.organizationId };
+}
+
+/**
+ * Persists per-tenant Stripe Connect fee overrides (e.g., 0 bps / 0 cents for
+ * grandfathered design partners). Passing `null` clears an override back to env defaults.
+ */
+export async function setTenantConnectFeeOverride(
+  db: AppDb,
+  orgId: string,
+  overrides: ConnectFeeOverrides
+): Promise<void> {
+  const existing = await readIntegrationsRow(db, orgId);
+  const now = new Date().toISOString();
+  const nextBps =
+    overrides.bpsOverride === undefined
+      ? (existing?.stripeConnectFeeBpsOverride ?? null)
+      : overrides.bpsOverride;
+  const nextFixed =
+    overrides.fixedCentsOverride === undefined
+      ? (existing?.stripeConnectFeeFixedCentsOverride ?? null)
+      : overrides.fixedCentsOverride;
+
+  if (existing) {
+    await db
+      .update(tenantIntegrations)
+      .set({
+        stripeConnectFeeBpsOverride: nextBps,
+        stripeConnectFeeFixedCentsOverride: nextFixed,
+        updatedAt: now,
+      })
+      .where(eq(tenantIntegrations.organizationId, orgId));
+  } else {
+    await db.insert(tenantIntegrations).values({
+      organizationId: orgId,
+      stripeConnectFeeBpsOverride: nextBps,
+      stripeConnectFeeFixedCentsOverride: nextFixed,
+      updatedAt: now,
+    });
+  }
+}
+
+/**
+ * Disconnects a tenant's Stripe Connect account reference in Sunlark.
+ * Does not touch encrypted BYO keys or delete the Stripe Express account itself.
+ */
+export async function clearTenantConnectAccount(db: AppDb, orgId: string): Promise<void> {
+  const existing = await readIntegrationsRow(db, orgId);
+  if (!existing) return;
+
+  await db
+    .update(tenantIntegrations)
+    .set({
+      stripeConnectAccountId: null,
+      stripeConnectChargesEnabled: 0,
+      stripeConnectPayoutsEnabled: 0,
+      stripeConnectDetailsSubmitted: 0,
+      stripeConnectOnboardedAt: null,
+      updatedAt: new Date().toISOString(),
+    })
+    .where(eq(tenantIntegrations.organizationId, orgId));
 }
 
 /**
