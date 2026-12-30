@@ -115,6 +115,8 @@ describe('Sunlark — Stripe Connect Direct Charges E2E', () => {
     expect(settingsHtml).toContain('Sunlark Payouts (Recommended)');
     expect(settingsHtml).toContain('no Sunlark platform fee (0%)');
     expect(settingsHtml).toContain('Advanced / Self-Hosted: Bring Your Own Stripe Keys');
+    expect(settingsHtml).not.toContain('Email Fallback (Resend)');
+    expect(settingsHtml).not.toContain('Twilio SMS (Optional)');
 
     const setupPageRes = await director.req('/setup');
     expect(setupPageRes.status).toBe(200);

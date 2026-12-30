@@ -47,6 +47,7 @@ export interface TenantIntegrationStatus {
   edition: SunlarkEdition;
   paymentMode: TuitionPaymentMode;
   stripeReady: boolean;
+  commsFallbacksEnabled: boolean;
   encryptionConfigured: boolean;
 }
 
@@ -124,6 +125,10 @@ function readEnvTrimmed(env: unknown, key: string): string | null {
 
 export function resolveIntegrationEncryptionKey(env: unknown): string | null {
   return readEnvTrimmed(env, 'DOCUMENT_ENCRYPTION_KEY') ?? readEnvTrimmed(env, 'BETTER_AUTH_SECRET');
+}
+
+export function isCommsFallbacksEnabled(env: unknown): boolean {
+  return readEnvTrimmed(env, 'FEATURE_COMMS_FALLBACKS')?.toLowerCase() === 'true';
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -373,6 +378,7 @@ export async function getTenantIntegrationStatus(
     edition,
     paymentMode,
     stripeReady: paymentMode !== 'none',
+    commsFallbacksEnabled: isCommsFallbacksEnabled(env),
     encryptionConfigured: Boolean(encryptionKey),
   };
 }

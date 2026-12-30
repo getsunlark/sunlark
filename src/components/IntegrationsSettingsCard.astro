@@ -52,6 +52,8 @@ const showByoOpen =
   status?.stripeSecretKey.source === 'tenant' ||
   status?.stripeWebhookSecret.source === 'tenant';
 
+const showCommsFallbacks = Boolean(status?.commsFallbacksEnabled);
+
 const webhookUrl = `${Astro.url.origin}/api/webhooks/tuition-stripe`;
 
 function badgeMeta(field?: { configured: boolean; last4: string | null; source: 'tenant' | 'env' | 'none' }) {
@@ -87,7 +89,9 @@ const twilioTokenBadge = badgeMeta(status?.twilioAuthToken);
         Encrypted Per-Tenant Credentials (AES-256-GCM)
       </p>
       <h2 class="text-lg font-extrabold text-sl-primary mt-0.5">
-        Online Tuition Payments, Email &amp; SMS Integrations
+        {showCommsFallbacks
+          ? 'Online Tuition Payments, Email & SMS Integrations'
+          : 'Online Tuition Payments'}
       </h2>
       <p class="text-xs text-sl-muted mt-1 max-w-2xl">
         Secrets are encrypted at rest with AES-256-GCM before saving to D1 and are never sent back to
@@ -346,136 +350,148 @@ const twilioTokenBadge = badgeMeta(status?.twilioAuthToken);
             and <code class="font-mono">checkout.session.async_payment_succeeded</code>.
           </p>
         </div>
+        {!showCommsFallbacks && (
+          <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <p id="integrations-feedback" class="text-xs font-bold hidden" role="status"></p>
+            <button type="submit" id="integrations-save-btn" class="sl-btn-primary text-sm ml-auto">
+              Save Integration Keys
+            </button>
+          </div>
+        )}
       </div>
     </details>
 
-    <!-- Email Fallback (Resend) -->
-    <fieldset class="rounded-xl border border-sl-line p-4 space-y-3">
-      <legend class="px-2 text-xs font-extrabold uppercase tracking-wider text-sl-primary">
-        Email Fallback (Resend)
-      </legend>
-      <p class="text-[11px] text-sl-muted">
-        Used for pay links and overdue reminders only when native Cloudflare Email Service is unavailable.
-      </p>
-      <div class="max-w-md">
-        <div class="flex items-center justify-between gap-2 mb-1">
-          <label for="int-resend-key" class="text-xs font-bold text-sl-ink">Resend API Key</label>
-          <span
-            data-badge-for="resendApiKey"
-            class={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ${resendBadge.cls}`}
-          >
-            {resendBadge.text}
-          </span>
-        </div>
-        <div class="flex items-center gap-2">
-          <input
-            id="int-resend-key"
-            name="resendApiKey"
-            type="password"
-            autocomplete="new-password"
-            placeholder="re_..."
-            class="sl-input text-xs font-mono flex-1"
-          />
-          <button
-            type="button"
-            data-clear-field="resendApiKey"
-            hidden={status?.resendApiKey.source !== 'tenant'}
-            class="sl-btn-outline text-xs px-3 py-2 min-h-[40px]"
-          >
-            Clear
+    {showCommsFallbacks && (
+      <>
+        <!-- Email Fallback (Resend) -->
+        <fieldset class="rounded-xl border border-sl-line p-4 space-y-3">
+          <legend class="px-2 text-xs font-extrabold uppercase tracking-wider text-sl-primary">
+            Email Fallback (Resend)
+          </legend>
+          <p class="text-[11px] text-sl-muted">
+            Used for pay links and overdue reminders only when native Cloudflare Email Service is unavailable.
+          </p>
+          <div class="max-w-md">
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <label for="int-resend-key" class="text-xs font-bold text-sl-ink">Resend API Key</label>
+              <span
+                data-badge-for="resendApiKey"
+                class={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ${resendBadge.cls}`}
+              >
+                {resendBadge.text}
+              </span>
+            </div>
+            <div class="flex items-center gap-2">
+              <input
+                id="int-resend-key"
+                name="resendApiKey"
+                type="password"
+                autocomplete="new-password"
+                placeholder="re_..."
+                class="sl-input text-xs font-mono flex-1"
+              />
+              <button
+                type="button"
+                data-clear-field="resendApiKey"
+                hidden={status?.resendApiKey.source !== 'tenant'}
+                class="sl-btn-outline text-xs px-3 py-2 min-h-[40px]"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+        </fieldset>
+
+        <!-- Twilio SMS -->
+        <fieldset class="rounded-xl border border-sl-line p-4 space-y-4">
+          <legend class="px-2 text-xs font-extrabold uppercase tracking-wider text-sl-primary">
+            Twilio SMS (Optional)
+          </legend>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div>
+              <div class="flex items-center justify-between gap-2 mb-1">
+                <label for="int-twilio-sid" class="text-xs font-bold text-sl-ink">Account SID</label>
+                <span
+                  data-badge-for="twilioAccountSid"
+                  class={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ${twilioSidBadge.cls}`}
+                >
+                  {twilioSidBadge.text}
+                </span>
+              </div>
+              <div class="flex items-center gap-2">
+                <input
+                  id="int-twilio-sid"
+                  name="twilioAccountSid"
+                  type="password"
+                  autocomplete="new-password"
+                  placeholder="AC..."
+                  class="sl-input text-xs font-mono flex-1"
+                />
+                <button
+                  type="button"
+                  data-clear-field="twilioAccountSid"
+                  hidden={status?.twilioAccountSid.source !== 'tenant'}
+                  class="sl-btn-outline text-xs px-3 py-2 min-h-[40px]"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <div class="flex items-center justify-between gap-2 mb-1">
+                <label for="int-twilio-token" class="text-xs font-bold text-sl-ink">Auth Token</label>
+                <span
+                  data-badge-for="twilioAuthToken"
+                  class={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ${twilioTokenBadge.cls}`}
+                >
+                  {twilioTokenBadge.text}
+                </span>
+              </div>
+              <div class="flex items-center gap-2">
+                <input
+                  id="int-twilio-token"
+                  name="twilioAuthToken"
+                  type="password"
+                  autocomplete="new-password"
+                  placeholder="Twilio auth token"
+                  class="sl-input text-xs font-mono flex-1"
+                />
+                <button
+                  type="button"
+                  data-clear-field="twilioAuthToken"
+                  hidden={status?.twilioAuthToken.source !== 'tenant'}
+                  class="sl-btn-outline text-xs px-3 py-2 min-h-[40px]"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label for="int-twilio-from" class="block text-xs font-bold text-sl-ink mb-1">
+                From Phone Number
+              </label>
+              <input
+                id="int-twilio-from"
+                name="twilioFromNumber"
+                type="tel"
+                value={status?.twilioFromNumber ?? ''}
+                placeholder="+15551234567"
+                class="sl-input text-xs font-mono w-full"
+              />
+            </div>
+          </div>
+        </fieldset>
+
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <p id="integrations-feedback" class="text-xs font-bold hidden" role="status"></p>
+          <button type="submit" id="integrations-save-btn" class="sl-btn-primary text-sm ml-auto">
+            Save Integration Keys
           </button>
         </div>
-      </div>
-    </fieldset>
-
-    <!-- Twilio SMS -->
-    <fieldset class="rounded-xl border border-sl-line p-4 space-y-4">
-      <legend class="px-2 text-xs font-extrabold uppercase tracking-wider text-sl-primary">
-        Twilio SMS (Optional)
-      </legend>
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div>
-          <div class="flex items-center justify-between gap-2 mb-1">
-            <label for="int-twilio-sid" class="text-xs font-bold text-sl-ink">Account SID</label>
-            <span
-              data-badge-for="twilioAccountSid"
-              class={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ${twilioSidBadge.cls}`}
-            >
-              {twilioSidBadge.text}
-            </span>
-          </div>
-          <div class="flex items-center gap-2">
-            <input
-              id="int-twilio-sid"
-              name="twilioAccountSid"
-              type="password"
-              autocomplete="new-password"
-              placeholder="AC..."
-              class="sl-input text-xs font-mono flex-1"
-            />
-            <button
-              type="button"
-              data-clear-field="twilioAccountSid"
-              hidden={status?.twilioAccountSid.source !== 'tenant'}
-              class="sl-btn-outline text-xs px-3 py-2 min-h-[40px]"
-            >
-              Clear
-            </button>
-          </div>
-        </div>
-
-        <div>
-          <div class="flex items-center justify-between gap-2 mb-1">
-            <label for="int-twilio-token" class="text-xs font-bold text-sl-ink">Auth Token</label>
-            <span
-              data-badge-for="twilioAuthToken"
-              class={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ${twilioTokenBadge.cls}`}
-            >
-              {twilioTokenBadge.text}
-            </span>
-          </div>
-          <div class="flex items-center gap-2">
-            <input
-              id="int-twilio-token"
-              name="twilioAuthToken"
-              type="password"
-              autocomplete="new-password"
-              placeholder="Twilio auth token"
-              class="sl-input text-xs font-mono flex-1"
-            />
-            <button
-              type="button"
-              data-clear-field="twilioAuthToken"
-              hidden={status?.twilioAuthToken.source !== 'tenant'}
-              class="sl-btn-outline text-xs px-3 py-2 min-h-[40px]"
-            >
-              Clear
-            </button>
-          </div>
-        </div>
-
-        <div>
-          <label for="int-twilio-from" class="block text-xs font-bold text-sl-ink mb-1">
-            From Phone Number
-          </label>
-          <input
-            id="int-twilio-from"
-            name="twilioFromNumber"
-            type="tel"
-            value={status?.twilioFromNumber ?? ''}
-            placeholder="+15551234567"
-            class="sl-input text-xs font-mono w-full"
-          />
-        </div>
-      </div>
-    </fieldset>
-
-    <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
-      <p id="integrations-feedback" class="text-xs font-bold hidden" role="status"></p>
-      <button type="submit" id="integrations-save-btn" class="sl-btn-primary text-sm ml-auto">
-        Save Integration Keys
-      </button>
-    </div>
+      </>
+    )}
   </form>
 </section>
 
@@ -796,8 +812,10 @@ const twilioTokenBadge = badgeMeta(status?.twilioAuthToken);
       }
     }
 
-    const rawFrom = String(formData.get('twilioFromNumber') ?? '').trim();
-    payload.twilioFromNumber = rawFrom.length > 0 ? rawFrom : null;
+    if (form.querySelector('[name="twilioFromNumber"]')) {
+      const rawFrom = String(formData.get('twilioFromNumber') ?? '').trim();
+      payload.twilioFromNumber = rawFrom.length > 0 ? rawFrom : null;
+    }
 
     if (saveBtn) {
       saveBtn.disabled = true;

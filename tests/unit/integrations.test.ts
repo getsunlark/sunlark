@@ -10,6 +10,7 @@ import {
   encryptSecretValue,
   getTenantIntegrationStatus,
   IntegrationDecryptError,
+  isCommsFallbacksEnabled,
   maskLast4,
   MissingEncryptionKeyError,
   resolveTenantEmailFallback,
@@ -232,5 +233,25 @@ describe('Encrypted Per-Tenant Integration Settings', () => {
       'org_1'
     );
     expect(status.stripeSecretKey).toEqual({ configured: true, last4: null, source: 'tenant' });
+  });
+
+  it('hides Email and Twilio fallback UI behind FEATURE_COMMS_FALLBACKS (default false)', async () => {
+    const { d1 } = createTestD1();
+    const db = getDb(d1);
+
+    expect(isCommsFallbacksEnabled({})).toBe(false);
+    expect(isCommsFallbacksEnabled({ FEATURE_COMMS_FALLBACKS: 'false' })).toBe(false);
+    expect(isCommsFallbacksEnabled({ FEATURE_COMMS_FALLBACKS: 'true' })).toBe(true);
+    expect(isCommsFallbacksEnabled({ FEATURE_COMMS_FALLBACKS: 'TRUE' })).toBe(true);
+
+    const defaultStatus = await getTenantIntegrationStatus({}, db, 'org_1');
+    expect(defaultStatus.commsFallbacksEnabled).toBe(false);
+
+    const enabledStatus = await getTenantIntegrationStatus(
+      { FEATURE_COMMS_FALLBACKS: 'true' },
+      db,
+      'org_1'
+    );
+    expect(enabledStatus.commsFallbacksEnabled).toBe(true);
   });
 });
