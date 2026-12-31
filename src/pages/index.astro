@@ -17,6 +17,11 @@ if (Astro.locals.user) {
   return Astro.redirect('/dashboard');
 }
 
+// Cloud edition hosts marketing on https://getsunlark.com; signed-out visitors go straight to /login
+if (getSunlarkEdition(getWorkerEnv(Astro.locals)) === 'cloud') {
+  return Astro.redirect('/login', 302);
+}
+
 // Self-hosted instances redirect `/` cleanly to /signup (0 orgs) or /login (>=1 org)
 if (getSunlarkEdition(getWorkerEnv(Astro.locals)) !== 'cloud') {
   let orgCount = 0;

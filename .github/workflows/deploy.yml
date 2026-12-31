@@ -80,5 +80,6 @@ jobs:
       - name: Verify live production site
         if: steps.creds.outputs.ready == 'true'
         run: |
+          curl --fail --silent --show-error -o /dev/null https://app.getsunlark.com/api/health
+          curl --fail --silent --show-error -o /dev/null https://app.getsunlark.com/login
           curl --fail --silent --show-error -o /dev/null https://getsunlark.com/
-          curl --fail --silent --show-error -o /dev/null https://getsunlark.com/docs

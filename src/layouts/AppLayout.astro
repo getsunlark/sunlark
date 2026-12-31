@@ -6,7 +6,7 @@ import SupportHelpWidget from '@/components/SupportHelpWidget.astro';
 import { getDb } from '@/db';
 import { SUNLARK_BRAND, getOrgInitials, resolveTenantAccent } from '@/lib/brand';
 import { resolveTenantCompliance } from '@/lib/compliance';
-import { getOrgEntitlements, type OrgEntitlements } from '@/lib/entitlements';
+import { getOrgEntitlements, getSunlarkEdition, type OrgEntitlements } from '@/lib/entitlements';
 
 interface Props {
   title: string;
@@ -49,6 +49,8 @@ const subsidyPortalDrawerLabel = pack.subsidy.kinderConnectEnabled
   : pack.subsidy.portalName || pack.subsidy.programName;
 
 const isAuthenticated = Boolean(user);
+const isCloud = getSunlarkEdition(getWorkerEnv(Astro.locals)) === 'cloud';
+const marketingOrigin = isCloud ? 'https://getsunlark.com' : '';
 const isParent = memberRole === 'parent';
 const isDirector = memberRole === 'owner' || memberRole === 'admin';
 const isStaff = isAuthenticated && !isParent && !isDirector;
@@ -241,10 +243,10 @@ const navItems = !isAuthenticated
             {phone && <> · {phone}</>}
           </div>
           <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
-            <a href="/privacy" class="inline-flex items-center min-h-[44px] hover:text-sl-primary underline">
+            <a href={`${marketingOrigin}/privacy`} class="inline-flex items-center min-h-[44px] hover:text-sl-primary underline">
               Privacy Policy
             </a>
-            <a href="/terms" class="inline-flex items-center min-h-[44px] hover:text-sl-primary underline">
+            <a href={`${marketingOrigin}/terms`} class="inline-flex items-center min-h-[44px] hover:text-sl-primary underline">
               Terms of Service
             </a>
             {isDirector && org && (
@@ -258,7 +260,7 @@ const navItems = !isAuthenticated
               </a>
             )}
             {hasOrg && (
-              <a href="/" class="inline-flex items-center min-h-[44px] text-sl-muted hover:text-sl-primary font-medium">
+              <a href={isCloud ? 'https://getsunlark.com' : '/'} class="inline-flex items-center min-h-[44px] text-sl-muted hover:text-sl-primary font-medium">
                 Powered by Sunlark
               </a>
             )}

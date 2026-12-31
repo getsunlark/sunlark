@@ -779,11 +779,11 @@ describe('Full WebAuthn ES256 & RS256 registration and authentication round-trip
 });
 
 describe('resolveRpConfig origin/rpId pinning', () => {
-  it('pins production origin & rpId to APP_URL instead of spoofed request host', () => {
+  it('pins production origin to APP_URL and keeps apex rpId for getsunlark.com subdomains', () => {
     const env = { APP_URL: 'https://app.getsunlark.com' } as unknown as Env;
     const spoofed = new URL('https://attacker.example.com/api/auth/passkey/login-verify');
     const cfg = resolveRpConfig(env, spoofed);
-    expect(cfg.rpId).toBe('app.getsunlark.com');
+    expect(cfg.rpId).toBe('getsunlark.com');
     expect(cfg.origin).toBe('https://app.getsunlark.com');
   });
 

@@ -1,5 +1,11 @@
 ---
 import AppLayout from '@/layouts/AppLayout.astro';
+import { getWorkerEnv } from '@/lib/cf-env';
+import { getSunlarkEdition } from '@/lib/entitlements';
+
+if (getSunlarkEdition(getWorkerEnv(Astro.locals)) === 'cloud') {
+  return Astro.redirect('https://getsunlark.com/docs', 302);
+}
 
 const directorVideos = [
   {

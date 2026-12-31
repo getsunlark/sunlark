@@ -589,8 +589,15 @@ export function resolveRpConfig(env: Env, requestUrl: URL): RpConfig {
   const configured = envMap.APP_URL || envMap.BETTER_AUTH_URL;
   if (configured) {
     const parsed = new URL(configured);
+    // Keep rpId scoped to the apex `getsunlark.com` when running on `app.getsunlark.com`
+    // (or any subdomain) so previously registered passkeys remain valid across the split.
+    const host = parsed.hostname.toLowerCase();
+    const rpId =
+      host === 'getsunlark.com' || host.endsWith('.getsunlark.com')
+        ? 'getsunlark.com'
+        : parsed.hostname;
     return {
-      rpId: parsed.hostname,
+      rpId,
       origin: parsed.origin,
       rpName: 'Sunlark',
     };
