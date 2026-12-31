@@ -13,6 +13,15 @@
   <img src="https://img.shields.io/badge/Runtime-Bun%201.4%2B-F4B942?style=flat-square&logo=bun&logoColor=0F4C5C" alt="Bun 1.4+" />
 </p>
 
+<p align="center">
+  <a href="https://www.youtube.com/@getsunlark"><img src="https://img.shields.io/badge/YouTube-%40getsunlark-B84118?style=flat-square&logo=youtube&logoColor=white" alt="YouTube @getsunlark" /></a>
+  <a href="https://www.instagram.com/getsunlark/"><img src="https://img.shields.io/badge/Instagram-%40getsunlark-0F4C5C?style=flat-square&logo=instagram&logoColor=white" alt="Instagram @getsunlark" /></a>
+  <a href="https://www.threads.com/@getsunlark"><img src="https://img.shields.io/badge/Threads-%40getsunlark-14262B?style=flat-square&logo=threads&logoColor=white" alt="Threads @getsunlark" /></a>
+  <a href="https://www.pinterest.com/getsunlark/"><img src="https://img.shields.io/badge/Pinterest-%40getsunlark-B84118?style=flat-square&logo=pinterest&logoColor=white" alt="Pinterest @getsunlark" /></a>
+  <a href="https://x.com/getsunlark"><img src="https://img.shields.io/badge/X-%40getsunlark-14262B?style=flat-square&logo=x&logoColor=white" alt="X @getsunlark" /></a>
+  <a href="https://www.reddit.com/user/getsunlark/"><img src="https://img.shields.io/badge/Reddit-u%2Fgetsunlark-0F4C5C?style=flat-square&logo=reddit&logoColor=white" alt="Reddit u/getsunlark" /></a>
+</p>
+
 # Sunlark
 
 **Open-source childcare operations, compliance, billing, and family engagement platform (AGPL-3.0).**
