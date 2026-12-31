@@ -1,0 +1,33 @@
+---
+import type { UsageProofData } from '@/data/social-proof';
+
+interface Props {
+  proof: UsageProofData;
+}
+
+const { proof } = Astro.props;
+const shouldRender = proof.enabled && proof.headline.trim().length > 0;
+---
+
+{shouldRender && (
+  <div class="mt-5 inline-flex flex-wrap items-center gap-3 rounded-2xl bg-white border border-sl-line px-3.5 py-2.5 shadow-sm">
+    {proof.avatars.length > 0 && (
+      <div class="flex -space-x-2 shrink-0" aria-hidden="true">
+        {proof.avatars.slice(0, 12).map((avatar) => (
+          <img
+            src={avatar.src}
+            alt={avatar.alt}
+            width="28"
+            height="28"
+            loading="lazy"
+            class="w-7 h-7 rounded-full border-2 border-white object-cover bg-sl-infant"
+          />
+        ))}
+      </div>
+    )}
+    <div class="leading-snug text-xs">
+      <div class="font-extrabold text-sl-primary">{proof.headline}</div>
+      {proof.sublabel && <div class="text-sl-muted">{proof.sublabel}</div>}
+    </div>
+  </div>
+)}

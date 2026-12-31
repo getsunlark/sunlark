@@ -1,0 +1,39 @@
+---
+import type { ThirdPartyProofItem } from '@/data/social-proof';
+
+interface Props {
+  items: ThirdPartyProofItem[];
+}
+
+const { items } = Astro.props;
+---
+
+{items.length > 0 && (
+  <aside
+    aria-label="Third-party reviews and mentions"
+    class="mt-3 flex flex-wrap items-center justify-center sm:justify-start gap-2 text-xs"
+  >
+    {items.map((item) =>
+      item.href ? (
+        <a
+          href={item.href}
+          target="_blank"
+          rel="noopener"
+          class="inline-flex items-center gap-2 min-h-[44px] px-3 py-1.5 rounded-xl bg-white border border-sl-line hover:border-sl-primary text-sl-ink transition-colors"
+        >
+          <span class="font-extrabold text-sl-primary">{item.source}</span>
+          <span class="text-sl-muted">·</span>
+          <span>{item.summary}</span>
+          <span class="text-[11px] font-semibold text-sl-muted">({item.dateLabel})</span>
+        </a>
+      ) : (
+        <div class="inline-flex items-center gap-2 min-h-[44px] px-3 py-1.5 rounded-xl bg-white border border-sl-line text-sl-ink">
+          <span class="font-extrabold text-sl-primary">{item.source}</span>
+          <span class="text-sl-muted">·</span>
+          <span>{item.summary}</span>
+          <span class="text-[11px] font-semibold text-sl-muted">({item.dateLabel})</span>
+        </div>
+      )
+    )}
+  </aside>
+)}

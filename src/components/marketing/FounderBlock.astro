@@ -1,0 +1,81 @@
+---
+import type { FounderProfile } from '@/data/social-proof';
+
+interface Props {
+  founder: FounderProfile;
+}
+
+const { founder } = Astro.props;
+const shouldRender = founder.enabled && founder.name.trim().length > 0;
+const initials = founder.name
+  .trim()
+  .split(/\s+/)
+  .filter(Boolean)
+  .slice(0, 2)
+  .map((part) => part[0]?.toUpperCase() ?? '')
+  .join('') || 'SL';
+---
+
+{shouldRender && (
+  <aside
+    aria-label="About the founder"
+    class="mt-12 sl-card p-6 sm:p-7 bg-sl-canvas/80 flex flex-col sm:flex-row items-start gap-5"
+  >
+    {founder.photoUrl ? (
+      <img
+        src={founder.photoUrl}
+        alt={founder.photoAlt || founder.name}
+        width="80"
+        height="80"
+        loading="lazy"
+        class="w-20 h-20 rounded-2xl object-cover border border-sl-line shrink-0"
+      />
+    ) : (
+      <div
+        aria-hidden="true"
+        class="w-20 h-20 rounded-2xl bg-sl-primary text-sl-sun font-extrabold text-xl flex items-center justify-center shrink-0"
+      >
+        {initials}
+      </div>
+    )}
+
+    <div class="min-w-0 flex-1 space-y-2.5">
+      <div>
+        <p class="text-xs font-extrabold uppercase tracking-wider text-sl-accent">Why I Built Sunlark</p>
+        <h3 class="text-lg font-extrabold text-sl-primary mt-0.5">{founder.name}</h3>
+        {(founder.role || founder.location) && (
+          <p class="text-xs font-semibold text-sl-muted">
+            {[founder.role, founder.location].filter(Boolean).join(' · ')}
+          </p>
+        )}
+      </div>
+
+      {founder.story && (
+        <p class="text-sm text-sl-ink leading-relaxed">{founder.story}</p>
+      )}
+
+      {(founder.profileUrl || founder.contactEmail) && (
+        <div class="flex flex-wrap items-center gap-x-5 gap-y-1 pt-1 text-xs font-bold">
+          {founder.profileUrl && (
+            <a
+              href={founder.profileUrl}
+              target="_blank"
+              rel="noopener"
+              class="inline-flex items-center min-h-[44px] text-sl-accent hover:underline"
+            >
+              {founder.profileLabel || 'Connect'} →
+            </a>
+          )}
+          {founder.contactEmail && (
+            <a
+              href={`mailto:${founder.contactEmail}`}
+              class="inline-flex items-center min-h-[44px] text-sl-primary hover:underline"
+            >
+              {founder.contactEmail}
+            </a>
+          )}
+        </div>
+      )}
+    </div>
+  </aside>
+)}

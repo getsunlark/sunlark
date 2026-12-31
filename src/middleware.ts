@@ -19,6 +19,10 @@ const PUBLIC_EXACT = new Set([
   '/api/webhooks/stripe',
   '/privacy',
   '/terms',
+  '/robots.txt',
+  '/sitemap.xml',
+  '/llms.txt',
+  '/vs',
   '/manifest-portal.webmanifest',
   '/sw-portal.js',
 ]);
@@ -33,6 +37,7 @@ const PUBLIC_PREFIXES = [
   '/assets/',
   '/tutorials/',
   '/_astro/',
+  '/vs/',
   '/enroll/',
   '/apply/',
   '/join-family/',

@@ -1,6 +1,11 @@
 ---
 import '@/styles/global.css';
 import { count } from 'drizzle-orm';
+import FounderBlock from '@/components/marketing/FounderBlock.astro';
+import TestimonialWall from '@/components/marketing/TestimonialWall.astro';
+import ThirdPartyProofStrip from '@/components/marketing/ThirdPartyProofStrip.astro';
+import UsageProofBadge from '@/components/marketing/UsageProofBadge.astro';
+import { FOUNDER_PROFILE, TESTIMONIALS, THIRD_PARTY_PROOF, USAGE_PROOF } from '@/data/social-proof';
 import { getDb } from '@/db';
 import { organization } from '@/db/schema';
 import { getSunlarkEdition } from '@/lib/entitlements';
@@ -33,9 +38,9 @@ if (getSunlarkEdition(Astro.locals.runtime.env) !== 'cloud') {
 const pwaMode = 'none' as const;
 const canonicalUrl = new URL('/', Astro.url.origin).toString();
 const ogImageUrl = new URL('/assets/sunlark-og.png', Astro.url.origin).toString();
-const pageTitle = 'Sunlark — Ohio Childcare Operations, DCY Ratios, PFCC Billing & Family Portal';
+const pageTitle = 'Sunlark - Ohio Daycare Software: Ratios, PFCC, Parent Portal';
 const pageDescription =
-  'Sunlark helps independent Ohio childcare centers track live OAC 5180:2-12 ratios, print Emergency Grab-and-Go Binders in one click, run a locked front-desk kiosk, manage KinderConnect PFCC billing, and share Today at School photos inside each child’s Family Circle.';
+  'Live OAC 5180:2-12 ratios, 1-click Emergency Binders, KinderConnect PFCC billing & a free parent photo portal for Ohio daycares. 14-day trial, no card.';
 
 const features = [
   {
@@ -98,6 +103,73 @@ const faqs = [
     a: 'Yes. Your center owns 100% of its records. Sunlark never sells family data, never shows ads, and never uses children’s information or classroom photos to train AI models. You can export your full archive anytime.',
   },
 ];
+
+const logoUrl = new URL('/assets/sunlark-icon-512.png', Astro.url.origin).toString();
+const pricingUrl = new URL('/#pricing', Astro.url.origin).toString();
+const safeJsonLd = (data: unknown) => JSON.stringify(data).replace(/</g, '\\u003c');
+
+const organizationJsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'Organization',
+  name: 'Sunlark',
+  url: canonicalUrl,
+  logo: logoUrl,
+  sameAs: [
+    'https://github.com/getsunlark/sunlark',
+    ...(FOUNDER_PROFILE.enabled && FOUNDER_PROFILE.profileUrl ? [FOUNDER_PROFILE.profileUrl] : []),
+  ],
+  areaServed: {
+    '@type': 'State',
+    name: 'Ohio',
+  },
+};
+
+const productJsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'Product',
+  name: 'Sunlark',
+  description: pageDescription,
+  category: 'Childcare Operations Software',
+  brand: {
+    '@type': 'Brand',
+    name: 'Sunlark',
+  },
+  url: canonicalUrl,
+  image: ogImageUrl,
+  offers: [
+    {
+      '@type': 'Offer',
+      name: 'Home Starter',
+      price: '29',
+      priceCurrency: 'USD',
+      url: pricingUrl,
+      availability: 'https://schema.org/InStock',
+      description: 'Up to 12 active enrolled children. 14-day free trial, no card required.',
+    },
+    {
+      '@type': 'Offer',
+      name: 'Licensed Center Core',
+      price: '79',
+      priceCurrency: 'USD',
+      url: pricingUrl,
+      availability: 'https://schema.org/InStock',
+      description: 'Unlimited enrolled children & staff. Monthly flat rate or $790/yr (save $158). 14-day free trial, no card required.',
+    },
+  ],
+};
+
+const faqJsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'FAQPage',
+  mainEntity: faqs.map((item) => ({
+    '@type': 'Question',
+    name: item.q,
+    acceptedAnswer: {
+      '@type': 'Answer',
+      text: item.a,
+    },
+  })),
+};
 ---
 
 <!doctype html>
@@ -137,6 +209,10 @@ const faqs = [
     <meta name="twitter:title" content={pageTitle} />
     <meta name="twitter:description" content={pageDescription} />
     <meta name="twitter:image" content={ogImageUrl} />
+
+    <!-- Structured Data (JSON-LD) -->
+    <script type="application/ld+json" set:html={safeJsonLd(organizationJsonLd)} />
+    <script type="application/ld+json" set:html={safeJsonLd(productJsonLd)} />
   </head>
   <body class="min-h-[100dvh] flex flex-col bg-sl-canvas text-sl-ink overflow-x-hidden">
     <a
@@ -200,8 +276,40 @@ const faqs = [
           >
             Start Free Trial
           </a>
+          <button
+            id="btn-mobile-nav"
+            type="button"
+            aria-expanded="false"
+            aria-controls="mobile-nav-menu"
+            aria-label="Open navigation menu"
+            class="md:hidden inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded-lg border border-sl-line text-sl-primary hover:bg-sl-canvas transition-colors cursor-pointer"
+          >
+            <svg id="icon-nav-open" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+              <path d="M4 7h16M4 12h16M4 17h16" />
+            </svg>
+            <svg id="icon-nav-close" class="w-5 h-5 hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
         </div>
       </div>
+
+      <nav
+        id="mobile-nav-menu"
+        aria-label="Mobile navigation"
+        class="md:hidden hidden border-t border-sl-line bg-white px-4 py-3 shadow-lg"
+      >
+        <div class="flex flex-col gap-1">
+          <a href="#features" class="flex items-center min-h-[44px] px-3 py-2 rounded-lg text-sm font-semibold text-sl-ink hover:text-sl-primary hover:bg-sl-canvas">Features</a>
+          <a href="#tour" class="flex items-center min-h-[44px] px-3 py-2 rounded-lg text-sm font-semibold text-sl-ink hover:text-sl-primary hover:bg-sl-canvas">Video Tour</a>
+          <a href="#pricing" class="flex items-center min-h-[44px] px-3 py-2 rounded-lg text-sm font-semibold text-sl-ink hover:text-sl-primary hover:bg-sl-canvas">Pricing</a>
+          <a href="#faq" class="flex items-center min-h-[44px] px-3 py-2 rounded-lg text-sm font-semibold text-sl-ink hover:text-sl-primary hover:bg-sl-canvas">FAQ</a>
+          <a href="/docs" class="flex items-center min-h-[44px] px-3 py-2 rounded-lg text-sm font-semibold text-sl-ink hover:text-sl-primary hover:bg-sl-canvas">Help Guides</a>
+        </div>
+        <a href="/signup" class="sl-btn-sun w-full mt-2 text-sm">
+          Start Your 14-Day Free Trial
+        </a>
+      </nav>
     </header>
 
     <main id="main" class="flex-1">
@@ -248,6 +356,7 @@ const faqs = [
                 <dd class="text-sl-muted mt-0.5">Emergency Binder, Kiosk, Live Ratios &amp; 12-month export always stay active.</dd>
               </div>
             </dl>
+            <UsageProofBadge proof={USAGE_PROOF} />
           </div>
 
           <!-- Live Operations Preview Card -->
@@ -324,6 +433,7 @@ const faqs = [
                 </div>
               </div>
             </div>
+            <ThirdPartyProofStrip items={THIRD_PARTY_PROOF} />
           </div>
         </div>
       </section>
@@ -336,7 +446,7 @@ const faqs = [
             Everything Your Front Desk, Teachers, and Families Need
           </h2>
           <p class="text-sm sm:text-base text-sl-muted mt-2 leading-relaxed">
-            Sunlark brings live room ratios, Emergency Binders, tuition books, and Today at School family photos together in one straightforward tool.
+            Sunlark brings live room ratios, Emergency Binders, tuition books, and Today at School family photos together in one straightforward tool—so directors and home providers get their evenings back instead of doing paperwork after pickup.
           </p>
         </div>
 
@@ -425,13 +535,13 @@ const faqs = [
                 </span>
               </div>
               <p class="text-sm text-sl-muted mt-2">
-                Built for Type A &amp; Type B Ohio home daycares and startup programs.
+                Built for Type A &amp; Type B Ohio home daycares and startup programs—stop spending your evenings after pickup catching up on attendance sheets, tuition invoices, and tax receipts.
               </p>
               <div class="mt-5 flex items-baseline gap-1.5 tabular-nums">
                 <span class="text-4xl font-extrabold text-sl-primary">$29</span>
                 <span class="text-sm font-semibold text-sl-muted">/ month</span>
               </div>
-              <p class="text-xs text-sl-muted mt-1">14-day free trial included · Cancel anytime</p>
+              <p class="text-xs text-sl-muted mt-1">14-day free trial (no card required), then $29/month · Cancel anytime</p>
 
               <ul class="mt-6 space-y-2.5 text-sm text-sl-ink">
                 <li class="flex items-start gap-2"><span class="text-[#115E3C] font-extrabold">✓</span> Up to 12 active enrolled children</li>
@@ -461,12 +571,15 @@ const faqs = [
               <p class="text-sm text-sl-muted mt-2">
                 Full compliance, PFCC billing, hiring, and double-entry books for licensed centers.
               </p>
-              <div class="mt-5 flex items-baseline gap-1.5 tabular-nums">
+              <div class="mt-5 flex flex-wrap items-baseline gap-x-1.5 gap-y-1.5 tabular-nums">
                 <span class="text-4xl font-extrabold text-sl-primary">$79</span>
                 <span class="text-sm font-semibold text-sl-muted">/ month</span>
-                <span class="ml-2 text-xs font-bold text-sl-accent bg-sl-infant px-2 py-0.5 rounded-full">or $790/yr</span>
+                <span class="ml-1 text-xs font-bold text-sl-accent bg-sl-infant px-2 py-0.5 rounded-full">or $790/yr — save $158</span>
               </div>
-              <p class="text-xs text-sl-muted mt-1">Unlimited enrolled children &amp; staff · 14-day free trial</p>
+              <p class="text-xs font-semibold text-sl-primary mt-1.5">
+                One flat bill, no per-child fees — the price does not grow when enrollment does.
+              </p>
+              <p class="text-xs text-sl-muted mt-1">Unlimited enrolled children &amp; staff · 14-day free trial, then $79/month or $790/year · Cancel anytime</p>
 
               <ul class="mt-6 space-y-2.5 text-sm text-sl-ink">
                 <li class="flex items-start gap-2"><span class="text-[#115E3C] font-extrabold">✓</span> Everything in Home Starter, with unlimited children &amp; staff</li>
@@ -484,6 +597,10 @@ const faqs = [
             </div>
           </div>
         </div>
+
+        <p class="max-w-3xl mx-auto mt-6 text-center text-xs sm:text-sm text-sl-muted leading-relaxed">
+          Built for independent licensed Ohio childcare centers and Type A &amp; Type B Ohio home daycares (OAC 5180:2-12, DCY forms, PFCC &amp; KinderConnect). Not built for centers outside Ohio looking for another state’s licensing forms, or multi-state franchise chains.
+        </p>
 
         <!-- Optional Add-Ons -->
         <div class="max-w-5xl mx-auto mt-10">
@@ -527,6 +644,8 @@ const faqs = [
         </div>
       </section>
 
+      <TestimonialWall items={TESTIMONIALS} />
+
       <!-- Safety Guarantee Banner + FAQ -->
       <section id="faq" class="bg-white border-t border-sl-line scroll-mt-20">
         <div class="max-w-4xl mx-auto px-4 sm:px-6 py-14 sm:py-20">
@@ -541,6 +660,7 @@ const faqs = [
           </div>
 
           <h2 class="text-2xl sm:text-3xl font-extrabold text-sl-primary mb-6">Frequently Asked Questions</h2>
+          <script type="application/ld+json" set:html={safeJsonLd(faqJsonLd)} />
           <div class="space-y-3">
             {faqs.map((item) => (
               <details class="sl-card p-4 sm:p-5 group">
@@ -554,6 +674,20 @@ const faqs = [
               </details>
             ))}
           </div>
+
+          <div class="mt-6 rounded-2xl border border-sl-line bg-sl-canvas/70 px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm">
+            <span class="font-bold text-sl-primary">Comparing Ohio childcare software?</span>
+            <div class="flex flex-wrap items-center gap-x-5 gap-y-1 font-bold">
+              <a href="/vs/brightwheel" class="min-h-[44px] inline-flex items-center text-sl-accent hover:underline">
+                Sunlark vs brightwheel →
+              </a>
+              <a href="/vs/procare" class="min-h-[44px] inline-flex items-center text-sl-accent hover:underline">
+                Sunlark vs Procare →
+              </a>
+            </div>
+          </div>
+
+          <FounderBlock founder={FOUNDER_PROFILE} />
 
           <div class="mt-12 text-center sl-card p-6 sm:p-8 bg-sl-primary border-sl-primary text-white">
             <h2 class="text-xl sm:text-2xl font-extrabold text-white">Ready for Brighter, Inspection-Ready Days?</h2>
@@ -578,8 +712,22 @@ const faqs = [
       <div class="max-w-7xl mx-auto px-4 sm:px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-sl-muted">
         <div class="text-center sm:text-left">
           <strong class="text-sl-primary">Sunlark</strong> · Childcare Operations &amp; Family App for independent centers.
+          {FOUNDER_PROFILE.enabled && FOUNDER_PROFILE.name && (
+            <>
+              {' '}· Built by{' '}
+              {FOUNDER_PROFILE.profileUrl ? (
+                <a href={FOUNDER_PROFILE.profileUrl} target="_blank" rel="noopener" class="font-semibold text-sl-primary hover:underline">
+                  {FOUNDER_PROFILE.name}
+                </a>
+              ) : (
+                <span class="font-semibold text-sl-primary">{FOUNDER_PROFILE.name}</span>
+              )}
+            </>
+          )}
         </div>
         <nav aria-label="Footer navigation" class="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
+          <a href="/vs/brightwheel" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Sunlark vs brightwheel</a>
+          <a href="/vs/procare" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Sunlark vs Procare</a>
           <a href="/docs" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Help &amp; Video Guides</a>
           <a href="/login" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Sign In</a>
           <a href="/signup" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Start Free Trial</a>
@@ -588,5 +736,37 @@ const faqs = [
         </nav>
       </div>
     </footer>
+
+    <script>
+      const navToggle = document.getElementById('btn-mobile-nav');
+      const navMenu = document.getElementById('mobile-nav-menu');
+      const iconOpen = document.getElementById('icon-nav-open');
+      const iconClose = document.getElementById('icon-nav-close');
+
+      function setNavOpen(open: boolean) {
+        if (!navToggle || !navMenu) return;
+        navMenu.classList.toggle('hidden', !open);
+        iconOpen?.classList.toggle('hidden', open);
+        iconClose?.classList.toggle('hidden', !open);
+        navToggle.setAttribute('aria-expanded', String(open));
+        navToggle.setAttribute('aria-label', open ? 'Close navigation menu' : 'Open navigation menu');
+      }
+
+      navToggle?.addEventListener('click', () => {
+        const isOpen = navToggle.getAttribute('aria-expanded') === 'true';
+        setNavOpen(!isOpen);
+      });
+
+      navMenu?.querySelectorAll('a').forEach((link) => {
+        link.addEventListener('click', () => setNavOpen(false));
+      });
+
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && navToggle?.getAttribute('aria-expanded') === 'true') {
+          setNavOpen(false);
+          navToggle.focus();
+        }
+      });
+    </script>
   </body>
 </html>
