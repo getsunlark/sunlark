@@ -1,15 +1,39 @@
 ---
 import '@/styles/global.css';
 import { getSunlarkEdition } from '@/lib/entitlements';
+import {
+  PUBLIC_PAGE_META,
+  buildBreadcrumbJsonLd,
+  buildCanonicalUrl,
+  buildJsonLdGraph,
+  buildOrganizationJsonLd,
+  getCanonicalOrigin,
+  serializeJsonLd,
+} from '@/lib/seo';
 
 const isCloud = getSunlarkEdition(Astro.locals.runtime.env) === 'cloud';
 const pwaMode = 'none' as const;
-const canonicalUrl = new URL('/privacy', Astro.url.origin).toString();
-const ogImageUrl = new URL('/assets/sunlark-og.png', Astro.url.origin).toString();
-const pageTitle = 'Privacy Policy · Sunlark';
-const pageDescription =
-  'Plain-English Privacy Policy for Sunlark covering children’s records, opt-in Media Waivers, encrypted document storage, 12-month archive export, and zero data selling.';
+const canonicalOrigin = getCanonicalOrigin(Astro.url);
+const canonicalUrl = buildCanonicalUrl(Astro.url, '/privacy');
+const ogImageUrl = new URL('/assets/sunlark-og.png', canonicalOrigin).toString();
+const pageTitle = PUBLIC_PAGE_META.privacy.title;
+const pageDescription = PUBLIC_PAGE_META.privacy.description;
 const effectiveDate = 'December 5, 2026';
+
+const jsonLd = buildJsonLdGraph([
+  buildOrganizationJsonLd(canonicalOrigin),
+  {
+    '@type': 'WebPage',
+    name: pageTitle,
+    description: pageDescription,
+    url: canonicalUrl,
+    isPartOf: { '@id': `${canonicalOrigin}/#website` },
+  },
+  buildBreadcrumbJsonLd(canonicalOrigin, [
+    { name: 'Home', path: '/' },
+    { name: 'Privacy Policy', path: '/privacy' },
+  ]),
+]);
 ---
 
 <!doctype html>
@@ -42,10 +66,13 @@ const effectiveDate = 'December 5, 2026';
     <meta property="og:title" content={pageTitle} />
     <meta property="og:description" content={pageDescription} />
     <meta property="og:image" content={ogImageUrl} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content={pageTitle} />
     <meta name="twitter:description" content={pageDescription} />
     <meta name="twitter:image" content={ogImageUrl} />
+    <script type="application/ld+json" set:html={serializeJsonLd(jsonLd)} />
   </head>
   <body class="min-h-[100dvh] flex flex-col bg-sl-canvas text-sl-ink overflow-x-hidden">
     <a
@@ -87,6 +114,11 @@ const effectiveDate = 'December 5, 2026';
     </header>
 
     <main id="main" class="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-10 sm:py-14">
+      <nav aria-label="Breadcrumb" class="mb-4 text-xs font-semibold text-sl-muted">
+        <a href="/" class="hover:text-sl-primary underline">Home</a>
+        <span class="mx-1.5" aria-hidden="true">/</span>
+        <span class="text-sl-primary">Privacy Policy</span>
+      </nav>
       <article class="sl-card p-6 sm:p-10 space-y-8">
         <header class="pb-6 border-b border-sl-line">
           <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">Plain-English Legal</p>
@@ -179,8 +211,18 @@ const effectiveDate = 'December 5, 2026';
         <section class="space-y-3">
           <h2 class="text-xl font-extrabold text-sl-primary">7. Your Choices &amp; Contact</h2>
           <p class="text-sm text-sl-ink leading-relaxed">
-            Directors can export their center archive anytime from <strong>Settings</strong>, manage billing and add-ons in <strong>Plan &amp; Add-Ons</strong>, or revoke paired kiosk tablets immediately. For privacy inquiries, data processing questions, or security reports, contact your center administrator or reach the Sunlark support team through the contact link in your center’s Settings page.
+            Directors can export their center archive anytime from <strong>Settings</strong>, manage billing and add-ons in <strong>Plan &amp; Add-Ons</strong>, or revoke paired kiosk tablets immediately. For privacy inquiries, data processing questions, or security reports, contact your center administrator or reach the Sunlark team through our <a href="/contact" class="underline font-semibold text-sl-accent">Contact page</a>.
           </p>
+        </section>
+
+        <section class="pt-6 border-t border-sl-line space-y-3">
+          <h2 class="text-base font-extrabold text-sl-primary">Related Pages</h2>
+          <ul class="flex flex-wrap gap-x-5 gap-y-2 text-xs sm:text-sm font-semibold">
+            <li><a href="/terms" class="text-sl-primary hover:text-sl-accent underline">Terms of Service</a></li>
+            <li><a href="/about" class="text-sl-primary hover:text-sl-accent underline">About Sunlark</a></li>
+            <li><a href="/contact" class="text-sl-primary hover:text-sl-accent underline">Contact Sunlark</a></li>
+            <li><a href="/docs" class="text-sl-primary hover:text-sl-accent underline">Help &amp; Video Guides</a></li>
+          </ul>
         </section>
       </article>
     </main>
@@ -190,6 +232,8 @@ const effectiveDate = 'December 5, 2026';
         <div><strong class="text-sl-primary">Sunlark</strong> · Childcare Operations &amp; Family App for inspection-ready centers.</div>
         <div class="flex flex-wrap items-center gap-5">
           <a href="/" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Home</a>
+          <a href="/about" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">About</a>
+          <a href="/contact" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Contact</a>
           <a href="/privacy" aria-current="page" class="min-h-[44px] inline-flex items-center text-sl-primary font-extrabold underline">Privacy Policy</a>
           <a href="/terms" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Terms of Service</a>
           <a href="/docs" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Help Guides</a>

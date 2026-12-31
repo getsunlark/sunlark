@@ -1,5 +1,27 @@
 ---
 import AppLayout from '@/layouts/AppLayout.astro';
+import {
+  PUBLIC_PAGE_META,
+  buildArticleJsonLd,
+  buildBreadcrumbJsonLd,
+  getCanonicalOrigin,
+} from '@/lib/seo';
+
+const canonicalOrigin = getCanonicalOrigin(Astro.url);
+const docsJsonLd = [
+  buildArticleJsonLd({
+    origin: canonicalOrigin,
+    path: '/docs',
+    headline: PUBLIC_PAGE_META.docs.title,
+    description: PUBLIC_PAGE_META.docs.description,
+    datePublished: '2026-12-05',
+    dateModified: '2026-12-31',
+  }),
+  buildBreadcrumbJsonLd(canonicalOrigin, [
+    { name: 'Home', path: '/' },
+    { name: 'Help & Video Guides', path: '/docs' },
+  ]),
+];
 
 const directorVideos = [
   {
@@ -57,8 +79,21 @@ const parentVideos = [
 ];
 ---
 
-<AppLayout title="Plain-English Setup & Video Guides" activeNav="docs" pwaMode="portal">
+<AppLayout
+  title={PUBLIC_PAGE_META.docs.title}
+  description={PUBLIC_PAGE_META.docs.description}
+  ogType="article"
+  canonicalPath="/docs"
+  jsonLd={docsJsonLd}
+  activeNav="docs"
+  pwaMode="portal"
+>
   <div class="max-w-5xl mx-auto">
+    <nav aria-label="Breadcrumb" class="mb-3 text-xs font-semibold text-sl-muted">
+      <a href="/" class="hover:text-sl-primary underline">Home</a>
+      <span class="mx-1.5" aria-hidden="true">/</span>
+      <span class="text-sl-primary">Help &amp; Video Guides</span>
+    </nav>
     <!-- Hero -->
     <div class="sl-card p-5 sm:p-8 mb-6 bg-gradient-to-br from-sl-primary to-sl-accent border-sl-primary text-white shadow-md">
       <p class="text-xs font-extrabold uppercase tracking-widest text-sl-sun">Sunlark Help Center &amp; Video Walkthroughs</p>
@@ -86,7 +121,7 @@ const parentVideos = [
         <div class="p-4 rounded-xl bg-sl-canvas border border-sl-line">
           <div class="font-extrabold text-sl-primary">Step 1 — Create Your Center Account</div>
           <p class="text-xs text-sl-muted mt-1">
-            Go to <a href="/signup" class="underline font-bold text-sl-accent">/signup</a>, enter your name, email, and password, then fill in your center’s legal name, state license number, licensed capacity, and operating hours. Your accounting ledger is created automatically.
+            Go to <a href="/signup" class="underline font-bold text-sl-accent">the Sunlark signup page</a>, enter your name, email, and password, then fill in your center’s legal name, state license number, licensed capacity, and operating hours. Your accounting ledger is created automatically.
           </p>
         </div>
 
@@ -100,7 +135,7 @@ const parentVideos = [
         <div class="p-4 rounded-xl bg-sl-canvas border border-sl-line">
           <div class="font-extrabold text-sl-primary">Step 3 — Pair Your Front Desk Tablet</div>
           <p class="text-xs text-sl-muted mt-1">
-            In <strong>Settings</strong>, type a name like <em>Front Lobby iPad</em> and click <strong>Generate Pairing Code</strong>. On the iPad/tablet, open <code>/kiosk/</code>, tap <em>Add to Home Screen</em>, and type the 8-character code. That tablet is now locked strictly to check-in/out and can never open your dashboard or books.
+            In <strong>Settings</strong>, type a name like <em>Front Lobby iPad</em> and click <strong>Generate Pairing Code</strong>. On the iPad/tablet, open the <a href="/kiosk/" class="underline font-bold text-sl-accent">Front Desk Check-In Kiosk</a>, tap <em>Add to Home Screen</em>, and type the 8-character code. That tablet is now locked strictly to check-in/out and can never open your dashboard or books.
           </p>
         </div>
 
@@ -191,7 +226,7 @@ const parentVideos = [
         </div>
 
         <ol class="list-decimal pl-5 space-y-3 text-sm text-sl-ink">
-          <li><strong>Clock In at the Front Desk Tablet:</strong> Enter your 4-digit Staff PIN on <code>/kiosk/</code>, pick your classroom, and tap <strong>Clock In for Shift</strong>. This immediately updates live classroom ratios.</li>
+          <li><strong>Clock In at the Front Desk Tablet:</strong> Enter your 4-digit Staff PIN on the <a href="/kiosk/" class="underline font-bold text-sl-accent">Front Desk Check-In Kiosk</a>, pick your classroom, and tap <strong>Clock In for Shift</strong>. This immediately updates live classroom ratios.</li>
           <li><strong>State Clearance Guard:</strong> New hires cannot clock in until the Administrator checks <em>State Preliminary Approval on file</em> in Staff Compliance.</li>
           <li><strong>Shift Handoff &amp; Clock Out:</strong> At the end of your shift, enter your PIN, type brief handoff notes (headcount, meals/naps, incidents), and tap <strong>Clock Out of Shift</strong>.</li>
           <li><strong>Pickup &amp; Custody Safety:</strong> Only release children to approved responsible parties shown on the kiosk. Any court-ordered restriction appears as a red warning banner.</li>
@@ -232,7 +267,7 @@ const parentVideos = [
         <div class="p-4 rounded-xl bg-sl-infant/40 border border-sl-line">
           <div class="font-extrabold text-sl-primary">Passwordless Phone Sign-In &amp; Phone App</div>
           <p class="text-xs text-sl-muted mt-1">
-            Parents sign in at <a href="/login" class="underline font-bold text-sl-accent">/login</a> using just their <strong>cell phone number + 6-digit text code</strong>—no password to remember. On iPhone Safari tap <strong>Share → Add to Home Screen</strong>; on Android Chrome tap <strong>Install App</strong>.
+            Parents sign in at the <a href="/login" class="underline font-bold text-sl-accent">Sunlark sign-in page</a> using just their <strong>cell phone number + 6-digit text code</strong>—no password to remember. On iPhone Safari tap <strong>Share → Add to Home Screen</strong>; on Android Chrome tap <strong>Install App</strong>.
           </p>
         </div>
         <div class="p-4 rounded-xl bg-sl-toddler/40 border border-sl-line">
@@ -257,7 +292,7 @@ const parentVideos = [
     </section>
 
     <!-- 5. Owners, CPAs & State Inspectors -->
-    <section id="books-inspectors" class="sl-card p-5 sm:p-8 scroll-mt-20">
+    <section id="books-inspectors" class="sl-card p-5 sm:p-8 mb-6 scroll-mt-20">
       <div class="text-xs font-extrabold uppercase tracking-wider text-sl-accent">Clean Books &amp; Audit Readiness</div>
       <h2 class="text-2xl font-extrabold text-sl-primary mt-1 mb-4">Owners, Bookkeepers &amp; State Licensing Inspectors</h2>
 
@@ -266,6 +301,43 @@ const parentVideos = [
         <li><strong>Payroll Hours Export (<code>/staff</code>):</strong> Click <strong>↓ Export Payroll Hours CSV</strong> for exact shift hours and gross wage estimates.</li>
         <li><strong>State Licensing Inspection Packet (<code>/staff</code>):</strong> Click <strong>↓ State Inspection Compliance CSV</strong> for an immutable log of every employee’s OPR ID, BCI/FBI checks, CPR expirations, TB/immunizations, and annual EPRP reviews.</li>
         <li><strong>Multi-Location Owners (<code>/settings</code>):</strong> Add additional daycare locations anytime and switch between them from the top header—each center’s books, staff, and families stay 100% isolated.</li>
+      </ul>
+    </section>
+
+    <!-- Related Pages & Next Steps -->
+    <section class="sl-card p-5 sm:p-6">
+      <h2 class="text-base font-extrabold text-sl-primary mb-3">Related Pages &amp; Next Steps</h2>
+      <ul class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-sm">
+        <li>
+          <a href="/" class="block p-3 rounded-xl bg-sl-canvas border border-sl-line hover:border-sl-accent font-semibold text-sl-primary">
+            Explore Sunlark features &amp; pricing →
+          </a>
+        </li>
+        <li>
+          <a href="/kiosk/" class="block p-3 rounded-xl bg-sl-canvas border border-sl-line hover:border-sl-accent font-semibold text-sl-primary">
+            Open Front Desk Check-In Kiosk →
+          </a>
+        </li>
+        <li>
+          <a href="/about" class="block p-3 rounded-xl bg-sl-canvas border border-sl-line hover:border-sl-accent font-semibold text-sl-primary">
+            About Sunlark Childcare Operations →
+          </a>
+        </li>
+        <li>
+          <a href="/contact" class="block p-3 rounded-xl bg-sl-canvas border border-sl-line hover:border-sl-accent font-semibold text-sl-primary">
+            Contact the Sunlark team →
+          </a>
+        </li>
+        <li>
+          <a href="/privacy" class="block p-3 rounded-xl bg-sl-canvas border border-sl-line hover:border-sl-accent font-semibold text-sl-primary">
+            Privacy Policy for childcare centers →
+          </a>
+        </li>
+        <li>
+          <a href="/terms" class="block p-3 rounded-xl bg-sl-canvas border border-sl-line hover:border-sl-accent font-semibold text-sl-primary">
+            Terms of Service &amp; safety guarantee →
+          </a>
+        </li>
       </ul>
     </section>
   </div>

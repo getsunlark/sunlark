@@ -1,12 +1,19 @@
 ---
 import AppLayout from '@/layouts/AppLayout.astro';
+import { PUBLIC_PAGE_META } from '@/lib/seo';
 ---
 
-<AppLayout title="Create Account" fullScreen={true} pwaMode="portal">
+<AppLayout
+  title={PUBLIC_PAGE_META.signup.title}
+  description={PUBLIC_PAGE_META.signup.description}
+  canonicalPath="/signup"
+  fullScreen={true}
+  pwaMode="portal"
+>
   <div class="min-h-screen bg-gradient-to-br from-sl-canvas via-white to-sl-infant flex items-center justify-center p-4">
     <div class="w-full max-w-md sl-card p-8 shadow-xl">
       <div class="text-center mb-6">
-        <img src="/assets/sunlark-icon.svg" alt="Sunlark" class="h-14 w-14 mx-auto mb-3 rounded-2xl shadow-xs" />
+        <img src="/assets/sunlark-icon.svg" alt="Sunlark" width="56" height="56" class="h-14 w-14 mx-auto mb-3 rounded-2xl shadow-xs" />
         <h1 class="text-2xl font-extrabold text-sl-primary">Create Your Sunlark Account</h1>
         <p class="text-xs text-sl-muted mt-1">Sunlark · Set up your center in 5 minutes</p>
       </div>

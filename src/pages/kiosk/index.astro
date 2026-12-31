@@ -6,6 +6,12 @@ import { tenantSettings } from '@/db/schema';
 import { verifyKioskRequest } from '@/lib/kiosk-auth';
 import { resolveTenantAccent } from '@/lib/brand';
 import { resolveTenantCompliance } from '@/lib/compliance';
+import {
+  PUBLIC_PAGE_META,
+  buildBreadcrumbJsonLd,
+  buildWebApplicationJsonLd,
+  getCanonicalOrigin,
+} from '@/lib/seo';
 
 const db = getDb(Astro.locals.runtime.env.DB);
 // Strictly verifies the HttpOnly kiosk device cookie ONLY — never loads user/admin sessions!
@@ -31,9 +37,31 @@ const subsidyBannerBody = pack.subsidy.kinderConnectEnabled
     : 'Please also record attendance in your state subsidy portal if required.';
 const subsidyFamilyBadge =
   pack.id === 'ohio_dcy' ? 'Subsidy (PFCC) Family' : `${pack.subsidy.programName} Family`;
+const canonicalOrigin = getCanonicalOrigin(Astro.url);
+const kioskJsonLd = !kiosk
+  ? [
+      buildWebApplicationJsonLd({
+        origin: canonicalOrigin,
+        path: '/kiosk/',
+        name: 'Sunlark Front Desk Check-In Kiosk',
+        description: PUBLIC_PAGE_META.kiosk.description,
+      }),
+      buildBreadcrumbJsonLd(canonicalOrigin, [
+        { name: 'Home', path: '/' },
+        { name: 'Front Desk Check-In Kiosk', path: '/kiosk/' },
+      ]),
+    ]
+  : undefined;
 ---
 
-<AppLayout title={kiosk ? `${kiosk.orgName} Kiosk` : 'Pair Front Desk Kiosk'} fullScreen={true} pwaMode="kiosk">
+<AppLayout
+  title={kiosk ? `${kiosk.orgName} Kiosk` : PUBLIC_PAGE_META.kiosk.title}
+  description={PUBLIC_PAGE_META.kiosk.description}
+  canonicalPath="/kiosk/"
+  jsonLd={kioskJsonLd}
+  fullScreen={true}
+  pwaMode="kiosk"
+>
   <div class="min-h-[100dvh] bg-gradient-to-br from-sl-canvas via-white to-sl-infant flex flex-col overflow-x-hidden">
     <!-- Isolated Kiosk Header — ZERO links to Admin Dashboard or Billing -->
     <header
@@ -47,6 +75,8 @@ const subsidyFamilyBadge =
         <img
           src={kiosk?.logoUrl || '/assets/sunlark-icon.svg'}
           alt={kiosk?.orgName || 'Check-In Kiosk'}
+          width="48"
+          height="48"
           class="h-10 sm:h-12 w-auto bg-white rounded-xl p-1 shrink-0 object-contain"
         />
         <div class="min-w-0">
@@ -66,38 +96,55 @@ const subsidyFamilyBadge =
 
     <div class="flex-1 flex items-center justify-center p-4 sm:p-6 lg:p-8 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
       {!kiosk ? (
-        <div class="w-full max-w-md sl-card p-6 sm:p-8 shadow-xl">
-          <div class="text-center mb-6">
-            <span class="inline-block text-[11px] font-extrabold uppercase tracking-wider px-3 py-1 rounded-full bg-sl-infant text-sl-primary mb-2">
-              Zero-Trust Kiosk Pairing
-            </span>
-            <h1 class="text-2xl font-extrabold text-sl-primary">Pair Front Desk Tablet</h1>
-            <p class="text-xs text-sl-muted mt-1">
-              In your Administrator Portal, open <strong>Settings &amp; Kiosk</strong> and generate an 8-character pairing code for this tablet.
+        <div class="w-full max-w-md space-y-5">
+          <div class="sl-card p-6 sm:p-8 shadow-xl">
+            <div class="text-center mb-6">
+              <span class="inline-block text-[11px] font-extrabold uppercase tracking-wider px-3 py-1 rounded-full bg-sl-infant text-sl-primary mb-2">
+                Zero-Trust Kiosk Pairing
+              </span>
+              <h1 class="text-2xl font-extrabold text-sl-primary">Pair Front Desk Tablet</h1>
+              <p class="text-xs text-sl-muted mt-1 leading-relaxed">
+                Open <strong>Settings &amp; Kiosk</strong> in your Administrator Portal. Generate an 8-character pairing code, then enter it below.
+              </p>
+            </div>
+
+            <div id="pair-err" class="hidden mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-900 text-xs font-bold text-center"></div>
+
+            <form id="pair-form" class="space-y-4">
+              <div>
+                <label class="block text-xs font-bold text-sl-muted mb-1">8-Character Pairing Code</label>
+                <input
+                  name="pairingCode"
+                  required
+                  autocomplete="off"
+                  class="sl-input text-center text-2xl font-extrabold tracking-widest uppercase"
+                  placeholder="XXXX-XXXX"
+                />
+              </div>
+              <button type="submit" class="sl-btn-sun w-full py-3.5 text-base">
+                Pair This Tablet
+              </button>
+            </form>
+
+            <p class="text-[11px] text-sl-muted text-center mt-5 leading-relaxed">
+              Paired tablets stay locked strictly to front-desk check-in and check-out. They can never open your director dashboard, tuition billing, or books.
             </p>
           </div>
 
-          <div id="pair-err" class="hidden mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-900 text-xs font-bold text-center"></div>
-
-          <form id="pair-form" class="space-y-4">
-            <div>
-              <label class="block text-xs font-bold text-sl-muted mb-1">8-Character Pairing Code</label>
-              <input
-                name="pairingCode"
-                required
-                autocomplete="off"
-                class="sl-input text-center text-2xl font-extrabold tracking-widest uppercase"
-                placeholder="XXXX-XXXX"
-              />
-            </div>
-            <button type="submit" class="sl-btn-sun w-full py-3.5 text-base">
-              Pair This Tablet
-            </button>
-          </form>
-
-          <p class="text-[11px] text-sl-muted text-center mt-5">
-            Once paired, this tablet is locked strictly to check-in/check-out for your center and can never access dashboards, billing, or books.
-          </p>
+          <section class="sl-card p-5 space-y-3">
+            <h2 class="text-sm font-extrabold text-sl-primary">How Front-Desk Kiosk Mode Works</h2>
+            <ul class="space-y-1.5 text-xs text-sl-muted leading-relaxed">
+              <li>Families sign children in and out using a 4-digit PIN at the front desk.</li>
+              <li>Teachers clock into assigned classrooms to keep live ratios accurate all day.</li>
+              <li>Authorized pickup lists and custody alerts appear automatically during sign-out.</li>
+            </ul>
+            <nav aria-label="Kiosk setup links" class="pt-3 border-t border-sl-line grid grid-cols-1 gap-1.5 text-xs font-semibold">
+              <a href="/docs#setup" class="text-sl-accent hover:underline">Read the front-desk kiosk pairing guide →</a>
+              <a href="/docs" class="text-sl-primary hover:text-sl-accent underline">Browse director, teacher, and parent video guides</a>
+              <a href="/" class="text-sl-primary hover:text-sl-accent underline">Explore Sunlark childcare operations</a>
+              <a href="/contact" class="text-sl-primary hover:text-sl-accent underline">Contact Sunlark support</a>
+            </nav>
+          </section>
         </div>
       ) : (
         <div class="w-full max-w-xl lg:max-w-5xl mx-auto lg:grid lg:grid-cols-12 lg:gap-8 lg:items-center">
@@ -111,6 +158,8 @@ const subsidyFamilyBadge =
                 <img
                   src={kiosk.logoUrl || '/assets/sunlark-icon.svg'}
                   alt={kiosk.orgName}
+                  width="64"
+                  height="64"
                   class="h-16 w-auto bg-white rounded-2xl p-1.5 shadow-sm shrink-0 object-contain"
                 />
                 <div class="min-w-0">

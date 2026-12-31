@@ -1,0 +1,325 @@
+---
+import '@/styles/global.css';
+import {
+  PUBLIC_PAGE_META,
+  buildBreadcrumbJsonLd,
+  buildCanonicalUrl,
+  buildJsonLdGraph,
+  buildOrganizationJsonLd,
+  getCanonicalOrigin,
+  serializeJsonLd,
+} from '@/lib/seo';
+
+const pwaMode = 'none' as const;
+const origin = getCanonicalOrigin(Astro.url);
+const canonicalUrl = buildCanonicalUrl(Astro.url, '/contact');
+const ogImageUrl = new URL('/assets/sunlark-og.png', origin).toString();
+const pageTitle = PUBLIC_PAGE_META.contact.title;
+const pageDescription = PUBLIC_PAGE_META.contact.description;
+
+const envMap = Astro.locals.runtime.env as unknown as Record<string, string | undefined>;
+const supportEmail = envMap.SUPPORT_EMAIL?.trim() || '';
+
+const jsonLd = buildJsonLdGraph([
+  buildOrganizationJsonLd(origin),
+  {
+    '@type': 'ContactPage',
+    name: pageTitle,
+    description: pageDescription,
+    url: canonicalUrl,
+    isPartOf: { '@id': `${origin}/#website` },
+    mainEntity: { '@id': `${origin}/#organization` },
+  },
+  buildBreadcrumbJsonLd(origin, [
+    { name: 'Home', path: '/' },
+    { name: 'Contact', path: '/contact' },
+  ]),
+]);
+---
+
+<!doctype html>
+<html lang="en" data-pwa-mode={pwaMode}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0F4C5C" />
+    <title>{pageTitle}</title>
+    <meta name="description" content={pageDescription} />
+    <link rel="canonical" href={canonicalUrl} />
+
+    <link rel="icon" type="image/svg+xml" href="/assets/sunlark-icon.svg" />
+    <link rel="icon" type="image/png" href="/assets/sunlark-favicon.png" />
+    <link rel="apple-touch-icon" href="/assets/sunlark-icon-192.png" />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap"
+    />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Sunlark" />
+    <meta property="og:url" content={canonicalUrl} />
+    <meta property="og:title" content={pageTitle} />
+    <meta property="og:description" content={pageDescription} />
+    <meta property="og:image" content={ogImageUrl} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={pageTitle} />
+    <meta name="twitter:description" content={pageDescription} />
+    <meta name="twitter:image" content={ogImageUrl} />
+
+    <script type="application/ld+json" set:html={serializeJsonLd(jsonLd)} />
+  </head>
+  <body class="min-h-[100dvh] flex flex-col bg-sl-canvas text-sl-ink overflow-x-hidden">
+    <a
+      href="#main"
+      class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2.5 focus:rounded-lg focus:bg-sl-primary focus:text-white focus:font-bold"
+    >
+      Skip to main content
+    </a>
+
+    <header class="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-sl-line">
+      <div class="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+        <a href="/" class="flex items-center gap-2.5 min-h-[44px]">
+          <img
+            src="/assets/sunlark-icon.svg"
+            alt=""
+            width="36"
+            height="36"
+            class="w-9 h-9 rounded-xl shadow-sm shrink-0"
+          />
+          <span
+            class="font-extrabold text-sl-primary text-base tracking-tight"
+            style="font-family: 'Bricolage Grotesque', 'Plus Jakarta Sans', sans-serif;"
+          >
+            Sunlark
+          </span>
+        </a>
+        <nav aria-label="Primary navigation" class="flex items-center gap-1 sm:gap-2">
+          <a href="/" class="px-2.5 sm:px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold text-sl-muted hover:text-sl-primary min-h-[44px] inline-flex items-center">
+            Home
+          </a>
+          <a href="/docs" class="px-2.5 sm:px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold text-sl-muted hover:text-sl-primary min-h-[44px] inline-flex items-center">
+            Docs
+          </a>
+          <a href="/about" class="px-2.5 sm:px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold text-sl-muted hover:text-sl-primary min-h-[44px] inline-flex items-center">
+            About
+          </a>
+          <a href="/contact" aria-current="page" class="px-2.5 sm:px-3 py-2 rounded-lg text-xs sm:text-sm font-extrabold text-sl-primary bg-sl-infant min-h-[44px] inline-flex items-center">
+            Contact
+          </a>
+          <a href="/login" class="sl-btn-outline text-xs sm:text-sm px-3.5 hidden sm:inline-flex">
+            Sign In
+          </a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main" class="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-10 sm:py-14">
+      <nav aria-label="Breadcrumb" class="mb-4 text-xs font-semibold text-sl-muted">
+        <a href="/" class="hover:text-sl-primary underline">Home</a>
+        <span class="mx-1.5" aria-hidden="true">/</span>
+        <span class="text-sl-primary">Contact</span>
+      </nav>
+
+      <header class="mb-8">
+        <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">Contact Sunlark</p>
+        <h1 class="text-3xl sm:text-4xl font-extrabold text-sl-primary mt-1">Contact the Sunlark Team</h1>
+        <p class="text-sm sm:text-base text-sl-muted mt-2 max-w-2xl leading-relaxed">
+          Send a note about center onboarding, billing, technical support, or self-hosting. We reply by email.
+        </p>
+      </header>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <section class="lg:col-span-7 sl-card p-6 sm:p-8">
+          <h2 class="text-xl font-extrabold text-sl-primary mb-1">Send a Message</h2>
+          <p class="text-xs text-sl-muted mb-5">
+            Please do not include child names, medical details, or Social Security numbers in this form.
+          </p>
+
+          <div id="contact-status" role="status" aria-live="polite" class="hidden mb-4 p-3.5 rounded-xl text-xs sm:text-sm font-bold"></div>
+
+          <form id="contact-form" class="space-y-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label for="contact-name" class="block text-xs font-bold text-sl-muted mb-1">Your Name *</label>
+                <input id="contact-name" name="name" type="text" required minlength="2" maxlength="120" autocomplete="name" class="sl-input" placeholder="Hannah Reed" />
+              </div>
+              <div>
+                <label for="contact-email" class="block text-xs font-bold text-sl-muted mb-1">Email Address *</label>
+                <input id="contact-email" name="email" type="email" required autocomplete="email" class="sl-input" placeholder="director@yourcenter.com" />
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label for="contact-center" class="block text-xs font-bold text-sl-muted mb-1">Center Name (optional)</label>
+                <input id="contact-center" name="centerName" type="text" maxlength="160" class="sl-input" placeholder="Oakridge Early Learning" />
+              </div>
+              <div>
+                <label for="contact-topic" class="block text-xs font-bold text-sl-muted mb-1">Topic *</label>
+                <select id="contact-topic" name="topic" required class="sl-input">
+                  <option value="Center Onboarding">Center Onboarding</option>
+                  <option value="Technical Support">Technical Support</option>
+                  <option value="Billing & Plans">Billing &amp; Plans</option>
+                  <option value="Self-Hosting & Open Source">Self-Hosting &amp; Open Source</option>
+                  <option value="Privacy & Data">Privacy &amp; Data</option>
+                  <option value="General Inquiry">General Inquiry</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label for="contact-message" class="block text-xs font-bold text-sl-muted mb-1">Message *</label>
+              <textarea
+                id="contact-message"
+                name="message"
+                required
+                minlength="10"
+                maxlength="4000"
+                rows="5"
+                class="sl-input"
+                placeholder="Tell us how we can help your center."
+              ></textarea>
+            </div>
+
+            <!-- Honeypot spam trap -->
+            <div class="hidden" aria-hidden="true">
+              <label for="contact-website">Leave this field empty</label>
+              <input id="contact-website" name="website" type="text" tabindex="-1" autocomplete="off" />
+            </div>
+
+            <button id="contact-submit" type="submit" class="sl-btn-primary w-full sm:w-auto px-6 py-3 text-sm">
+              Send Message
+            </button>
+          </form>
+        </section>
+
+        <aside class="lg:col-span-5 space-y-4">
+          <div class="sl-card p-5 sm:p-6 space-y-3">
+            <h2 class="text-base font-extrabold text-sl-primary">Direct Channels</h2>
+
+            {/* TODO(a_contact): Set SUPPORT_EMAIL env var (e.g. support@getsunlark.com) and add optional mailing address */}
+            {supportEmail ? (
+              <div class="p-3.5 rounded-xl bg-sl-canvas border border-sl-line">
+                <div class="text-xs font-extrabold uppercase tracking-wider text-sl-accent">Support Email</div>
+                <a href={`mailto:${supportEmail}`} class="text-sm font-bold text-sl-primary underline break-all">
+                  {supportEmail}
+                </a>
+              </div>
+            ) : (
+              <div class="p-3.5 rounded-xl bg-sl-canvas border border-sl-line">
+                <div class="text-xs font-extrabold uppercase tracking-wider text-sl-accent">General Support</div>
+                <p class="text-xs text-sl-muted mt-1 leading-relaxed">
+                  Use the message form on this page. It routes directly to the Sunlark team by email.
+                </p>
+              </div>
+            )}
+
+            <div class="p-3.5 rounded-xl bg-sl-canvas border border-sl-line">
+              <div class="text-xs font-extrabold uppercase tracking-wider text-sl-accent">Security &amp; Trademarks</div>
+              <a href="mailto:security@getsunlark.com" class="text-sm font-bold text-sl-primary underline break-all">
+                security@getsunlark.com
+              </a>
+              <p class="text-xs text-sl-muted mt-1 leading-relaxed">
+                Security reports are acknowledged within 48 hours. Do not file vulnerabilities publicly.
+              </p>
+            </div>
+
+            <div class="p-3.5 rounded-xl bg-sl-canvas border border-sl-line">
+              <div class="text-xs font-extrabold uppercase tracking-wider text-sl-accent">Open-Source Bugs &amp; State Packs</div>
+              <a
+                href="https://github.com/getsunlark/sunlark/issues"
+                class="text-sm font-bold text-sl-primary underline"
+                rel="noopener"
+              >
+                Open an issue on GitHub →
+              </a>
+              <p class="text-xs text-sl-muted mt-1 leading-relaxed">
+                Report self-hosting bugs or request a compliance pack for your state.
+              </p>
+            </div>
+          </div>
+
+          <div class="sl-card p-5 sm:p-6 space-y-2.5">
+            <h2 class="text-base font-extrabold text-sl-primary">Related Pages</h2>
+            <ul class="space-y-2 text-xs sm:text-sm font-semibold">
+              <li><a href="/docs" class="text-sl-primary hover:text-sl-accent underline">Plain-English setup &amp; video guides</a></li>
+              <li><a href="/about" class="text-sl-primary hover:text-sl-accent underline">About Sunlark Childcare Operations</a></li>
+              <li><a href="/privacy" class="text-sl-primary hover:text-sl-accent underline">Privacy Policy for Childcare Centers</a></li>
+              <li><a href="/terms" class="text-sl-primary hover:text-sl-accent underline">Terms of Service for Childcare Centers</a></li>
+            </ul>
+          </div>
+        </aside>
+      </div>
+    </main>
+
+    <footer class="border-t border-sl-line bg-white mt-auto">
+      <div class="max-w-5xl mx-auto px-4 sm:px-6 py-6 flex flex-wrap items-center justify-between gap-3 text-xs text-sl-muted">
+        <div><strong class="text-sl-primary">Sunlark</strong> · Childcare Operations &amp; Family App for independent centers.</div>
+        <div class="flex flex-wrap items-center gap-5">
+          <a href="/" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Home</a>
+          <a href="/about" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">About</a>
+          <a href="/contact" aria-current="page" class="min-h-[44px] inline-flex items-center text-sl-primary font-extrabold underline">Contact</a>
+          <a href="/privacy" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Privacy Policy</a>
+          <a href="/terms" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Terms of Service</a>
+          <a href="/docs" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Help Guides</a>
+        </div>
+      </div>
+    </footer>
+
+    <script>
+      const form = document.getElementById('contact-form') as HTMLFormElement | null;
+      const statusEl = document.getElementById('contact-status');
+      const submitBtn = document.getElementById('contact-submit') as HTMLButtonElement | null;
+
+      function showStatus(msg: string, isError = false) {
+        if (!statusEl) return;
+        statusEl.textContent = msg;
+        statusEl.className = isError
+          ? 'mb-4 p-3.5 rounded-xl text-xs sm:text-sm font-bold bg-red-50 border border-red-200 text-red-900'
+          : 'mb-4 p-3.5 rounded-xl text-xs sm:text-sm font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+        statusEl.classList.remove('hidden');
+      }
+
+      form?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!submitBtn) return;
+        statusEl?.classList.add('hidden');
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Sending...';
+
+        const fd = new FormData(form);
+        try {
+          const res = await fetch('/api/public/contact', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: String(fd.get('name') || '').trim(),
+              email: String(fd.get('email') || '').trim(),
+              centerName: String(fd.get('centerName') || '').trim(),
+              topic: String(fd.get('topic') || 'General Inquiry'),
+              message: String(fd.get('message') || '').trim(),
+              website: String(fd.get('website') || '').trim(),
+            }),
+          });
+          const data = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+          if (res.ok) {
+            showStatus(data.message || 'Thanks for reaching out. Our team will reply by email.');
+            form.reset();
+          } else {
+            showStatus(data.error || 'Could not send your message. Please check your entries and try again.', true);
+          }
+        } catch {
+          showStatus('Network error while sending your message. Please try again.', true);
+        } finally {
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Send Message';
+        }
+      });
+    </script>
+  </body>
+</html>

@@ -5,15 +5,38 @@ import { getDb } from '@/db';
 import { SUNLARK_BRAND, getOrgInitials, resolveTenantAccent } from '@/lib/brand';
 import { resolveTenantCompliance } from '@/lib/compliance';
 import { getOrgEntitlements, type OrgEntitlements } from '@/lib/entitlements';
+import {
+  DEFAULT_META_DESCRIPTION,
+  buildCanonicalUrl,
+  buildJsonLdGraph,
+  buildOrganizationJsonLd,
+  getCanonicalOrigin,
+  serializeJsonLd,
+} from '@/lib/seo';
 
 interface Props {
   title: string;
+  description?: string;
+  ogType?: 'website' | 'article';
+  canonicalPath?: string;
+  jsonLd?: Array<Record<string, unknown>>;
+  noindex?: boolean;
   activeNav?: 'dashboard' | 'enrollment' | 'attendance' | 'billing' | 'staff' | 'books' | 'settings' | 'portal' | 'docs';
   fullScreen?: boolean;
   pwaMode?: 'portal' | 'kiosk' | 'none';
 }
 
-const { title, activeNav = 'dashboard', fullScreen = false, pwaMode = 'portal' } = Astro.props;
+const {
+  title,
+  description,
+  ogType = 'website',
+  canonicalPath,
+  jsonLd,
+  noindex = false,
+  activeNav = 'dashboard',
+  fullScreen = false,
+  pwaMode = 'portal',
+} = Astro.props;
 
 const org = Astro.locals.organization;
 const settings = Astro.locals.tenantSettings;
@@ -52,6 +75,14 @@ const isDirector = memberRole === 'owner' || memberRole === 'admin';
 const isStaff = isAuthenticated && !isParent && !isDirector;
 const isPlanPage = Astro.url.pathname.startsWith('/settings/plan');
 const isMoreActive = ['staff', 'books', 'settings', 'docs'].includes(activeNav) || isPlanPage;
+
+const fullTitle = `${title} • ${orgName}`;
+const canonicalOrigin = getCanonicalOrigin(Astro.url);
+const canonicalUrl = buildCanonicalUrl(Astro.url, canonicalPath);
+const metaDescription = description ?? DEFAULT_META_DESCRIPTION;
+const ogImageUrl = new URL(SUNLARK_BRAND.ogImage, canonicalOrigin).toString();
+const structuredDataNodes =
+  !isAuthenticated && !hasOrg ? [buildOrganizationJsonLd(canonicalOrigin), ...(jsonLd ?? [])] : [];
 
 let directorEntitlements: OrgEntitlements | null = null;
 if (!fullScreen && isDirector && org) {
@@ -99,8 +130,25 @@ const navItems = !isAuthenticated
     <meta name="theme-color" content={tenantAccent} />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    {isAuthenticated && <meta name="robots" content="noindex" />}
-    <title>{title} • {orgName}</title>
+    {(isAuthenticated || noindex) && <meta name="robots" content="noindex" />}
+    <title>{fullTitle}</title>
+    <meta name="description" content={metaDescription} />
+    <link rel="canonical" href={canonicalUrl} />
+    <meta property="og:type" content={ogType} />
+    <meta property="og:site_name" content={SUNLARK_BRAND.name} />
+    <meta property="og:url" content={canonicalUrl} />
+    <meta property="og:title" content={fullTitle} />
+    <meta property="og:description" content={metaDescription} />
+    <meta property="og:image" content={ogImageUrl} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={fullTitle} />
+    <meta name="twitter:description" content={metaDescription} />
+    <meta name="twitter:image" content={ogImageUrl} />
+    {structuredDataNodes.length > 0 && (
+      <script type="application/ld+json" set:html={serializeJsonLd(buildJsonLdGraph(structuredDataNodes))} />
+    )}
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -144,7 +192,7 @@ const navItems = !isAuthenticated
           <div class="max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 lg:h-18 flex items-center justify-between gap-2 sm:gap-4">
             <a href={!isAuthenticated ? '/' : isParent ? '/portal' : '/dashboard'} class="flex items-center gap-2.5 sm:gap-3 min-w-0 min-h-[44px]">
               {logoUrl ? (
-                <img src={logoUrl} alt={orgName} class="h-9 sm:h-11 w-auto object-contain shrink-0 rounded-lg" />
+                <img src={logoUrl} alt={orgName} width="44" height="44" class="h-9 sm:h-11 w-auto object-contain shrink-0 rounded-lg" />
               ) : (
                 <div
                   style={`background-color: ${tenantAccent}`}
@@ -239,6 +287,12 @@ const navItems = !isAuthenticated
             {phone && <> · {phone}</>}
           </div>
           <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <a href="/about" class="inline-flex items-center min-h-[44px] hover:text-sl-primary underline">
+              About
+            </a>
+            <a href="/contact" class="inline-flex items-center min-h-[44px] hover:text-sl-primary underline">
+              Contact
+            </a>
             <a href="/privacy" class="inline-flex items-center min-h-[44px] hover:text-sl-primary underline">
               Privacy Policy
             </a>

@@ -8,6 +8,7 @@ import {
   isWriteAllowed,
   SAFETY_EXEMPT_PREFIXES,
 } from '@/lib/entitlements';
+import { applySecurityHeaders, getHttpsRedirectUrl, isMissingStaticFilePath } from '@/lib/seo';
 import { resolveUserOrganization } from '@/lib/tenant';
 
 export { SAFETY_EXEMPT_PREFIXES };
@@ -19,6 +20,10 @@ const PUBLIC_EXACT = new Set([
   '/api/webhooks/stripe',
   '/privacy',
   '/terms',
+  '/about',
+  '/contact',
+  '/robots.txt',
+  '/sitemap.xml',
   '/manifest-portal.webmanifest',
   '/sw-portal.js',
 ]);
@@ -40,6 +45,20 @@ const PUBLIC_PREFIXES = [
   // Kiosk PWA + Kiosk API are strictly isolated from user/admin auth!
   '/kiosk',
   '/api/kiosk/',
+];
+
+const PROTECTED_PAGE_PREFIXES = [
+  '/dashboard',
+  '/enrollment',
+  '/attendance',
+  '/billing',
+  '/staff',
+  '/books',
+  '/settings',
+  '/portal',
+  '/onboarding',
+  '/emergency-binder',
+  '/receipts',
 ];
 
 const DIRECTOR_ONLY_PREFIXES = [
@@ -66,7 +85,15 @@ const BILLING_WRITE_EXEMPT_API_PREFIXES = [
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
-export const onRequest = defineMiddleware(async (context, next) => {
+function isProtectedPagePath(pathname: string): boolean {
+  const normalized = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
+  return PROTECTED_PAGE_PREFIXES.some((prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`));
+}
+
+async function handleRequest(
+  context: Parameters<Parameters<typeof defineMiddleware>[0]>[0],
+  next: Parameters<Parameters<typeof defineMiddleware>[0]>[1],
+): Promise<Response> {
   const canonicalRedirect = getCanonicalRedirectUrl(context.url);
   if (canonicalRedirect) {
     return new Response(null, {
@@ -75,7 +102,24 @@ export const onRequest = defineMiddleware(async (context, next) => {
     });
   }
 
+  const httpsRedirect = getHttpsRedirectUrl(context.url, context.request);
+  if (httpsRedirect) {
+    return new Response(null, {
+      status: 301,
+      headers: { Location: httpsRedirect },
+    });
+  }
+
   const { pathname } = context.url;
+
+  // Serve optional IndexNow verification key file when INDEXNOW_KEY is configured
+  const indexNowKey = (context.locals.runtime.env as unknown as Record<string, string | undefined>).INDEXNOW_KEY?.trim();
+  if (indexNowKey && pathname === `/${indexNowKey}.txt`) {
+    return new Response(indexNowKey, {
+      status: 200,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    });
+  }
 
   context.locals.user = null;
   context.locals.session = null;
@@ -101,6 +145,20 @@ export const onRequest = defineMiddleware(async (context, next) => {
     PUBLIC_EXACT.has(pathname) ||
     (!isKioskDeviceAdmin && PUBLIC_PREFIXES.some((p) => pathname.startsWith(p)))
   ) {
+    return next();
+  }
+
+  // Return real 404 responses for unknown paths & missing static files instead of 302 -> /login (soft 404)
+  if (!OPTIONAL_AUTH_EXACT.has(pathname) && !pathname.startsWith('/api/') && !isProtectedPagePath(pathname)) {
+    if (isMissingStaticFilePath(pathname)) {
+      return new Response('Not Found', {
+        status: 404,
+        headers: {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
     return next();
   }
 
@@ -216,4 +274,9 @@ export const onRequest = defineMiddleware(async (context, next) => {
   }
 
   return next();
+}
+
+export const onRequest = defineMiddleware(async (context, next) => {
+  const response = await handleRequest(context, next);
+  return applySecurityHeaders(response);
 });

@@ -1,0 +1,217 @@
+---
+import '@/styles/global.css';
+import {
+  PUBLIC_PAGE_META,
+  buildBreadcrumbJsonLd,
+  buildCanonicalUrl,
+  buildJsonLdGraph,
+  buildOrganizationJsonLd,
+  getCanonicalOrigin,
+  serializeJsonLd,
+} from '@/lib/seo';
+
+const pwaMode = 'none' as const;
+const origin = getCanonicalOrigin(Astro.url);
+const canonicalUrl = buildCanonicalUrl(Astro.url, '/about');
+const ogImageUrl = new URL('/assets/sunlark-og.png', origin).toString();
+const pageTitle = PUBLIC_PAGE_META.about.title;
+const pageDescription = PUBLIC_PAGE_META.about.description;
+
+const jsonLd = buildJsonLdGraph([
+  buildOrganizationJsonLd(origin),
+  {
+    '@type': 'AboutPage',
+    name: pageTitle,
+    description: pageDescription,
+    url: canonicalUrl,
+    isPartOf: { '@id': `${origin}/#website` },
+    about: { '@id': `${origin}/#organization` },
+  },
+  buildBreadcrumbJsonLd(origin, [
+    { name: 'Home', path: '/' },
+    { name: 'About', path: '/about' },
+  ]),
+]);
+---
+
+<!doctype html>
+<html lang="en" data-pwa-mode={pwaMode}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0F4C5C" />
+    <title>{pageTitle}</title>
+    <meta name="description" content={pageDescription} />
+    <link rel="canonical" href={canonicalUrl} />
+
+    <link rel="icon" type="image/svg+xml" href="/assets/sunlark-icon.svg" />
+    <link rel="icon" type="image/png" href="/assets/sunlark-favicon.png" />
+    <link rel="apple-touch-icon" href="/assets/sunlark-icon-192.png" />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap"
+    />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Sunlark" />
+    <meta property="og:url" content={canonicalUrl} />
+    <meta property="og:title" content={pageTitle} />
+    <meta property="og:description" content={pageDescription} />
+    <meta property="og:image" content={ogImageUrl} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={pageTitle} />
+    <meta name="twitter:description" content={pageDescription} />
+    <meta name="twitter:image" content={ogImageUrl} />
+
+    <script type="application/ld+json" set:html={serializeJsonLd(jsonLd)} />
+  </head>
+  <body class="min-h-[100dvh] flex flex-col bg-sl-canvas text-sl-ink overflow-x-hidden">
+    <a
+      href="#main"
+      class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2.5 focus:rounded-lg focus:bg-sl-primary focus:text-white focus:font-bold"
+    >
+      Skip to main content
+    </a>
+
+    <header class="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-sl-line">
+      <div class="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+        <a href="/" class="flex items-center gap-2.5 min-h-[44px]">
+          <img
+            src="/assets/sunlark-icon.svg"
+            alt=""
+            width="36"
+            height="36"
+            class="w-9 h-9 rounded-xl shadow-sm shrink-0"
+          />
+          <span
+            class="font-extrabold text-sl-primary text-base tracking-tight"
+            style="font-family: 'Bricolage Grotesque', 'Plus Jakarta Sans', sans-serif;"
+          >
+            Sunlark
+          </span>
+        </a>
+        <nav aria-label="Primary navigation" class="flex items-center gap-1 sm:gap-2">
+          <a href="/" class="px-2.5 sm:px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold text-sl-muted hover:text-sl-primary min-h-[44px] inline-flex items-center">
+            Home
+          </a>
+          <a href="/docs" class="px-2.5 sm:px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold text-sl-muted hover:text-sl-primary min-h-[44px] inline-flex items-center">
+            Docs
+          </a>
+          <a href="/about" aria-current="page" class="px-2.5 sm:px-3 py-2 rounded-lg text-xs sm:text-sm font-extrabold text-sl-primary bg-sl-infant min-h-[44px] inline-flex items-center">
+            About
+          </a>
+          <a href="/contact" class="px-2.5 sm:px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold text-sl-muted hover:text-sl-primary min-h-[44px] inline-flex items-center">
+            Contact
+          </a>
+          <a href="/login" class="sl-btn-outline text-xs sm:text-sm px-3.5 hidden sm:inline-flex">
+            Sign In
+          </a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main" class="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-10 sm:py-14">
+      <nav aria-label="Breadcrumb" class="mb-4 text-xs font-semibold text-sl-muted">
+        <a href="/" class="hover:text-sl-primary underline">Home</a>
+        <span class="mx-1.5" aria-hidden="true">/</span>
+        <span class="text-sl-primary">About</span>
+      </nav>
+
+      <article class="sl-card p-6 sm:p-10 space-y-8">
+        <header class="pb-6 border-b border-sl-line">
+          <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">About Sunlark</p>
+          <h1 class="text-3xl sm:text-4xl font-extrabold text-sl-primary mt-1">About Sunlark Childcare Operations</h1>
+          <p class="text-sm sm:text-base text-sl-muted mt-2 leading-relaxed">
+            Sunlark is a childcare operations and family app built for independent centers and home daycares.
+          </p>
+        </header>
+
+        <section class="space-y-3">
+          <h2 class="text-xl font-extrabold text-sl-primary">Why we built Sunlark</h2>
+          <p class="text-sm text-sl-ink leading-relaxed">
+            Independent childcare centers face strict licensing rules on tight budgets. Directors spend hours tracking classroom ratios, emergency contacts, subsidy spreadsheets, and tuition receipts across disconnected tools.
+          </p>
+          <p class="text-sm text-sl-ink leading-relaxed">
+            Sunlark started in 2026 around real Ohio DCY (OAC 5180:2-12) and PFCC workflows. Today it also includes configurable compliance packs for Pennsylvania (DHS OCDEL), Texas (HHSC CCR), and custom US baselines.
+          </p>
+        </section>
+
+        <section class="space-y-3">
+          <h2 class="text-xl font-extrabold text-sl-primary">Who builds and maintains Sunlark</h2>
+          <p class="text-sm text-sl-ink leading-relaxed">
+            The Sunlark team builds and maintains the platform in the open under the GNU AGPL-3.0 license. You can inspect the source code, follow updates, and contribute state compliance packs on{' '}
+            <a href="https://github.com/getsunlark/sunlark" class="underline font-semibold text-sl-accent" rel="noopener">
+              GitHub
+            </a>.
+          </p>
+          <p class="text-sm text-sl-ink leading-relaxed">
+            Centers can self-host Sunlark free on their own Cloudflare account. Teams that prefer zero-ops hosting can run on Sunlark Managed Cloud at{' '}
+            <a href="https://getsunlark.com" class="underline font-semibold text-sl-accent">getsunlark.com</a>.
+          </p>
+          <!-- TODO(a_contact): Add founder/maintainer names, exact founding month/year, and team city/state -->
+        </section>
+
+        <section class="rounded-2xl p-5 bg-sl-infant/70 border border-sl-line space-y-2.5">
+          <h2 class="text-lg font-extrabold text-sl-primary">Our child-safety and data commitments</h2>
+          <ul class="text-sm text-sl-ink space-y-1.5 leading-relaxed list-disc pl-5">
+            <li><strong>Safety records stay unlocked.</strong> Front-desk kiosk check-in, live ratios, the Emergency Binder, and 12-month exports never lock during a billing issue.</li>
+            <li><strong>Centers own their records.</strong> Families, attendance logs, care photos, and general ledger entries always belong to the center.</li>
+            <li><strong>No data selling or ads.</strong> Sunlark never sells family data and never runs third-party ads on pages with children’s records.</li>
+            <li><strong>No AI training on children’s data.</strong> Classroom photos and child files are never used to train AI models.</li>
+            <li><strong>Opt-in Media Waivers only.</strong> Daily care photos require explicit parent or guardian permission and can be revoked anytime.</li>
+          </ul>
+        </section>
+
+        <section class="pt-6 border-t border-sl-line space-y-3">
+          <h2 class="text-base font-extrabold text-sl-primary">Related Pages</h2>
+          <ul class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-sm">
+            <li>
+              <a href="/" class="block p-3 rounded-xl bg-sl-canvas border border-sl-line hover:border-sl-accent font-semibold text-sl-primary">
+                Sunlark platform features &amp; pricing →
+              </a>
+            </li>
+            <li>
+              <a href="/docs" class="block p-3 rounded-xl bg-sl-canvas border border-sl-line hover:border-sl-accent font-semibold text-sl-primary">
+                Plain-English setup &amp; video guides →
+              </a>
+            </li>
+            <li>
+              <a href="/contact" class="block p-3 rounded-xl bg-sl-canvas border border-sl-line hover:border-sl-accent font-semibold text-sl-primary">
+                Contact the Sunlark team →
+              </a>
+            </li>
+            <li>
+              <a href="/privacy" class="block p-3 rounded-xl bg-sl-canvas border border-sl-line hover:border-sl-accent font-semibold text-sl-primary">
+                Read our Privacy Policy →
+              </a>
+            </li>
+            <li>
+              <a href="/terms" class="block p-3 rounded-xl bg-sl-canvas border border-sl-line hover:border-sl-accent font-semibold text-sl-primary">
+                Read our Terms of Service →
+              </a>
+            </li>
+          </ul>
+        </section>
+      </article>
+    </main>
+
+    <footer class="border-t border-sl-line bg-white mt-auto">
+      <div class="max-w-5xl mx-auto px-4 sm:px-6 py-6 flex flex-wrap items-center justify-between gap-3 text-xs text-sl-muted">
+        <div><strong class="text-sl-primary">Sunlark</strong> · Childcare Operations &amp; Family App for independent centers.</div>
+        <div class="flex flex-wrap items-center gap-5">
+          <a href="/" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Home</a>
+          <a href="/about" aria-current="page" class="min-h-[44px] inline-flex items-center text-sl-primary font-extrabold underline">About</a>
+          <a href="/contact" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Contact</a>
+          <a href="/privacy" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Privacy Policy</a>
+          <a href="/terms" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Terms of Service</a>
+          <a href="/docs" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Help Guides</a>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>

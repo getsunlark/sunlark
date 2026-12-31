@@ -29,7 +29,7 @@ const today = todayIsoDate(compliance.timezone);
   <div class="min-h-screen bg-sl-canvas py-8 px-4">
     <div class="max-w-3xl mx-auto sl-card p-6 sm:p-8 shadow-lg">
       <div class="flex items-center gap-4 border-b border-sl-line pb-5 mb-6">
-        <img src={settings?.logoUrl || '/assets/sunlark-icon.svg'} alt={org.name} class="h-16 w-auto rounded-xl object-contain" />
+        <img src={settings?.logoUrl || '/assets/sunlark-icon.svg'} alt={org.name} width="64" height="64" class="h-16 w-auto rounded-xl object-contain" />
         <div>
           <p class="text-xs font-extrabold uppercase tracking-widest text-sl-accent">Online Child Enrollment Application ({pack.forms.enrollment})</p>
           <h1 style={`color: ${resolveTenantAccent(settings?.primaryColor)}`} class="text-2xl font-extrabold text-sl-primary">{settings?.legalName || org.name}</h1>

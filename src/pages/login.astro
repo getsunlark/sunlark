@@ -1,13 +1,20 @@
 ---
 import AppLayout from '@/layouts/AppLayout.astro';
+import { PUBLIC_PAGE_META } from '@/lib/seo';
 const nextUrl = Astro.url.searchParams.get('next') || '/';
 ---
 
-<AppLayout title="Sign In" fullScreen={true} pwaMode="none">
+<AppLayout
+  title={PUBLIC_PAGE_META.login.title}
+  description={PUBLIC_PAGE_META.login.description}
+  canonicalPath="/login"
+  fullScreen={true}
+  pwaMode="none"
+>
   <div class="min-h-[100dvh] bg-gradient-to-br from-sl-canvas via-white to-sl-infant flex items-center justify-center px-4 py-6 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]">
     <div class="w-full max-w-md sl-card p-6 sm:p-8 shadow-xl">
       <div class="text-center mb-5">
-        <img src="/assets/sunlark-icon.svg" alt="Sunlark" class="h-14 w-14 mx-auto mb-3 rounded-2xl shadow-xs" />
+        <img src="/assets/sunlark-icon.svg" alt="Sunlark" width="56" height="56" class="h-14 w-14 mx-auto mb-3 rounded-2xl shadow-xs" />
         <p class="text-[11px] font-extrabold uppercase tracking-widest text-sl-accent">Sunlark · Childcare Operations &amp; Family App</p>
         <h1 class="text-2xl font-extrabold text-sl-primary mt-1">Sign In to Your Center</h1>
         <p class="text-xs text-sl-muted mt-1">Sign in with Phone Code or Email &amp; Password (Parents, Staff &amp; Directors)</p>

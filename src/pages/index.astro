@@ -4,6 +4,17 @@ import { count } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { organization } from '@/db/schema';
 import { getSunlarkEdition } from '@/lib/entitlements';
+import {
+  PUBLIC_PAGE_META,
+  buildCanonicalUrl,
+  buildFaqJsonLd,
+  buildJsonLdGraph,
+  buildOrganizationJsonLd,
+  buildSoftwareApplicationJsonLd,
+  buildWebsiteJsonLd,
+  getCanonicalOrigin,
+  serializeJsonLd,
+} from '@/lib/seo';
 
 // Signed-in users go straight to their workspace
 if (Astro.locals.user) {
@@ -31,11 +42,11 @@ if (getSunlarkEdition(Astro.locals.runtime.env) !== 'cloud') {
 
 // Public storefront intentionally uses pwaMode="none" (no PWA manifest or service worker)
 const pwaMode = 'none' as const;
-const canonicalUrl = new URL('/', Astro.url.origin).toString();
-const ogImageUrl = new URL('/assets/sunlark-og.png', Astro.url.origin).toString();
-const pageTitle = 'Sunlark — Ohio Childcare Operations, DCY Ratios, PFCC Billing & Family Portal';
-const pageDescription =
-  'Sunlark helps independent Ohio childcare centers track live OAC 5180:2-12 ratios, print Emergency Grab-and-Go Binders in one click, run a locked front-desk kiosk, manage KinderConnect PFCC billing, and share Today at School photos inside each child’s Family Circle.';
+const canonicalOrigin = getCanonicalOrigin(Astro.url);
+const canonicalUrl = buildCanonicalUrl(Astro.url, '/');
+const ogImageUrl = new URL('/assets/sunlark-og.png', canonicalOrigin).toString();
+const pageTitle = PUBLIC_PAGE_META.home.title;
+const pageDescription = PUBLIC_PAGE_META.home.description;
 
 const features = [
   {
@@ -98,6 +109,13 @@ const faqs = [
     a: 'Yes. Your center owns 100% of its records. Sunlark never sells family data, never shows ads, and never uses children’s information or classroom photos to train AI models. You can export your full archive anytime.',
   },
 ];
+
+const jsonLd = buildJsonLdGraph([
+  buildOrganizationJsonLd(canonicalOrigin),
+  buildWebsiteJsonLd(canonicalOrigin),
+  buildSoftwareApplicationJsonLd(canonicalOrigin),
+  buildFaqJsonLd(faqs),
+]);
 ---
 
 <!doctype html>
@@ -137,6 +155,7 @@ const faqs = [
     <meta name="twitter:title" content={pageTitle} />
     <meta name="twitter:description" content={pageDescription} />
     <meta name="twitter:image" content={ogImageUrl} />
+    <script type="application/ld+json" set:html={serializeJsonLd(jsonLd)} />
   </head>
   <body class="min-h-[100dvh] flex flex-col bg-sl-canvas text-sl-ink overflow-x-hidden">
     <a
@@ -350,6 +369,11 @@ const faqs = [
                 <h3 class="text-lg font-extrabold text-sl-primary mt-3">{f.title}</h3>
                 <p class="text-sm text-sl-muted mt-2 leading-relaxed">{f.desc}</p>
               </div>
+              {f.title === 'Locked Front-Desk Kiosk Tablet' && (
+                <a href="/kiosk/" class="mt-4 inline-flex items-center text-xs font-extrabold text-sl-accent hover:underline">
+                  Open Front Desk Check-In Kiosk →
+                </a>
+              )}
             </article>
           ))}
         </div>
@@ -581,6 +605,8 @@ const faqs = [
         </div>
         <nav aria-label="Footer navigation" class="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
           <a href="/docs" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Help &amp; Video Guides</a>
+          <a href="/about" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">About</a>
+          <a href="/contact" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Contact</a>
           <a href="/login" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Sign In</a>
           <a href="/signup" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Start Free Trial</a>
           <a href="/privacy" class="min-h-[44px] inline-flex items-center hover:text-sl-primary font-semibold">Privacy Policy</a>
