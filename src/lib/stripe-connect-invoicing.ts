@@ -336,7 +336,7 @@ export async function createAndSendConnectedInvoice(
         itemId: item.id,
       },
       ...(qtyMatches
-        ? { quantity: item.quantity, unit_amount: item.unitPriceCents }
+        ? { quantity: item.quantity, unit_amount_decimal: String(item.unitPriceCents) }
         : { amount: item.amountCents }),
     };
 
@@ -346,7 +346,7 @@ export async function createAndSendConnectedInvoice(
       'POST',
       '/invoiceitems',
       linePayload,
-      `sunlark-inv-item-${salt}-${item.id}`,
+      `sunlark-inv-item2-${salt}-${item.id}`,
       fetchImpl
     );
   }

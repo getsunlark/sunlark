@@ -792,9 +792,9 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
                           )}
                         </div>
                       </td>
-                      <td class="py-3 px-2.5 last:pr-0 text-right whitespace-nowrap">
+                      <td class="py-3 px-2.5 last:pr-0 text-right">
                         {inv.status === 'draft' ? (
-                          <div class="inline-flex items-center gap-1.5">
+                          <div class="inline-flex flex-wrap justify-end items-center gap-1.5">
                             <button
                               type="button"
                               data-release-invoice={inv.id}
@@ -813,7 +813,7 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
                             </button>
                           </div>
                         ) : (canSendPayLink || canCancelInvoice || inv.stripeHostedInvoiceUrl) ? (
-                          <div class="inline-flex items-center gap-1.5">
+                          <div class="inline-flex flex-wrap justify-end items-center gap-1.5">
                             {inv.stripeHostedInvoiceUrl && (
                               <a
                                 href={inv.stripeHostedInvoiceUrl}

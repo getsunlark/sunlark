@@ -309,6 +309,16 @@ describe('ensureConnectedStripeCustomer & syncAndSendTuitionInvoiceViaStripe', (
     expect(invReq.body.get('metadata[kind]')).toBe('tuition_invoice');
     expect(invReq.body.get('metadata[invoiceId]')).toBe('inv_1');
 
+    // Verify invoiceitems use unit_amount_decimal (NOT removed unit_amount)
+    const itemReq1 = recorded[2];
+    const itemReq2 = recorded[3];
+    expect(itemReq1.body.get('quantity')).toBe('1');
+    expect(itemReq1.body.get('unit_amount_decimal')).toBe('27500');
+    expect(itemReq1.body.get('unit_amount')).toBeNull();
+    expect(itemReq2.body.get('quantity')).toBe('1');
+    expect(itemReq2.body.get('unit_amount_decimal')).toBe('8800');
+    expect(itemReq2.body.get('unit_amount')).toBeNull();
+
     const [updatedFam] = await db.select().from(families).where(eq(families.id, 'fam_1'));
     expect(updatedFam.stripeConnectCustomerId).toBe('cus_kk_1');
 
