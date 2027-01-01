@@ -122,6 +122,27 @@ describe('D1 SQLite Migration Chain', () => {
     expect(integrationColNames.has('stripe_connect_fee_bps_override')).toBe(true);
     expect(integrationColNames.has('stripe_connect_fee_fixed_cents_override')).toBe(true);
 
+    const familyCols = db
+      .query("PRAGMA table_info('families')")
+      .all() as Array<{ name: string }>;
+    const familyColNames = new Set(familyCols.map((c) => c.name));
+    expect(familyColNames.has('stripe_connect_customer_id')).toBe(true);
+
+    const invoiceCols = db
+      .query("PRAGMA table_info('invoices')")
+      .all() as Array<{ name: string }>;
+    const invoiceColNames = new Set(invoiceCols.map((c) => c.name));
+    expect(invoiceColNames.has('stripe_invoice_id')).toBe(true);
+    expect(invoiceColNames.has('stripe_invoice_number')).toBe(true);
+    expect(invoiceColNames.has('stripe_invoice_status')).toBe(true);
+    expect(invoiceColNames.has('stripe_hosted_invoice_url')).toBe(true);
+    expect(invoiceColNames.has('stripe_invoice_pdf')).toBe(true);
+    expect(invoiceColNames.has('stripe_sent_at')).toBe(true);
+    expect(invoiceColNames.has('stripe_sync_error')).toBe(true);
+    expect(invoiceColNames.has('delivery_channel')).toBe(true);
+    expect(invoiceColNames.has('last_delivered_at')).toBe(true);
+    expect(invoiceColNames.has('last_email_message_id')).toBe(true);
+
     db.close();
   });
 });

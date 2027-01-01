@@ -16,6 +16,7 @@ import {
   getCurrentBillingWeek,
   resolveSchoolAgeBillingRate,
 } from '@/lib/billing-rates';
+import { syncAndSendTuitionInvoiceViaStripe } from '@/lib/stripe-connect-invoicing';
 import { TUITION_RATES_CENTS, formatMoney, todayIsoDate, type AgeGroup } from '@/lib/rules';
 
 const ExtraHoursSchema = z.object({
@@ -48,7 +49,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
     }
 
     const d = parsed.data;
-    const db = getDb(getWorkerEnv(locals).DB);
+    const env = getWorkerEnv(locals);
+    const db = getDb(env.DB);
 
     const [child] = await db
       .select()
@@ -145,6 +147,9 @@ export const POST: APIRoute = async ({ request, locals }) => {
         })
         .where(and(eq(invoices.id, existingInv.id), eq(invoices.organizationId, orgId)));
 
+      let stripeSync = null;
+      let stripeSyncWarning: string | undefined;
+
       if (existingInv.status !== 'draft') {
         const arAccount = receivableAccountForBillingType(existingInv.billingType);
         await postJournalEntry(db, {
@@ -166,6 +171,15 @@ export const POST: APIRoute = async ({ request, locals }) => {
             },
           ],
         });
+
+        if (existingInv.status === 'open' && existingInv.paidCents === 0) {
+          stripeSync = await syncAndSendTuitionInvoiceViaStripe(env, db, orgId, existingInv.id, {
+            replaceExisting: Boolean(existingInv.stripeInvoiceId),
+          });
+        } else if (existingInv.status === 'partial' && existingInv.stripeInvoiceId) {
+          stripeSyncWarning =
+            'This invoice is partially paid in Stripe and was not voided. Send a separate invoice for the added hours or collect the remaining balance directly.';
+        }
       }
 
       return Response.json({
@@ -178,6 +192,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
         totalAddedCents: amountCents,
         roundedHours,
         hourlyRateCents,
+        ...(stripeSync ? { stripeSync } : {}),
+        ...(stripeSyncWarning ? { stripeSyncWarning } : {}),
       });
     }
 
@@ -313,6 +329,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
     await db.insert(invoiceItems).values(itemsToInsert);
 
+    let stripeSync = null;
     if (!d.asDraft) {
       await postJournalEntry(db, {
         organizationId: orgId,
@@ -333,6 +350,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
           })),
         ],
       });
+
+      stripeSync = await syncAndSendTuitionInvoiceViaStripe(env, db, orgId, invoiceId);
     }
 
     return Response.json({
@@ -345,6 +364,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       totalAddedCents,
       roundedHours,
       hourlyRateCents,
+      ...(stripeSync ? { stripeSync } : {}),
     });
   } catch (err) {
     console.error('Extra hours billing error:', err);

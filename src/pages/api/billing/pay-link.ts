@@ -74,6 +74,7 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
         token: link.token,
         url: payUrl,
         invoiceId: inv.id,
+        ...(inv.stripeHostedInvoiceUrl ? { stripeHostedInvoiceUrl: inv.stripeHostedInvoiceUrl } : {}),
       });
     }
 
@@ -100,22 +101,37 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
     const safeGuardian = escapeHtml(fam.primaryGuardianName);
     const safeInvoice = escapeHtml(inv.invoiceNumber);
     const safeDue = escapeHtml(inv.dueDate);
-    const safePayUrl = escapeHtml(payUrl);
+    const targetPayUrl = inv.stripeHostedInvoiceUrl || payUrl;
+    const safePayUrl = escapeHtml(targetPayUrl);
 
     const emailRes = await sendEmailWithTenantFallback(env, db, orgId, {
       to: fam.primaryEmail,
       replyTo,
       fromName: centerName,
       subject: `Tuition Invoice ${inv.invoiceNumber} (${amountStr} due) — ${centerName}`,
-      text: `Hello ${fam.primaryGuardianName},\n\nYour tuition invoice ${inv.invoiceNumber} for ${centerName} has a balance due of ${amountStr} (due ${inv.dueDate}).\n\nView your itemized invoice and pay securely online:\n${payUrl}\n\nThank you,\n${centerName}`,
+      text: `Hello ${fam.primaryGuardianName},\n\nYour tuition invoice ${inv.invoiceNumber} for ${centerName} has a balance due of ${amountStr} (due ${inv.dueDate}).\n\nView your itemized invoice and pay securely online:\n${targetPayUrl}\n\nThank you,\n${centerName}`,
       html: `<div style="font-family:system-ui,sans-serif;max-width:560px;margin:auto;color:#14262b"><h2 style="color:#0f4c5c;margin-bottom:8px">Tuition Invoice ${safeInvoice}</h2><p>Hello <strong>${safeGuardian}</strong>,</p><p>Your balance due for <strong>${safeCenter}</strong> is <strong>${escapeHtml(amountStr)}</strong>, due <strong>${safeDue}</strong>.</p><p style="margin:24px 0"><a href="${safePayUrl}" style="display:inline-block;background:#0f4c5c;color:#fff;padding:12px 22px;border-radius:10px;text-decoration:none;font-weight:700">View Invoice &amp; Pay Online</a></p><p style="font-size:12px;color:#5a6b70">Or open this link in your browser:<br /><a href="${safePayUrl}" style="color:#0f4c5c">${safePayUrl}</a></p><p style="font-size:12px;color:#5a6b70;margin-top:24px">${safeCenter}</p></div>`,
     });
+
+    if (emailRes.sent) {
+      const nowIso = new Date().toISOString();
+      await db
+        .update(invoices)
+        .set({
+          deliveryChannel: inv.deliveryChannel || 'sunlark_email',
+          lastDeliveredAt: nowIso,
+          lastEmailMessageId: emailRes.messageId ?? null,
+        })
+        .where(and(eq(invoices.id, inv.id), eq(invoices.organizationId, orgId)));
+    }
 
     return Response.json({
       token: link.token,
       url: payUrl,
       invoiceId: inv.id,
       emailSent: emailRes.sent,
+      ...(inv.stripeHostedInvoiceUrl ? { stripeHostedInvoiceUrl: inv.stripeHostedInvoiceUrl } : {}),
+      ...(emailRes.messageId ? { messageId: emailRes.messageId } : {}),
       ...(emailRes.skippedReason ? { emailSkippedReason: emailRes.skippedReason } : {}),
     });
   } catch (err) {

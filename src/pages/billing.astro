@@ -18,15 +18,17 @@ import {
   resolveSchoolAgeBillingRate,
 } from '@/lib/billing-rates';
 import { resolveTenantCompliance } from '@/lib/compliance';
+import { getTenantIntegrationStatus } from '@/lib/integrations';
 import { FEES_CENTS, TUITION_RATES_CENTS, formatMoney, todayIsoDate, type AgeGroup } from '@/lib/rules';
 
 const org = Astro.locals.organization!;
 const user = Astro.locals.user!;
 const settings = Astro.locals.tenantSettings;
-const db = getDb(getWorkerEnv(Astro.locals).DB);
+const env = getWorkerEnv(Astro.locals);
+const db = getDb(env.DB);
 const orgId = org.id;
 
-const [allInvoices, allPayments, allFamilies, allChildren, allItems, breakPeriods] = await Promise.all([
+const [allInvoices, allPayments, allFamilies, allChildren, allItems, breakPeriods, integrationStatus] = await Promise.all([
   db.select().from(invoices).where(eq(invoices.organizationId, orgId)).orderBy(desc(invoices.createdAt)),
   db.select().from(payments).where(eq(payments.organizationId, orgId)).orderBy(desc(payments.paidAt)),
   db.select().from(families).where(eq(families.organizationId, orgId)),
@@ -37,7 +39,14 @@ const [allInvoices, allPayments, allFamilies, allChildren, allItems, breakPeriod
     .from(schoolBreakPeriods)
     .where(eq(schoolBreakPeriods.organizationId, orgId))
     .orderBy(asc(schoolBreakPeriods.startDate), asc(schoolBreakPeriods.name)),
+  getTenantIntegrationStatus(env, db, orgId).catch(() => null),
 ]);
+const connectReady = Boolean(integrationStatus?.connect.ready);
+
+function formatShortDate(iso: string | null | undefined): string {
+  if (!iso) return '';
+  return iso.slice(0, 10);
+}
 
 const famMap = new Map(allFamilies.map((f) => [f.id, f]));
 const itemsByInvoice = new Map<string, typeof allItems>();
@@ -560,6 +569,42 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
                     <span>Total: <strong class="text-sl-ink tabular-nums">{formatMoney(inv.totalCents)}</strong></span>
                     <span>Balance: <strong class="text-sl-primary tabular-nums">{formatMoney(balance)}</strong></span>
                   </div>
+                  {inv.status !== 'draft' && inv.status !== 'void' && inv.status !== 'waived' && (
+                    <div class="mt-2 flex flex-wrap items-center gap-1.5 text-[10px]">
+                      {inv.stripeInvoiceStatus === 'payment_failed' ? (
+                        <span class="font-extrabold px-2 py-0.5 rounded-full bg-red-100 text-red-900">
+                          Stripe Payment Failed{inv.stripeSyncError ? `: ${inv.stripeSyncError}` : ''}
+                        </span>
+                      ) : inv.stripeInvoiceStatus === 'sync_failed' ? (
+                        <span class="font-extrabold px-2 py-0.5 rounded-full bg-red-100 text-red-900" title={inv.stripeSyncError || ''}>
+                          Stripe Sync Failed{inv.stripeSyncError ? `: ${inv.stripeSyncError}` : ''}
+                        </span>
+                      ) : inv.stripeInvoiceStatus === 'skipped_no_email' ? (
+                        <span class="font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-950">
+                          No Email on File
+                        </span>
+                      ) : inv.stripeInvoiceId && (inv.stripeSentAt || inv.deliveryChannel === 'stripe_invoice') ? (
+                        <>
+                          <span class="font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900">
+                            Sent via Stripe{inv.stripeInvoiceNumber ? ` (${inv.stripeInvoiceNumber})` : ''}{inv.stripeSentAt ? ` · ${formatShortDate(inv.stripeSentAt)}` : ''}
+                          </span>
+                          {inv.stripeHostedInvoiceUrl && (
+                            <a href={inv.stripeHostedInvoiceUrl} target="_blank" rel="noopener noreferrer" class="font-bold text-sl-accent hover:underline">
+                              View in Stripe ↗
+                            </a>
+                          )}
+                        </>
+                      ) : inv.deliveryChannel === 'sunlark_email' && inv.lastDeliveredAt ? (
+                        <span class="font-extrabold px-2 py-0.5 rounded-full bg-sky-100 text-sky-900">
+                          Sent via Email · {formatShortDate(inv.lastDeliveredAt)}
+                        </span>
+                      ) : canSendPayLink ? (
+                        <span class="font-extrabold px-2 py-0.5 rounded-full bg-amber-50 text-amber-900 border border-amber-200">
+                          Not Sent
+                        </span>
+                      ) : null}
+                    </div>
+                  )}
                   {inv.status === 'draft' ? (
                     <div class="mt-2.5 flex flex-wrap gap-2">
                       <button
@@ -582,24 +627,58 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
                   ) : (canSendPayLink || canCancelInvoice) && (
                     <div class="mt-2.5 flex flex-wrap gap-2">
                       {canSendPayLink && (
-                        <>
-                          <button
-                            type="button"
-                            data-copy-pay-link={inv.id}
-                            data-invoice-number={inv.invoiceNumber}
-                            class="sl-btn-outline !min-h-[36px] text-[11px] py-1 px-2.5 flex-1"
-                          >
-                            Copy Pay Link
-                          </button>
-                          <button
-                            type="button"
-                            data-email-pay-link={inv.id}
-                            data-invoice-number={inv.invoiceNumber}
-                            class="sl-btn-primary !min-h-[36px] text-[11px] py-1 px-2.5 flex-1"
-                          >
-                            Email Link
-                          </button>
-                        </>
+                        connectReady ? (
+                          <>
+                            {!inv.stripeInvoiceId ? (
+                              <button
+                                type="button"
+                                data-stripe-sync-invoice={inv.id}
+                                data-stripe-action="send"
+                                data-invoice-number={inv.invoiceNumber}
+                                class="sl-btn-primary !min-h-[36px] text-[11px] py-1 px-2.5 flex-1"
+                              >
+                                {inv.stripeInvoiceStatus === 'sync_failed' ? 'Retry Stripe Send' : 'Send via Stripe'}
+                              </button>
+                            ) : (inv.stripeInvoiceStatus === 'open' || inv.stripeInvoiceStatus === 'payment_failed') ? (
+                              <button
+                                type="button"
+                                data-stripe-sync-invoice={inv.id}
+                                data-stripe-action="resend"
+                                data-invoice-number={inv.invoiceNumber}
+                                class="sl-btn-primary !min-h-[36px] text-[11px] py-1 px-2.5 flex-1"
+                              >
+                                Resend via Stripe
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              data-copy-pay-link={inv.id}
+                              data-invoice-number={inv.invoiceNumber}
+                              class="sl-btn-outline !min-h-[36px] text-[11px] py-1 px-2.5"
+                            >
+                              Copy Pay Link
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              data-copy-pay-link={inv.id}
+                              data-invoice-number={inv.invoiceNumber}
+                              class="sl-btn-outline !min-h-[36px] text-[11px] py-1 px-2.5 flex-1"
+                            >
+                              Copy Pay Link
+                            </button>
+                            <button
+                              type="button"
+                              data-email-pay-link={inv.id}
+                              data-invoice-number={inv.invoiceNumber}
+                              class="sl-btn-primary !min-h-[36px] text-[11px] py-1 px-2.5 flex-1"
+                            >
+                              Email Link
+                            </button>
+                          </>
+                        )
                       )}
                       {canCancelInvoice && (
                         <button
@@ -667,22 +746,51 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
                       <td class="py-3 px-2.5 font-bold tabular-nums whitespace-nowrap">{formatMoney(inv.totalCents)}</td>
                       <td class="py-3 px-2.5 font-bold text-sl-primary tabular-nums whitespace-nowrap">{formatMoney(balance)}</td>
                       <td class="py-3 px-2.5 whitespace-nowrap">
-                        <span
-                          class:list={[
-                            'text-[11px] font-extrabold px-2 py-0.5 rounded-full uppercase',
-                            inv.status === 'paid'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : inv.status === 'draft'
-                                ? 'bg-indigo-100 text-indigo-900'
-                                : inv.status === 'void'
-                                  ? 'bg-slate-100 text-slate-600'
-                                  : inv.status === 'waived'
-                                    ? 'bg-purple-100 text-sl-primary'
-                                    : 'bg-amber-100 text-amber-900',
-                          ]}
-                        >
-                          {inv.status === 'void' ? 'Canceled' : inv.status}
-                        </span>
+                        <div class="flex flex-col items-start gap-1">
+                          <span
+                            class:list={[
+                              'text-[11px] font-extrabold px-2 py-0.5 rounded-full uppercase',
+                              inv.status === 'paid'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : inv.status === 'draft'
+                                  ? 'bg-indigo-100 text-indigo-900'
+                                  : inv.status === 'void'
+                                    ? 'bg-slate-100 text-slate-600'
+                                    : inv.status === 'waived'
+                                      ? 'bg-purple-100 text-sl-primary'
+                                      : 'bg-amber-100 text-amber-900',
+                            ]}
+                          >
+                            {inv.status === 'void' ? 'Canceled' : inv.status}
+                          </span>
+                          {inv.status !== 'draft' && inv.status !== 'void' && inv.status !== 'waived' && (
+                            inv.stripeInvoiceStatus === 'payment_failed' ? (
+                              <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-red-100 text-red-900" title={inv.stripeSyncError || ''}>
+                                Stripe Payment Failed
+                              </span>
+                            ) : inv.stripeInvoiceStatus === 'sync_failed' ? (
+                              <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-red-100 text-red-900 max-w-[180px] truncate" title={inv.stripeSyncError || ''}>
+                                Stripe Sync Failed
+                              </span>
+                            ) : inv.stripeInvoiceStatus === 'skipped_no_email' ? (
+                              <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-950">
+                                No Email on File
+                              </span>
+                            ) : inv.stripeInvoiceId && (inv.stripeSentAt || inv.deliveryChannel === 'stripe_invoice') ? (
+                              <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-900 border border-emerald-200" title={inv.stripeInvoiceNumber || inv.stripeInvoiceId}>
+                                Sent via Stripe{inv.stripeSentAt ? ` · ${formatShortDate(inv.stripeSentAt)}` : ''}
+                              </span>
+                            ) : inv.deliveryChannel === 'sunlark_email' && inv.lastDeliveredAt ? (
+                              <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-sky-50 text-sky-900 border border-sky-200">
+                                Sent via Email · {formatShortDate(inv.lastDeliveredAt)}
+                              </span>
+                            ) : canSendPayLink ? (
+                              <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-50 text-amber-900 border border-amber-200">
+                                Not Sent
+                              </span>
+                            ) : null
+                          )}
+                        </div>
                       </td>
                       <td class="py-3 px-2.5 last:pr-0 text-right whitespace-nowrap">
                         {inv.status === 'draft' ? (
@@ -704,27 +812,71 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
                               Delete
                             </button>
                           </div>
-                        ) : (canSendPayLink || canCancelInvoice) ? (
+                        ) : (canSendPayLink || canCancelInvoice || inv.stripeHostedInvoiceUrl) ? (
                           <div class="inline-flex items-center gap-1.5">
+                            {inv.stripeHostedInvoiceUrl && (
+                              <a
+                                href={inv.stripeHostedInvoiceUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                class="text-[11px] font-bold text-sl-accent hover:underline px-1"
+                              >
+                                View in Stripe ↗
+                              </a>
+                            )}
                             {canSendPayLink && (
-                              <>
-                                <button
-                                  type="button"
-                                  data-copy-pay-link={inv.id}
-                                  data-invoice-number={inv.invoiceNumber}
-                                  class="sl-btn-outline !min-h-[32px] text-[11px] py-1 px-2.5"
-                                >
-                                  Copy Pay Link
-                                </button>
-                                <button
-                                  type="button"
-                                  data-email-pay-link={inv.id}
-                                  data-invoice-number={inv.invoiceNumber}
-                                  class="sl-btn-primary !min-h-[32px] text-[11px] py-1 px-2.5"
-                                >
-                                  Email Link
-                                </button>
-                              </>
+                              connectReady ? (
+                                <>
+                                  {!inv.stripeInvoiceId ? (
+                                    <button
+                                      type="button"
+                                      data-stripe-sync-invoice={inv.id}
+                                      data-stripe-action="send"
+                                      data-invoice-number={inv.invoiceNumber}
+                                      class="sl-btn-primary !min-h-[32px] text-[11px] py-1 px-2.5"
+                                    >
+                                      {inv.stripeInvoiceStatus === 'sync_failed' ? 'Retry Stripe Send' : 'Send via Stripe'}
+                                    </button>
+                                  ) : (inv.stripeInvoiceStatus === 'open' || inv.stripeInvoiceStatus === 'payment_failed') ? (
+                                    <button
+                                      type="button"
+                                      data-stripe-sync-invoice={inv.id}
+                                      data-stripe-action="resend"
+                                      data-invoice-number={inv.invoiceNumber}
+                                      class="sl-btn-primary !min-h-[32px] text-[11px] py-1 px-2.5"
+                                    >
+                                      Resend via Stripe
+                                    </button>
+                                  ) : null}
+                                  <button
+                                    type="button"
+                                    data-copy-pay-link={inv.id}
+                                    data-invoice-number={inv.invoiceNumber}
+                                    class="sl-btn-outline !min-h-[32px] text-[11px] py-1 px-2.5"
+                                  >
+                                    Copy Pay Link
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    data-copy-pay-link={inv.id}
+                                    data-invoice-number={inv.invoiceNumber}
+                                    class="sl-btn-outline !min-h-[32px] text-[11px] py-1 px-2.5"
+                                  >
+                                    Copy Pay Link
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-email-pay-link={inv.id}
+                                    data-invoice-number={inv.invoiceNumber}
+                                    class="sl-btn-primary !min-h-[32px] text-[11px] py-1 px-2.5"
+                                  >
+                                    Email Link
+                                  </button>
+                                </>
+                              )
                             )}
                             {canCancelInvoice && (
                               <button
@@ -1078,22 +1230,39 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
         includedBaseWeeklyCents?: number;
         totalAddedCents?: number;
         roundedHours?: number;
+        stripeSync?: { attempted?: boolean; sent?: boolean; skipped?: boolean; error?: string };
+        stripeSyncWarning?: string;
         error?: string;
       };
       if (!msg) return;
       if (res.ok && d.ok) {
         const extraDollars = ((d.amountCents ?? 0) / 100).toFixed(2);
         const baseCents = d.includedBaseWeeklyCents ?? 0;
+        let stripeNote = '';
+        let isWarn = false;
+        if (d.stripeSync?.attempted) {
+          if (d.stripeSync.sent) {
+            stripeNote = ' Sent via Stripe Connect.';
+          } else {
+            isWarn = true;
+            stripeNote = ` Stripe Connect: ${d.stripeSync.error || (d.stripeSync.skipped ? 'skipped (missing email)' : 'sync failed')}.`;
+          }
+        } else if (d.stripeSyncWarning) {
+          isWarn = true;
+          stripeNote = ` Note: ${d.stripeSyncWarning}`;
+        }
         if (baseCents > 0) {
           const baseDollars = (baseCents / 100).toFixed(2);
           const totalDollars = (((d.totalAddedCents ?? baseCents + (d.amountCents ?? 0)) / 100)).toFixed(2);
-          msg.textContent = `Added ${d.roundedHours ?? ''} hr(s) ($${extraDollars}) + base weekly tuition ($${baseDollars}) = $${totalDollars} on invoice ${d.invoiceNumber ?? ''}. Reloading...`;
+          msg.textContent = `Added ${d.roundedHours ?? ''} hr(s) ($${extraDollars}) + base weekly tuition ($${baseDollars}) = $${totalDollars} on invoice ${d.invoiceNumber ?? ''}.${stripeNote} Reloading...`;
         } else {
-          msg.textContent = `Added ${d.roundedHours ?? ''} hr(s) ($${extraDollars}) to invoice ${d.invoiceNumber ?? ''}. Reloading...`;
+          msg.textContent = `Added ${d.roundedHours ?? ''} hr(s) ($${extraDollars}) to invoice ${d.invoiceNumber ?? ''}.${stripeNote} Reloading...`;
         }
-        msg.className = 'mt-3 p-3 rounded-xl text-sm font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+        msg.className = isWarn
+          ? 'mt-3 p-3 rounded-xl text-sm font-bold bg-amber-50 border border-amber-300 text-amber-950'
+          : 'mt-3 p-3 rounded-xl text-sm font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
         msg.classList.remove('hidden');
-        setTimeout(() => location.reload(), 1000);
+        setTimeout(() => location.reload(), isWarn ? 2200 : 1000);
       } else {
         msg.textContent = d.error || 'Unable to add hourly charge.';
         msg.className = 'mt-3 p-3 rounded-xl text-sm font-bold bg-red-50 border border-red-200 text-red-900';
@@ -1123,6 +1292,7 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
         releaseImmediately?: boolean;
         waivedPfcc?: number;
         skipped?: number;
+        stripeSync?: { attempted: number; sent: number; failed: number; skipped: number };
         schoolAgeRate?: {
           appliedMode: 'regular' | 'break';
           rateCents: number;
@@ -1138,13 +1308,22 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
         if (d.schoolAgeRate && d.schoolAgeRate.appliedMode === 'break' && d.schoolAgeRate.schoolAgeChildrenBilled > 0) {
           breakNote = ` School-Age Break Rate (${formatMoney(d.schoolAgeRate.rateCents)}/wk${d.schoolAgeRate.breakName ? ` · ${d.schoolAgeRate.breakName}` : ''}) applied to ${d.schoolAgeRate.schoolAgeChildrenBilled} scholar(s).`;
         }
+        let stripeNote = '';
+        const hasStripeIssues = Boolean(d.stripeSync && (d.stripeSync.failed > 0 || d.stripeSync.skipped > 0));
+        if (d.stripeSync && d.stripeSync.attempted > 0) {
+          stripeNote = ` Stripe Connect: ${d.stripeSync.sent} sent` +
+            (d.stripeSync.skipped > 0 ? `, ${d.stripeSync.skipped} skipped` : '') +
+            (d.stripeSync.failed > 0 ? `, ${d.stripeSync.failed} failed` : '') + '.';
+        }
         const modeSummary = saveAsDraft
           ? `Created ${d.draftsCreated ?? d.created ?? 0} draft invoice(s) for review (hidden from parents until released)`
           : `Created and released ${d.created ?? 0} invoice(s)`;
-        msg.textContent = `Weekly billing complete! ${modeSummary}, waived ${d.waivedPfcc ?? 0} PFCC copay(s), skipped ${d.skipped ?? 0}.${breakNote}`;
-        msg.className = 'mt-3 p-3 rounded-xl text-sm font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
+        msg.textContent = `Weekly billing complete! ${modeSummary}, waived ${d.waivedPfcc ?? 0} PFCC copay(s), skipped ${d.skipped ?? 0}.${breakNote}${stripeNote}`;
+        msg.className = hasStripeIssues
+          ? 'mt-3 p-3 rounded-xl text-sm font-bold bg-amber-50 border border-amber-300 text-amber-950'
+          : 'mt-3 p-3 rounded-xl text-sm font-bold bg-emerald-50 border border-emerald-200 text-emerald-900';
         msg.classList.remove('hidden');
-        setTimeout(() => location.reload(), 1400);
+        setTimeout(() => location.reload(), hasStripeIssues ? 2400 : 1400);
       } else {
         msg.textContent = d.error || 'Billing run failed.';
         msg.className = 'mt-3 p-3 rounded-xl text-sm font-bold bg-red-50 border border-red-200 text-red-900';
@@ -1379,7 +1558,65 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
       });
     });
 
+    document.querySelectorAll<HTMLButtonElement>('[data-stripe-sync-invoice]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const invoiceId = btn.dataset.stripeSyncInvoice;
+        const action = btn.dataset.stripeAction === 'resend' ? 'resend' : 'send';
+        const invoiceNumber = btn.dataset.invoiceNumber || 'Invoice';
+        if (!invoiceId) return;
+        const prevLabel = btn.textContent || 'Send via Stripe';
+        btn.disabled = true;
+        btn.textContent = action === 'resend' ? 'Resending…' : 'Sending…';
+        try {
+          const res = await fetch('/api/billing/stripe-sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ invoiceId, action }),
+          });
+          const d = (await res.json().catch(() => ({}))) as {
+            ok?: boolean;
+            sent?: boolean;
+            resent?: boolean;
+            skipped?: boolean;
+            stripeInvoiceNumber?: string | null;
+            error?: string;
+          };
+          if (res.ok && d.sent) {
+            const label = d.stripeInvoiceNumber ? ` (${d.stripeInvoiceNumber})` : '';
+            showBanner(
+              payLinkMsg,
+              `${d.resent ? 'Resent' : 'Sent'} ${invoiceNumber}${label} via Stripe Connect! Reloading...`,
+              'success'
+            );
+            setTimeout(() => location.reload(), 900);
+          } else {
+            showBanner(
+              payLinkMsg,
+              `${invoiceNumber}: ${d.error || 'Could not send via Stripe Connect.'}`,
+              d.skipped ? 'warn' : 'error'
+            );
+          }
+        } catch {
+          showBanner(payLinkMsg, `Network error sending ${invoiceNumber} via Stripe Connect.`, 'error');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = prevLabel;
+        }
+      });
+    });
+
     const releaseMsg = document.getElementById('release-msg');
+    function formatReleaseStripeNote(ss?: { attempted?: number; sent?: number; failed?: number; skipped?: number }) {
+      if (!ss || !ss.attempted) return { text: '', warn: false };
+      const parts = [`${ss.sent ?? 0} sent`];
+      if ((ss.skipped ?? 0) > 0) parts.push(`${ss.skipped} skipped`);
+      if ((ss.failed ?? 0) > 0) parts.push(`${ss.failed} failed`);
+      return {
+        text: ` Stripe Connect: ${parts.join(', ')}.`,
+        warn: (ss.failed ?? 0) > 0 || (ss.skipped ?? 0) > 0,
+      };
+    }
+
     document.getElementById('release-all-drafts-btn')?.addEventListener('click', async () => {
       if (!window.confirm('Release all draft invoices? They will post to Books (A/R & Net Income) and become visible in the Parent Portal.')) return;
       const res = await fetch('/api/billing/release', {
@@ -1387,10 +1624,21 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'release_all' }),
       });
-      const d = (await res.json().catch(() => ({}))) as { ok?: boolean; released?: number; totalCents?: number; error?: string };
+      const d = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        released?: number;
+        totalCents?: number;
+        stripeSync?: { attempted?: number; sent?: number; failed?: number; skipped?: number };
+        error?: string;
+      };
       if (res.ok && d.ok) {
-        showBanner(releaseMsg, `Released ${d.released ?? 0} invoice(s) (${formatMoney(d.totalCents ?? 0)})! Reloading...`, 'success');
-        setTimeout(() => location.reload(), 800);
+        const note = formatReleaseStripeNote(d.stripeSync);
+        showBanner(
+          releaseMsg,
+          `Released ${d.released ?? 0} invoice(s) (${formatMoney(d.totalCents ?? 0)})!${note.text} Reloading...`,
+          note.warn ? 'warn' : 'success'
+        );
+        setTimeout(() => location.reload(), note.warn ? 2000 : 800);
       } else {
         showBanner(releaseMsg, d.error || 'Failed to release draft invoices.', 'error');
       }
@@ -1406,10 +1654,21 @@ const publicEstimateUrl = `${Astro.url.origin}/estimate/${org.slug}`;
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'release', invoiceId }),
         });
-        const d = (await res.json().catch(() => ({}))) as { ok?: boolean; invoiceNumber?: string; totalCents?: number; error?: string };
+        const d = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          invoiceNumber?: string;
+          totalCents?: number;
+          stripeSync?: { attempted?: number; sent?: number; failed?: number; skipped?: number };
+          error?: string;
+        };
         if (res.ok && d.ok) {
-          showBanner(releaseMsg, `Released ${d.invoiceNumber ?? invoiceNumber} (${formatMoney(d.totalCents ?? 0)})! Reloading...`, 'success');
-          setTimeout(() => location.reload(), 700);
+          const note = formatReleaseStripeNote(d.stripeSync);
+          showBanner(
+            releaseMsg,
+            `Released ${d.invoiceNumber ?? invoiceNumber} (${formatMoney(d.totalCents ?? 0)})!${note.text} Reloading...`,
+            note.warn ? 'warn' : 'success'
+          );
+          setTimeout(() => location.reload(), note.warn ? 2000 : 700);
         } else {
           showBanner(releaseMsg, d.error || `Failed to release ${invoiceNumber}.`, 'error');
         }

@@ -1,9 +1,16 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'bun:test';
 import { getDb } from '@/db';
 import { invoices, journalEntries, journalLines, payments } from '@/db/schema';
 import { cancelUnpaidInvoice } from '@/lib/billing-invoices';
+
+const MIGRATION_0022 = readFileSync(
+  resolve(process.cwd(), 'migrations/0022_stripe_connect_invoicing.sql'),
+  'utf8'
+);
 
 function createTestD1() {
   const sqlite = new DatabaseSync(':memory:');
@@ -85,6 +92,8 @@ function createTestD1() {
     -- Other org invoice (must return 404)
     INSERT INTO invoices VALUES ('inv_other_org', 'org_2', 'INV-2026-0001', 'fam_9', '2026-12-21', '2026-12-26', '2026-12-21', 'private_weekly', 10000, 0, 0, 10000, 0, 'open', NULL, '2026-12-21T00:00:00Z');
   `);
+  sqlite.exec('CREATE TABLE IF NOT EXISTS families (id TEXT PRIMARY KEY);');
+  sqlite.exec(MIGRATION_0022);
 
   function makePrepared(sql: string, bound: unknown[] = []) {
     return {

@@ -27,6 +27,10 @@ const MIGRATION_0021 = readFileSync(
   resolve(process.cwd(), 'migrations/0021_stripe_connect.sql'),
   'utf8'
 );
+const MIGRATION_0022 = readFileSync(
+  resolve(process.cwd(), 'migrations/0022_stripe_connect_invoicing.sql'),
+  'utf8'
+);
 
 function createTestD1() {
   const sqlite = new DatabaseSync(':memory:');
@@ -106,6 +110,7 @@ function createTestD1() {
   `);
   sqlite.exec(MIGRATION_0017);
   sqlite.exec(MIGRATION_0021);
+  sqlite.exec(MIGRATION_0022);
 
   function makePrepared(sql: string, bound: unknown[] = []) {
     return {

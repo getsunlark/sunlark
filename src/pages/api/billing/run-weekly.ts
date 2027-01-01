@@ -25,6 +25,11 @@ import {
   isValidIsoDate,
   resolveSchoolAgeBillingRate,
 } from '@/lib/billing-rates';
+import {
+  createEmptyStripeSyncSummary,
+  recordStripeSyncResult,
+  syncAndSendTuitionInvoiceViaStripe,
+} from '@/lib/stripe-connect-invoicing';
 import { todayIsoDate, type AgeGroup } from '@/lib/rules';
 
 const RunWeeklySchema = z
@@ -62,7 +67,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
     }
 
     const { periodStart, periodEnd, dueDate, schoolAgeRateMode, releaseImmediately } = parsed.data;
-    const db = getDb(getWorkerEnv(locals).DB);
+    const env = getWorkerEnv(locals);
+    const db = getDb(env.DB);
     const [activeFamilies, existingInvoices, existingItems, breakPeriods] = await Promise.all([
       db
         .select()
@@ -97,6 +103,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     let waivedPfcc = 0;
     let skipped = 0;
     let schoolAgeChildrenBilled = 0;
+    const stripeSync = createEmptyStripeSyncSummary();
 
     for (const fam of activeFamilies) {
       if (fam.paymentSource === 'pfcc') {
@@ -365,6 +372,9 @@ export const POST: APIRoute = async ({ request, locals }) => {
             })),
           ],
         });
+
+        const syncRes = await syncAndSendTuitionInvoiceViaStripe(env, db, orgId, invoiceId);
+        recordStripeSyncResult(stripeSync, invoiceId, syncRes, invoiceNumber);
       } else {
         draftsCreated++;
       }
@@ -379,6 +389,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       releaseImmediately,
       waivedPfcc,
       skipped,
+      stripeSync,
       schoolAgeRate: {
         appliedMode: schoolAgeResolution.appliedMode,
         rateCents: schoolAgeResolution.rateCents,
