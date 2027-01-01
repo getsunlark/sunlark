@@ -1197,9 +1197,11 @@ const simulatorInitialChildren: SimulatorChildSeed[] =
           <div class="space-y-2 mb-5">
             {familyInvoices.map((inv) => {
               const payToken = payLinkByInvoiceId.get(inv.id);
+              const payHref = inv.stripeHostedInvoiceUrl || (payToken ? `/pay/${payToken}` : null);
+              const isExternalPay = Boolean(inv.stripeHostedInvoiceUrl);
               const balanceCents = Math.max(0, inv.totalCents - inv.paidCents);
               const canPayOnline = Boolean(
-                payToken && (inv.status === 'open' || inv.status === 'partial') && balanceCents > 0
+                payHref && (inv.status === 'open' || inv.status === 'partial') && balanceCents > 0
               );
               return (
                 <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-sl-canvas border border-sl-line text-xs">
@@ -1208,9 +1210,10 @@ const simulatorInitialChildren: SimulatorChildSeed[] =
                     <div class="text-sl-muted">{inv.periodStart} → {inv.periodEnd}</div>
                   </div>
                   <div class="flex items-center gap-2 shrink-0">
-                    {canPayOnline && (
+                    {canPayOnline && payHref && (
                       <a
-                        href={`/pay/${payToken}`}
+                        href={payHref}
+                        {...(isExternalPay ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
                         class="sl-btn-primary !min-h-[36px] text-[11px] py-1 px-3 whitespace-nowrap"
                       >
                         Pay Online

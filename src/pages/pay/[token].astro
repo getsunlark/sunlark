@@ -268,7 +268,27 @@ const checkoutEndpoint = `/api/pay/${encodeURIComponent(token)}/checkout`;
                 </div>
 
                 <div class="no-print sm:text-right">
-                  {stripeReady ? (
+                  {inv.stripeHostedInvoiceUrl ? (
+                    <div class="flex flex-col sm:items-end gap-2">
+                      <a
+                        href={inv.stripeHostedInvoiceUrl}
+                        class="inline-block w-full sm:w-auto text-center px-6 py-3 rounded-xl text-white font-extrabold text-sm shadow-sm transition-opacity hover:opacity-95"
+                        style={`background-color: ${accentColor}`}
+                      >
+                        Pay via Stripe Invoice
+                      </a>
+                      {inv.stripeInvoicePdf && (
+                        <a
+                          href={inv.stripeInvoicePdf}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          class="text-xs font-bold text-sl-accent hover:underline"
+                        >
+                          Download Stripe PDF ↗
+                        </a>
+                      )}
+                    </div>
+                  ) : stripeReady ? (
                     <button
                       id="pay-online-btn"
                       type="button"

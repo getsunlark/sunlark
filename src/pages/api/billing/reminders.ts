@@ -6,6 +6,7 @@ import { tuitionPayLinks } from '@/db/pay-links-schema';
 import { families, invoices } from '@/db/schema';
 import { getWorkerEnv } from '@/lib/cf-env';
 import { sendEmailWithTenantFallback } from '@/lib/integrations';
+import { syncAndSendTuitionInvoiceViaStripe } from '@/lib/stripe-connect-invoicing';
 import { formatMoney, todayIsoDate } from '@/lib/rules';
 import {
   ensureTuitionPayLink,
@@ -98,7 +99,36 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
         }
 
         const link = await ensureTuitionPayLink(db, orgId, inv.id, inv.familyId);
-        const payUrl = `${origin}/pay/${link.token}`;
+
+        // Prefer Stripe Connect official resend when this invoice is already synced in Stripe
+        if (inv.stripeInvoiceId) {
+          const stripeRes = await syncAndSendTuitionInvoiceViaStripe(env, db, orgId, inv.id, {
+            resend: true,
+            nowIso,
+          });
+          if (stripeRes.attempted) {
+            if (!stripeRes.sent) {
+              errors.push({
+                invoiceId: inv.id,
+                invoiceNumber: inv.invoiceNumber,
+                error: stripeRes.error || stripeRes.reason || 'Stripe invoice resend failed',
+              });
+              continue;
+            }
+            await db
+              .update(tuitionPayLinks)
+              .set({
+                lastReminderSentAt: nowIso,
+                reminderCount: (link.reminderCount ?? 0) + 1,
+                updatedAt: nowIso,
+              })
+              .where(and(eq(tuitionPayLinks.id, link.id), eq(tuitionPayLinks.organizationId, orgId)));
+            sent += 1;
+            continue;
+          }
+        }
+
+        const payUrl = inv.stripeHostedInvoiceUrl || `${origin}/pay/${link.token}`;
         const remainingCents = inv.totalCents - inv.paidCents;
         const amountStr = formatMoney(remainingCents);
 
@@ -126,14 +156,24 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
           continue;
         }
 
-        await db
-          .update(tuitionPayLinks)
-          .set({
-            lastReminderSentAt: nowIso,
-            reminderCount: (link.reminderCount ?? 0) + 1,
-            updatedAt: nowIso,
-          })
-          .where(and(eq(tuitionPayLinks.id, link.id), eq(tuitionPayLinks.organizationId, orgId)));
+        await Promise.all([
+          db
+            .update(tuitionPayLinks)
+            .set({
+              lastReminderSentAt: nowIso,
+              reminderCount: (link.reminderCount ?? 0) + 1,
+              updatedAt: nowIso,
+            })
+            .where(and(eq(tuitionPayLinks.id, link.id), eq(tuitionPayLinks.organizationId, orgId))),
+          db
+            .update(invoices)
+            .set({
+              deliveryChannel: inv.deliveryChannel || 'sunlark_email',
+              lastDeliveredAt: nowIso,
+              lastEmailMessageId: emailRes.messageId ?? null,
+            })
+            .where(and(eq(invoices.id, inv.id), eq(invoices.organizationId, orgId))),
+        ]);
 
         sent += 1;
       } catch (err) {

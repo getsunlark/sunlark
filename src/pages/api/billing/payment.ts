@@ -6,6 +6,7 @@ import { getDb } from '@/db';
 import { families, invoices, payments } from '@/db/schema';
 import { postJournalEntry, receivableAccountForBillingType } from '@/lib/accounting';
 import { sendTransactionalEmail } from '@/lib/email';
+import { markStripeInvoicePaidOutOfBandIfSynced } from '@/lib/stripe-connect-invoicing';
 import { formatMoney, todayIsoDate } from '@/lib/rules';
 
 const PaymentSchema = z.object({
@@ -30,7 +31,8 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
     }
 
     const d = parsed.data;
-    const db = getDb(getWorkerEnv(locals).DB);
+    const env = getWorkerEnv(locals);
+    const db = getDb(env.DB);
     const [inv] = await db
       .select()
       .from(invoices)
@@ -100,12 +102,18 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
       ],
     });
 
+    let stripeMarkedPaid = false;
+    if (newPaidCents >= inv.totalCents && inv.stripeInvoiceId) {
+      const syncRes = await markStripeInvoicePaidOutOfBandIfSynced(env, db, orgId, inv.id);
+      stripeMarkedPaid = syncRes.markedPaid;
+    }
+
     // Send official Form 2441 receipt email via Cloudflare Email Service (non-blocking / graceful)
     if (fam?.primaryEmail) {
       const receiptUrl = `${url.origin}/receipts/${paymentId}`;
       const centerName = locals.tenantSettings?.legalName || locals.organization.name;
       const replyTo = locals.tenantSettings?.email || undefined;
-      await sendTransactionalEmail(getWorkerEnv(locals), {
+      await sendTransactionalEmail(env, {
         to: fam.primaryEmail,
         replyTo,
         fromName: centerName,
@@ -115,7 +123,12 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
       });
     }
 
-    return Response.json({ ok: true, paymentId, receiptNumber });
+    return Response.json({
+      ok: true,
+      paymentId,
+      receiptNumber,
+      ...(inv.stripeInvoiceId ? { stripeMarkedPaid } : {}),
+    });
   } catch (err) {
     console.error('Payment API error:', err);
     return Response.json({ error: 'Failed to record payment.' }, { status: 500 });

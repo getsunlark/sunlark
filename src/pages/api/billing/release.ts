@@ -6,6 +6,12 @@ import { invoiceItems, invoices, families } from '@/db/schema';
 import { createScopedDb, normalizeScopedRole, ScopedDbForbiddenError } from '@/db/scoped';
 import { postJournalEntry, receivableAccountForBillingType, revenueAccountForBillingType } from '@/lib/accounting';
 import { cancelUnpaidInvoice } from '@/lib/billing-invoices';
+import {
+  createEmptyStripeSyncSummary,
+  recordStripeSyncResult,
+  syncAndSendTuitionInvoiceViaStripe,
+  voidStripeInvoiceIfSynced,
+} from '@/lib/stripe-connect-invoicing';
 import { todayIsoDate } from '@/lib/rules';
 
 const ReleaseSchema = z.discriminatedUnion('action', [
@@ -54,7 +60,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
   }
 
   const orgId = locals.organization.id;
-  const scoped = createScopedDb(getWorkerEnv(locals).DB, {
+  const env = getWorkerEnv(locals);
+  const scoped = createScopedDb(env.DB, {
     organizationId: orgId,
     role,
     userId: locals.user.id,
@@ -99,7 +106,12 @@ export const POST: APIRoute = async ({ request, locals }) => {
       if (!result.ok) {
         return Response.json({ error: result.error }, { status: result.status });
       }
-      return Response.json(result);
+      const stripeVoid = await voidStripeInvoiceIfSynced(env, scoped.db, orgId, d.invoiceId);
+      return Response.json({
+        ...result,
+        stripeVoided: stripeVoid.voided,
+        ...(stripeVoid.error ? { stripeVoidError: stripeVoid.error } : {}),
+      });
     }
 
     const draftsToRelease =
@@ -151,6 +163,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
     let released = 0;
     let totalReleasedCents = 0;
+    const stripeSync = createEmptyStripeSyncSummary();
 
     for (const inv of draftsToRelease) {
       if (inv.status !== 'draft') continue;
@@ -184,6 +197,9 @@ export const POST: APIRoute = async ({ request, locals }) => {
             })),
           ],
         });
+
+        const syncRes = await syncAndSendTuitionInvoiceViaStripe(env, scoped.db, orgId, inv.id);
+        recordStripeSyncResult(stripeSync, inv.id, syncRes, inv.invoiceNumber);
       }
 
       released += 1;
@@ -194,6 +210,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       ok: true,
       released,
       totalCents: totalReleasedCents,
+      stripeSync,
       ...(d.action === 'release' ? { invoiceNumber: draftsToRelease[0].invoiceNumber } : {}),
     });
   } catch (err) {
